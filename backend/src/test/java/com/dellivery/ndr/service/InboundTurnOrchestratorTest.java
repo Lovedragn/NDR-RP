@@ -1,15 +1,27 @@
 package com.dellivery.ndr.service;
 
+import com.dellivery.ndr.ai.DecisionModels.DecisionResult;
+import com.dellivery.ndr.ai.DecisionModels.Intent;
+import com.dellivery.ndr.ai.GeminiConversationService;
+import com.dellivery.ndr.ai.GeminiDecisionService;
+import com.dellivery.ndr.cache.RedisScratchpadService;
+import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
 import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.domain.entity.ShipmentEvent;
+import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.MessageRepository;
+import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.DeliveryPolicyValidator;
+import com.dellivery.ndr.safety.LanguageResolverService;
+import com.dellivery.ndr.safety.PiiProtectionService;
+import com.dellivery.ndr.safety.StopDetectionService;
+import com.dellivery.ndr.safety.TemplateCatalogService;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.AddressForm;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.TurnRequest;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.TurnResponse;
@@ -17,6 +29,7 @@ import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.dellivery.ndr.tms.TmsClient;
 import com.dellivery.ndr.tms.TmsModels.PincodeServiceability;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,7 +67,17 @@ class InboundTurnOrchestratorTest {
     @Autowired private ConversationRepository conversationRepo;
     @Autowired private MessageRepository messageRepo;
     @Autowired private ShipmentEventRepository eventRepo;
+    @Autowired private RescueOutcomeRepository outcomeRepo;
+    @Autowired private AiUsageLogRepository aiUsageRepo;
     @Autowired private DeliveryPolicyValidator policyValidator;
+    @Autowired private StopDetectionService stopDetector;
+    @Autowired private PiiProtectionService pii;
+    @Autowired private LanguageResolverService languageResolver;
+    @Autowired private TemplateCatalogService templates;
+    @Autowired private GeminiConversationService conversationService;
+    @Autowired private RedisScratchpadService redis;
+    @Autowired private ObjectMapper objectMapper;
+    @Autowired private AppProperties props;
 
     @MockitoBean private TmsClient tmsClient;
 
@@ -289,5 +312,39 @@ class InboundTurnOrchestratorTest {
             assertTrue(resp.reply().contains(tomorrow.toString()),
                     "Expected reply to contain resolved date " + tomorrow + " but got: " + resp.reply());
         }
+    }
+
+    @Test
+    void optOutConfidence080DisambiguatesAnd085OptsOutImmediately() {
+        AppProperties defaultProps = new AppProperties();
+        assertEquals(0.85, defaultProps.getAi().getDecisionConfidenceThreshold(), 1e-6);
+
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, languageResolver, policyValidator, templates,
+                mockedDecision, conversationService, tmsClient, redis, objectMapper, defaultProps
+        );
+
+        String awb80 = uniqueAwb();
+        ingest(awb80, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awb80), any(), any()))
+                .thenReturn(new DecisionResult(Intent.OPT_OUT_REQUEST, 0.80, 0.80, 0.0, 0.0, false, 100, 20));
+
+        TurnResponse disambig = customOrchestrator.handleCustomerTurn(
+                new TurnRequest(awb80, "TEXT", "maybe stop bothering me", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", disambig.status());
+        assertEquals("OPT_OUT_DISAMBIGUATION", disambig.route());
+        verify(tmsClient, never()).optOut(eq(awb80), any(), any());
+
+        String awb85 = uniqueAwb();
+        ingest(awb85, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awb85), any(), any()))
+                .thenReturn(new DecisionResult(Intent.OPT_OUT_REQUEST, 0.85, 0.85, 0.0, 0.0, false, 100, 20));
+
+        TurnResponse optedOut = customOrchestrator.handleCustomerTurn(
+                new TurnRequest(awb85, "TEXT", "please stop contacting me forever", null));
+        assertEquals("OPTED_OUT", optedOut.status());
+        verify(tmsClient).optOut(eq(awb85), any(), eq("OPT-OUT-" + awb85));
     }
 }

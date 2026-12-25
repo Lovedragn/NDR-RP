@@ -14,6 +14,7 @@ import {
 export default function DashboardView({ analytics, onNavigate }) {
   const total = analytics?.totalNdrs ?? 0;
   const reached = analytics?.reached ?? 0;
+  const contacted = analytics?.contacted ?? 0;
   const rescued = analytics?.rescuedCount ?? 0;
   const rto = analytics?.rtoCount ?? 0;
   const optOut = analytics?.optOutCount ?? 0;
@@ -49,7 +50,7 @@ export default function DashboardView({ analytics, onNavigate }) {
         <MetricTile
           label="Total NDRs"
           value={total}
-          sub={`${reached} reached`}
+          sub={`${reached} reached · ${contacted} contacted`}
           icon={Package}
         />
         <MetricTile
