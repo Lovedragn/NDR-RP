@@ -1,5 +1,56 @@
 "use client";
 
+import { BrandRescueChart, DistributionBarChart } from "./Charts";
+
+function toChartEntries(data, total, uppercaseKeys = false) {
+  return Object.entries(data || {})
+    .map(([key, rawVal]) => {
+      const displayName = uppercaseKeys ? key.toUpperCase() : key;
+      if (rawVal !== null && typeof rawVal === "object") {
+        const count = Number(rawVal.rtoCount ?? rawVal.count ?? rawVal.value ?? 0);
+        const rate = rawVal.rtoRatePercent;
+        const displayLabel =
+          rate !== undefined && rate !== null ? `${count} (${rate}%)` : String(count);
+        const pct = total ? Math.round((count / total) * 100) : 0;
+        return { name: displayName, count, pct, displayLabel };
+      }
+      const count = Number(rawVal) || 0;
+      const pct = total ? Math.round((count / total) * 100) : 0;
+      return { name: displayName, count, pct, displayLabel: `${count} (${pct}%)` };
+    })
+    .sort((a, b) => b.count - a.count);
+}
+
+function toBrandRows(byBrand, rtoByBrand) {
+  const names = new Set([
+    ...Object.keys(byBrand || {}),
+    ...Object.keys(rtoByBrand || {})
+  ]);
+  return Array.from(names)
+    .map((brand) => {
+      const rawTotal = byBrand?.[brand];
+      const totalNdr =
+        rawTotal !== null && typeof rawTotal === "object"
+          ? Number(rawTotal.count ?? rawTotal.totalNdr ?? 0)
+          : Number(rawTotal ?? 0);
+
+      const rawRto = rtoByBrand?.[brand];
+      const rtoConfirmed =
+        rawRto !== null && typeof rawRto === "object"
+          ? Number(rawRto.rtoCount ?? rawRto.count ?? rawRto.rtoConfirmed ?? 0)
+          : Number(rawRto ?? 0);
+
+      const rescued =
+        rawTotal !== null && typeof rawTotal === "object" && rawTotal.rescued !== undefined
+          ? Number(rawTotal.rescued)
+          : Math.max(0, totalNdr - rtoConfirmed);
+
+      const rescueRate = totalNdr ? Math.round((rescued / totalNdr) * 100) : 0;
+      return { brand, totalNdr, rescued, rtoConfirmed, rescueRate };
+    })
+    .sort((a, b) => b.totalNdr - a.totalNdr);
+}
+
 export default function AnalyticsView({ analytics }) {
   const total = analytics?.totalNdrs ?? 0;
   const rescued = analytics?.rescuedCount ?? 0;
@@ -15,243 +66,236 @@ export default function AnalyticsView({ analytics }) {
   const totalAiCalls = analytics?.totalAiCalls ?? 0;
   const modelEntries = Object.entries(analytics?.byModel || {});
 
+  const reasonData = toChartEntries(analytics?.byReason, total);
+  const languageData = toChartEntries(analytics?.byLanguage, total, true);
+  const brandRows = toBrandRows(analytics?.byBrand, analytics?.rtoByBrand);
+
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-          Analytics &amp; Token Ledger
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Rescued shipment conversion, distribution across brands/reasons/languages, and exact USD/INR AI token spend.
-        </p>
+      {/* Hairline-divided KPI strip */}
+      <section
+        aria-label="Conversion summary"
+        className="grid grid-cols-1 divide-y divide-zinc-200 overflow-hidden rounded-md border border-zinc-200 bg-white sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0"
+      >
+        <Stat
+          title="Rescue rate"
+          value={`${rescueRate}%`}
+          detail={`${rescued} rescued of ${total} NDRs`}
+          tone="text-blue-600"
+        />
+        <Stat
+          title="Median resolution"
+          value={`${medianResolutionSec}s`}
+          detail={`Avg ${avgResolutionSec}s`}
+        />
+        <Stat
+          title="Cost per rescue"
+          value={`$${costPerRescueUsd.toFixed(6)}`}
+          detail={`₹${costPerRescueInr.toFixed(4)}`}
+        />
+        <Stat
+          title="RTO / Opt-Out"
+          value={`${rto} / ${optOut}`}
+          detail="Irreversible returns vs STOP"
+          tone={rto > 0 ? "text-emerald-700" : "text-zinc-950"}
+        />
+      </section>
+
+      {/* 2-col horizontal distribution charts (matches localhost:3001) */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        <ChartPanel
+          title="NDR reason distribution"
+          subtitle="Count of failed COD shipments by failure category"
+        >
+          <DistributionBarChart data={reasonData} barColor="#2563eb" />
+        </ChartPanel>
+
+        <ChartPanel
+          title="Language distribution"
+          subtitle="Preferred script across active and resolved threads"
+        >
+          <DistributionBarChart data={languageData} barColor="#059669" />
+        </ChartPanel>
       </div>
 
-      {/* Rescued Shipment rate summary */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-panel">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <div className="text-xs font-medium text-slate-500">
-              Rescued Shipment Rate
-            </div>
-            <div className="tabular mt-1 text-2xl font-semibold tracking-tight text-slate-900">
-              {rescueRate}%
-            </div>
-          </div>
-          <div className="tabular flex flex-wrap gap-4 text-xs">
-            <OutcomeStat label="Total NDRs" value={total} dot="bg-slate-400" />
-            <OutcomeStat label="Rescued" value={rescued} dot="bg-emerald-600" />
-            <OutcomeStat label="RTO" value={rto} dot="bg-rose-500" />
-            <OutcomeStat label="Opt-Out" value={optOut} dot="bg-slate-600" />
-          </div>
+      {/* Full-width grouped Brand NDR vs rescue volume chart */}
+      <ChartPanel
+        title="Brand NDR vs rescue volume"
+        subtitle="Side-by-side comparison of total NDR, rescued shipments, and confirmed RTO"
+      >
+        <BrandRescueChart rows={brandRows} />
+      </ChartPanel>
+
+      {/* Brand-level performance table with inline thin emerald progress bar */}
+      <section className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+        <div className="border-b border-zinc-200 px-5 py-3.5">
+          <h2 className="text-sm font-semibold text-zinc-950">
+            Brand-level performance
+          </h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[600px] text-left text-[13px]">
+            <thead className="border-b border-zinc-200 bg-white text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              <tr>
+                <th className="px-5 py-3">Brand</th>
+                <th className="px-5 py-3 text-right">Total NDR</th>
+                <th className="px-5 py-3 text-right">Rescued</th>
+                <th className="px-5 py-3 text-right">RTO confirmed</th>
+                <th className="px-5 py-3">Rescue rate</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-200">
+              {brandRows.map((row) => (
+                <tr key={row.brand} className="hover:bg-zinc-50">
+                  <td className="px-5 py-3 font-medium text-zinc-950">
+                    {row.brand}
+                  </td>
+                  <td className="tabular-nums px-5 py-3 text-right text-zinc-700">
+                    {row.totalNdr}
+                  </td>
+                  <td className="tabular-nums px-5 py-3 text-right font-medium text-emerald-700">
+                    {row.rescued}
+                  </td>
+                  <td className="tabular-nums px-5 py-3 text-right text-rose-700">
+                    {row.rtoConfirmed}
+                  </td>
+                  <td className="px-5 py-3">
+                    <div className="flex items-center gap-3">
+                      <div className="h-1.5 w-32 overflow-hidden bg-zinc-100">
+                        <div
+                          className="h-full bg-emerald-600"
+                          style={{ width: `${row.rescueRate}%` }}
+                        />
+                      </div>
+                      <span className="tabular-nums text-xs font-medium text-zinc-700">
+                        {row.rescueRate}%
+                      </span>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {brandRows.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-xs text-zinc-500">
+                    No brand performance data recorded yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Exact AI Token Cost Ledger (ADR 0003) */}
+      <section className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+        <div className="border-b border-zinc-200 px-5 py-4">
+          <h2 className="text-sm font-semibold text-zinc-950">
+            Exact AI Token Cost Ledger (ADR 0003)
+          </h2>
+          <p className="mt-0.5 text-xs text-zinc-600">
+            Computed strictly from reported model token counts stored in{" "}
+            <span className="font-medium text-zinc-900">ai_usage_logs</span>. Zero mock or flat per-rescue prices.
+          </p>
         </div>
 
-        <div className="mt-4 h-2.5 w-full overflow-hidden rounded-full bg-slate-100">
-          <div
-            className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-            style={{ width: `${Math.min(100, Math.max(0, rescueRate))}%` }}
-            role="progressbar"
-            aria-valuenow={rescueRate}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-label="Rescued shipment rate"
-          />
-        </div>
-
-        <div className="mt-4 flex flex-wrap gap-6 border-t border-slate-100 pt-3 text-xs text-slate-600">
-          <div className="tabular">
-            <span className="text-slate-500">Average resolution time:</span>{" "}
-            <span className="font-semibold text-slate-900">{avgResolutionSec}s</span>
-          </div>
-          <div className="tabular">
-            <span className="text-slate-500">Median resolution time:</span>{" "}
-            <span className="font-semibold text-slate-900">{medianResolutionSec}s</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Distribution breakdowns */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <DistributionCard
-          title="By Brand"
-          data={analytics?.byBrand}
-          emptyText="No brand data recorded yet."
-        />
-        <DistributionCard
-          title="Brand RTO Trends"
-          data={analytics?.rtoByBrand}
-          emptyText="No brand RTO data recorded yet."
-          barColor="bg-rose-500/80"
-        />
-        <DistributionCard
-          title="By NDR Reason"
-          data={analytics?.byReason}
-          emptyText="No reason data recorded yet."
-        />
-        <DistributionCard
-          title="By Language"
-          data={analytics?.byLanguage}
-          emptyText="No language data recorded yet."
-          uppercaseKeys
-        />
-      </div>
-
-      {/* Exact token cost ledger */}
-      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-panel">
-        <h2 className="text-sm font-semibold text-slate-900">
-          Exact AI Token Cost Ledger (ADR 0003)
-        </h2>
-        <p className="mt-1 text-xs text-slate-500">
-          Computed strictly from reported model token counts stored in <code className="font-mono text-slate-700">ai_usage_logs</code>. Zero mock or flat per-rescue prices.
-        </p>
-
-        <div className="mt-4 grid gap-4 sm:grid-cols-3">
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Total Spend (USD / INR)</div>
-            <div className="tabular mt-1 font-mono text-sm font-semibold text-slate-900">
+        <div className="grid grid-cols-1 divide-y divide-zinc-200 border-b border-zinc-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          <div className="px-5 py-4">
+            <p className="text-xs font-medium text-zinc-600">Total spend (USD / INR)</p>
+            <p className="font-mono-data mt-1 text-base font-semibold text-zinc-950">
               ${totalCostUsd.toFixed(8)}
-            </div>
-            <div className="tabular mt-0.5 font-mono text-xs text-slate-600">
-              ₹{totalCostInr.toFixed(4)}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Cost per Rescued Shipment</div>
-            <div className="tabular mt-1 font-mono text-sm font-semibold text-slate-900">
-              ${costPerRescueUsd.toFixed(6)}
-            </div>
-            <div className="tabular mt-0.5 font-mono text-xs text-slate-600">
-              ₹{costPerRescueInr.toFixed(4)}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
-            <div className="text-[11px] font-medium text-slate-500">Logged AI Calls</div>
-            <div className="tabular mt-1 text-sm font-semibold text-slate-900">
-              {totalAiCalls}
-            </div>
-            <div className="mt-0.5 text-xs text-slate-600">
-              Decision 2 + Flash-Lite
-            </div>
-          </div>
-        </div>
-
-        {/* Per-model breakdown */}
-        <div className="mt-4 border-t border-slate-100 pt-4">
-          <h3 className="text-xs font-semibold text-slate-900">
-            Per-Model Token Cost Breakdown
-          </h3>
-          {modelEntries.length === 0 ? (
-            <p className="mt-2 text-xs text-slate-500">
-              No per-model usage recorded yet.
             </p>
-          ) : (
-            <div className="mt-2 overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 text-[11px] font-medium text-slate-500">
-                    <th className="py-2 pr-4">Model</th>
-                    <th className="py-2 pr-4 text-right">Calls</th>
-                    <th className="py-2 pr-4 text-right">Cost (USD)</th>
-                    <th className="py-2 text-right">Cost (INR)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {modelEntries.map(([model, raw]) => {
-                    const isObj = raw !== null && typeof raw === "object";
-                    const calls = isObj ? Number(raw.calls ?? raw.count ?? 0) : 0;
-                    const usd = isObj
-                      ? Number(raw.costUsd ?? raw.totalCostUsd ?? 0)
-                      : Number(raw) || 0;
-                    const inr = isObj
-                      ? Number(raw.costInr ?? raw.totalCostInr ?? 0)
-                      : 0;
-                    return (
-                      <tr key={model}>
-                        <td className="py-2 pr-4 font-mono text-[11px] font-medium text-slate-800">
-                          {model}
-                        </td>
-                        <td className="tabular py-2 pr-4 text-right text-slate-600">
-                          {calls}
-                        </td>
-                        <td className="tabular py-2 pr-4 text-right font-mono text-slate-900">
-                          ${usd.toFixed(8)}
-                        </td>
-                        <td className="tabular py-2 text-right font-mono text-slate-600">
-                          ₹{inr.toFixed(4)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+            <p className="mt-0.5 text-xs text-zinc-600 tabular-nums">
+              ₹{totalCostInr.toFixed(4)}
+            </p>
+          </div>
+          <div className="px-5 py-4">
+            <p className="text-xs font-medium text-zinc-600">Cost per Rescued Shipment</p>
+            <p className="font-mono-data mt-1 text-base font-semibold text-zinc-950">
+              ${costPerRescueUsd.toFixed(6)}
+            </p>
+            <p className="mt-0.5 text-xs text-zinc-600 tabular-nums">
+              ₹{costPerRescueInr.toFixed(4)}
+            </p>
+          </div>
+          <div className="px-5 py-4">
+            <p className="text-xs font-medium text-zinc-600">Logged AI calls</p>
+            <p className="font-mono-data mt-1 text-base font-semibold text-zinc-950">
+              {totalAiCalls}
+            </p>
+            <p className="mt-0.5 text-xs text-zinc-600">Decision 2 + Flash-Lite</p>
+          </div>
         </div>
-      </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-left text-[13px]">
+            <thead className="border-b border-zinc-200 bg-white text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+              <tr>
+                <th className="px-5 py-3">Model</th>
+                <th className="px-5 py-3 text-right">Calls</th>
+                <th className="px-5 py-3 text-right">Cost (USD)</th>
+                <th className="px-5 py-3 text-right">Cost (INR)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-200">
+              {modelEntries.map(([model, raw]) => {
+                const isObj = raw !== null && typeof raw === "object";
+                const calls = isObj ? Number(raw.calls ?? raw.count ?? 0) : 0;
+                const usd = isObj
+                  ? Number(raw.costUsd ?? raw.totalCostUsd ?? 0)
+                  : Number(raw) || 0;
+                const inr = isObj
+                  ? Number(raw.costInr ?? raw.totalCostInr ?? 0)
+                  : 0;
+                return (
+                  <tr key={model} className="hover:bg-zinc-50">
+                    <td className="px-5 py-3 font-medium text-zinc-950">
+                      {model}
+                    </td>
+                    <td className="px-5 py-3 text-right text-zinc-700 tabular-nums">
+                      {calls}
+                    </td>
+                    <td className="font-mono-data px-5 py-3 text-right text-zinc-950">
+                      ${usd.toFixed(8)}
+                    </td>
+                    <td className="px-5 py-3 text-right text-zinc-700 tabular-nums">
+                      ₹{inr.toFixed(4)}
+                    </td>
+                  </tr>
+                );
+              })}
+              {modelEntries.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-5 py-8 text-center text-xs text-zinc-500">
+                    No per-model usage recorded yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }
 
-function OutcomeStat({ label, value, dot }) {
+function Stat({ title, value, detail, tone = "text-zinc-950" }) {
   return (
-    <div className="flex items-center gap-1.5 text-slate-600">
-      <span className={`h-2 w-2 rounded-full ${dot}`} aria-hidden="true" />
-      <span>{label}:</span>
-      <span className="font-semibold text-slate-900">{value}</span>
+    <div className="p-5">
+      <p className="text-xs font-medium text-zinc-500">{title}</p>
+      <p className={`tabular-nums mt-1.5 text-2xl font-semibold tracking-tight ${tone}`}>
+        {value}
+      </p>
+      <p className="mt-1 text-xs text-zinc-500 tabular-nums">{detail}</p>
     </div>
   );
 }
 
-function DistributionCard({ title, data, emptyText, uppercaseKeys, barColor = "bg-emerald-600/80" }) {
-  const entries = Object.entries(data || {})
-    .map(([key, rawVal]) => {
-      if (rawVal !== null && typeof rawVal === "object") {
-        const val = Number(rawVal.rtoCount ?? rawVal.count ?? rawVal.value ?? 0);
-        const rate = rawVal.rtoRatePercent;
-        const label =
-          rate !== undefined && rate !== null ? `${val} (${rate}%)` : String(val);
-        return [key, val, label];
-      }
-      const val = Number(rawVal) || 0;
-      return [key, val, String(val)];
-    })
-    .sort((a, b) => b[1] - a[1]);
-  const maxVal = entries.reduce((m, [, v]) => Math.max(m, v), 0);
-
+function ChartPanel({ title, subtitle, children }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-panel">
-      <h3 className="text-xs font-semibold text-slate-900">{title}</h3>
-      <div className="mt-3 space-y-2.5 text-xs">
-        {entries.length === 0 && (
-          <p className="py-4 text-center text-slate-500">{emptyText}</p>
-        )}
-        {entries.map(([key, val, label]) => {
-          const pct = maxVal > 0 ? (val / maxVal) * 100 : 0;
-          return (
-            <div key={key} className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className={`truncate font-medium text-slate-700 ${
-                    uppercaseKeys ? "uppercase" : ""
-                  }`}
-                >
-                  {key}
-                </span>
-                <span className="tabular text-[11px] font-semibold text-slate-900">
-                  {label}
-                </span>
-              </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                <div
-                  className={`h-full rounded-full ${barColor}`}
-                  style={{ width: `${pct}%` }}
-                />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+    <section className="rounded-md border border-zinc-200 bg-white p-5">
+      <h2 className="text-sm font-semibold text-zinc-950">{title}</h2>
+      <p className="mt-0.5 text-xs text-zinc-500">{subtitle}</p>
+      <div className="mt-4">{children}</div>
+    </section>
   );
 }

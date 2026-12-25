@@ -1,17 +1,26 @@
 "use client";
 
-import {
-  Activity,
-  ArrowRight,
-  CheckCircle2,
-  FlaskConical,
-  MessageSquare,
-  Package,
-  ShieldCheck,
-  Sparkles
-} from "lucide-react";
+import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { Button, StatusPill } from "./ui";
 
-export default function DashboardView({ analytics, onNavigate }) {
+const LANG_LABELS = {
+  en: "English",
+  hi: "हिन्दी",
+  hinglish: "Hinglish",
+  ta: "தமிழ்"
+};
+
+function formatLangLabel(code) {
+  if (!code) return "Unknown";
+  return LANG_LABELS[code.toLowerCase()] || code.toUpperCase();
+}
+
+export default function DashboardView({
+  analytics,
+  shipments = [],
+  onNavigate,
+  onOpenShipment
+}) {
   const total = analytics?.totalNdrs ?? 0;
   const reached = analytics?.reached ?? 0;
   const contacted = analytics?.contacted ?? 0;
@@ -19,164 +28,200 @@ export default function DashboardView({ analytics, onNavigate }) {
   const rto = analytics?.rtoCount ?? 0;
   const optOut = analytics?.optOutCount ?? 0;
   const rescueRate = Number(analytics?.rescuedRatePercent ?? 0);
-  const medianSec = analytics?.medianResolutionSeconds ?? 0;
   const costPerRescueUsd = Number(analytics?.costPerRescueUsd ?? 0);
   const costPerRescueInr = Number(analytics?.costPerRescueInr ?? 0);
   const totalAiCalls = analytics?.totalAiCalls ?? 0;
 
+  const escalatedShipments = shipments.filter(
+    (s) => s.status === "ESCALATED"
+  );
+
+  const languageEntries = Object.entries(analytics?.byLanguage || {})
+    .map(([lang, raw]) => {
+      const count =
+        raw !== null && typeof raw === "object"
+          ? Number(raw.count ?? raw.value ?? 0)
+          : Number(raw) || 0;
+      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+      return { lang, label: formatLangLabel(lang), count, pct };
+    })
+    .sort((a, b) => b.count - a.count);
+
+  const langMaxTotal =
+    languageEntries.reduce((acc, item) => acc + item.count, 0) || total || 1;
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-            Operations Overview
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Live summary of Cash-on-Delivery NDR outreach, outcomes, and real token spend.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => onNavigate("analytics")}
-          className="focus-ring inline-flex items-center gap-1.5 self-start rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 sm:self-auto"
-        >
-          Open Analytics
-          <ArrowRight className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {/* Primary KPI strip */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <MetricTile
-          label="Total NDRs"
+      {/* Hairline-divided 4-column KPI strip */}
+      <section
+        aria-label="Key rescue metrics"
+        className="grid grid-cols-1 divide-y divide-zinc-200 overflow-hidden rounded-md border border-zinc-200 bg-white sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0"
+      >
+        <StripStat
+          label="Total NDR shipments"
           value={total}
-          sub={`${reached} reached · ${contacted} contacted`}
-          icon={Package}
+          detail={`${contacted} contacted · ${reached} reached`}
         />
-        <MetricTile
-          label="Rescue Rate"
-          value={`${rescueRate}%`}
-          sub={`${rescued} rescued · ${rto} RTO`}
-          icon={CheckCircle2}
-          highlight
+        <StripStat
+          label="Rescued shipments"
+          value={rescued}
+          detail={`${rescueRate}% rescue rate`}
+          tone="text-emerald-800"
         />
-        <MetricTile
-          label="Median Resolution"
-          value={`${medianSec}s`}
-          sub={`${optOut} opt-outs`}
-          icon={Activity}
-        />
-        <MetricTile
-          label="Real Cost / Rescue"
+        <StripStat
+          label="Real cost / rescue"
           value={`$${costPerRescueUsd.toFixed(6)}`}
-          sub={`₹${costPerRescueInr.toFixed(4)} · ${totalAiCalls} AI calls`}
-          icon={Sparkles}
-          mono
+          detail={`₹${costPerRescueInr.toFixed(4)} · ${totalAiCalls} AI calls`}
         />
-      </div>
+        <StripStat
+          label="Escalated to human"
+          value={escalatedShipments.length}
+          detail={`${rto} RTO · ${optOut} opted out`}
+          tone={escalatedShipments.length > 0 ? "text-rose-700" : "text-zinc-950"}
+        />
+      </section>
 
-      {/* Action rail & policy posture */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-panel lg:col-span-7">
-          <h2 className="text-sm font-semibold text-slate-900">
-            Quick Workflows
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Jump directly into active triage, customer simulation, or sandbox NDR creation.
-          </p>
-          <div className="mt-4 divide-y divide-slate-100 border-t border-slate-100">
-            <QuickRow
-              icon={Package}
-              title="Review Shipments & Conversations"
-              desc="Filter by brand, reason, status, language, or date and inspect masked threads."
-              actionLabel="Open Shipments"
-              onClick={() => onNavigate("shipments")}
-            />
-            <QuickRow
-              icon={MessageSquare}
-              title="Test Customer Chat Simulator"
-              desc="Verify text-only gate, pincode checks, multilingual replies, and STOP opt-out."
-              actionLabel="Open Simulator"
-              onClick={() => onNavigate("simulator")}
-            />
-            <QuickRow
-              icon={FlaskConical}
-              title="Trigger Sandbox NDR"
-              desc="Create a live test shipment (attempt 6 exercises zero-AI auto-RTO)."
-              actionLabel="Open Demo Panel"
-              onClick={() => onNavigate("demo")}
-            />
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-panel lg:col-span-5">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-emerald-600" />
-            <h2 className="text-sm font-semibold text-slate-900">
-              Active Policy Gates
+      {/* Two-column asymmetric row (~2:1 split) — Recent NDR conversations table intentionally skipped */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left: Priority escalation queue */}
+        <section className="overflow-hidden rounded-md border border-zinc-200 bg-white lg:col-span-8">
+          <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5">
+            <h2 className="text-sm font-semibold text-zinc-950">
+              Priority escalation queue
             </h2>
+            <button
+              type="button"
+              onClick={() => onNavigate("shipments")}
+              className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
+            >
+              View all shipments
+            </button>
           </div>
-          <ul className="mt-4 space-y-2.5 text-xs text-slate-600">
-            <PolicyItem label="Text-Only Gate" value="Non-text → 0 AI tokens" />
-            <PolicyItem label="Explicit STOP" value="Immediate opt-out & block" />
-            <PolicyItem label="Max Attempts" value="Attempt > 5 → Auto-RTO" />
-            <PolicyItem label="Pincode Serviceability" value="Checked before TMS write" />
-            <PolicyItem label="Confirmation Gate" value="Required before all writes" />
-            <PolicyItem label="Customer Human Button" value="Disabled (policy rule)" />
-          </ul>
-        </div>
+
+          {escalatedShipments.length > 0 ? (
+            <div className="divide-y divide-zinc-200">
+              {escalatedShipments.map((s) => (
+                <div
+                  key={s.id || s.awb}
+                  className="flex flex-wrap items-center justify-between gap-4 px-5 py-4 transition-colors hover:bg-zinc-50"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded border border-rose-200 bg-rose-50 text-rose-600">
+                      <ShieldAlert className="h-4 w-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono-data text-sm font-semibold text-zinc-950">
+                          {s.awb}
+                        </span>
+                        <span className="text-xs text-zinc-600">
+                          {s.brandName}
+                        </span>
+                        <StatusPill className="border-zinc-200 bg-white text-zinc-700">
+                          {formatLangLabel(s.preferredLanguage)}
+                        </StatusPill>
+                      </div>
+                      <p className="mt-1 text-xs text-zinc-500">
+                        {s.reasonCode} · Attempt {s.attemptNo} · Status:{" "}
+                        <span className="font-semibold text-rose-700">
+                          ESCALATED
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() =>
+                      onOpenShipment
+                        ? onOpenShipment(s.awb)
+                        : onNavigate("shipments")
+                    }
+                    className="shrink-0"
+                  >
+                    Take over
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+              <div className="flex h-9 w-9 items-center justify-center rounded border border-emerald-200 bg-emerald-50 text-emerald-700">
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <p className="mt-3 text-sm font-medium text-zinc-950">
+                No active escalations
+              </p>
+              <p className="mt-1 max-w-sm text-xs text-zinc-500">
+                All active NDR threads are currently handled by automated policy gates and Dual Gemini routing.
+              </p>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onNavigate("demo")}
+                className="mt-4"
+              >
+                Trigger sandbox NDR
+              </Button>
+            </div>
+          )}
+        </section>
+
+        {/* Right: Language distribution progress bars */}
+        <section className="overflow-hidden rounded-md border border-zinc-200 bg-white lg:col-span-4">
+          <div className="border-b border-zinc-200 px-5 py-3.5">
+            <h2 className="text-sm font-semibold text-zinc-950">
+              Language distribution
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Preferred script across active and resolved threads
+            </p>
+          </div>
+          <div className="space-y-4 p-5">
+            {languageEntries.length > 0 ? (
+              languageEntries.map((item) => {
+                const widthPct = Math.round((item.count / langMaxTotal) * 100);
+                return (
+                  <div key={item.lang} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-zinc-800">
+                        {item.label}
+                      </span>
+                      <span className="tabular-nums text-zinc-500">
+                        {item.count} ({widthPct}%)
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden bg-zinc-100">
+                      <div
+                        className="h-full bg-blue-600"
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <p className="py-6 text-center text-xs text-zinc-500">
+                No language usage recorded yet.
+              </p>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   );
 }
 
-function MetricTile({ label, value, sub, icon: Icon, highlight, mono }) {
+function StripStat({ label, value, detail, tone = "text-zinc-950" }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
-      <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-        <span>{label}</span>
-        <Icon className={`h-4 w-4 ${highlight ? "text-emerald-600" : "text-slate-400"}`} />
-      </div>
-      <div
-        className={`tabular mt-2 text-2xl font-semibold tracking-tight text-slate-900 ${
-          mono ? "font-mono text-xl" : ""
-        }`}
+    <div className="p-5">
+      <p className="text-xs font-medium text-zinc-500">{label}</p>
+      <p
+        className={`tabular-nums mt-1.5 text-2xl font-semibold tracking-tight ${tone}`}
       >
         {value}
-      </div>
-      <div className="tabular mt-1 text-xs text-slate-500">{sub}</div>
+      </p>
+      <p className="mt-1 text-xs text-zinc-500 tabular-nums">{detail}</p>
     </div>
-  );
-}
-
-function QuickRow({ icon: Icon, title, desc, actionLabel, onClick }) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-3.5 first:pt-3 last:pb-0">
-      <div className="flex items-start gap-3">
-        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">
-          <Icon className="h-4 w-4" />
-        </div>
-        <div>
-          <div className="text-xs font-semibold text-slate-900">{title}</div>
-          <div className="mt-0.5 text-xs text-slate-500">{desc}</div>
-        </div>
-      </div>
-      <button
-        type="button"
-        onClick={onClick}
-        className="focus-ring shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-      >
-        {actionLabel}
-      </button>
-    </div>
-  );
-}
-
-function PolicyItem({ label, value }) {
-  return (
-    <li className="flex items-center justify-between gap-3 border-b border-slate-100 pb-2 last:border-b-0 last:pb-0">
-      <span className="font-medium text-slate-800">{label}</span>
-      <span className="text-right text-slate-500">{value}</span>
-    </li>
   );
 }

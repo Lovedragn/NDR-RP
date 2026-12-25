@@ -1,27 +1,23 @@
 "use client";
 
+import { StatusPill } from "./ui";
+
 const STATUS_STYLES = {
-  RESOLVED: "bg-emerald-50 text-emerald-800 border-emerald-200",
-  RESCUED_REATTEMPT: "bg-emerald-50 text-emerald-800 border-emerald-200",
-  RESCUED_ADDRESS_UPDATE: "bg-emerald-50 text-emerald-800 border-emerald-200",
-  RESCUED_PREPAID_SWITCH: "bg-emerald-50 text-emerald-800 border-emerald-200",
-  OPTED_OUT: "bg-slate-100 text-slate-700 border-slate-300",
-  ESCALATED: "bg-amber-50 text-amber-800 border-amber-200",
-  RTO_INITIATED: "bg-rose-50 text-rose-800 border-rose-200",
-  RTO_CONFIRMED: "bg-rose-50 text-rose-800 border-rose-200",
-  WAITING_FOR_CONFIRMATION: "bg-sky-50 text-sky-800 border-sky-200",
-  WAITING_FOR_CUSTOMER: "bg-indigo-50 text-indigo-800 border-indigo-200",
-  COLLECTING_DETAILS: "bg-indigo-50 text-indigo-800 border-indigo-200"
+  RESOLVED: "border-emerald-300 bg-white text-emerald-800",
+  RESCUED_REATTEMPT: "border-emerald-300 bg-white text-emerald-800",
+  RESCUED_ADDRESS_UPDATE: "border-emerald-300 bg-white text-emerald-800",
+  RESCUED_PREPAID_SWITCH: "border-emerald-300 bg-white text-emerald-800",
+  OPTED_OUT: "border-zinc-300 bg-white text-zinc-600",
+  ESCALATED: "border-rose-300 bg-white text-rose-700",
+  RTO_INITIATED: "border-rose-300 bg-white text-rose-700",
+  RTO_CONFIRMED: "border-rose-300 bg-white text-rose-700",
+  WAITING_FOR_CONFIRMATION: "border-amber-300 bg-white text-amber-800",
+  WAITING_FOR_CUSTOMER: "border-zinc-200 bg-white text-zinc-700",
+  COLLECTING_DETAILS: "border-amber-300 bg-white text-amber-800"
 };
 
 export default function StatusBadge({ status }) {
   const styles =
-    STATUS_STYLES[status] || "bg-slate-100 text-slate-700 border-slate-200";
-  return (
-    <span
-      className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold tracking-tight ${styles}`}
-    >
-      {status || "UNKNOWN"}
-    </span>
-  );
+    STATUS_STYLES[status] || "border-zinc-300 bg-white text-zinc-700";
+  return <StatusPill className={styles}>{status || "UNKNOWN"}</StatusPill>;
 }
