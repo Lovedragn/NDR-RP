@@ -6,11 +6,14 @@ export default function AnalyticsView({ analytics }) {
   const rto = analytics?.rtoCount ?? 0;
   const optOut = analytics?.optOutCount ?? 0;
   const rescueRate = Number(analytics?.rescuedRatePercent ?? 0);
+  const avgResolutionSec = Number(analytics?.averageResolutionSeconds ?? 0);
+  const medianResolutionSec = Number(analytics?.medianResolutionSeconds ?? 0);
   const totalCostUsd = Number(analytics?.totalAiCostUsd ?? 0);
   const totalCostInr = Number(analytics?.totalAiCostInr ?? 0);
   const costPerRescueUsd = Number(analytics?.costPerRescueUsd ?? 0);
   const costPerRescueInr = Number(analytics?.costPerRescueInr ?? 0);
   const totalAiCalls = analytics?.totalAiCalls ?? 0;
+  const modelEntries = Object.entries(analytics?.byModel || {});
 
   return (
     <div className="space-y-6">
@@ -53,14 +56,31 @@ export default function AnalyticsView({ analytics }) {
             aria-label="Rescued shipment rate"
           />
         </div>
+
+        <div className="mt-4 flex flex-wrap gap-6 border-t border-slate-100 pt-3 text-xs text-slate-600">
+          <div className="tabular">
+            <span className="text-slate-500">Average resolution time:</span>{" "}
+            <span className="font-semibold text-slate-900">{avgResolutionSec}s</span>
+          </div>
+          <div className="tabular">
+            <span className="text-slate-500">Median resolution time:</span>{" "}
+            <span className="font-semibold text-slate-900">{medianResolutionSec}s</span>
+          </div>
+        </div>
       </div>
 
       {/* Distribution breakdowns */}
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <DistributionCard
           title="By Brand"
           data={analytics?.byBrand}
           emptyText="No brand data recorded yet."
+        />
+        <DistributionCard
+          title="Brand RTO Trends"
+          data={analytics?.rtoByBrand}
+          emptyText="No brand RTO data recorded yet."
+          barColor="bg-rose-500/80"
         />
         <DistributionCard
           title="By NDR Reason"
@@ -115,6 +135,59 @@ export default function AnalyticsView({ analytics }) {
             </div>
           </div>
         </div>
+
+        {/* Per-model breakdown */}
+        <div className="mt-4 border-t border-slate-100 pt-4">
+          <h3 className="text-xs font-semibold text-slate-900">
+            Per-Model Token Cost Breakdown
+          </h3>
+          {modelEntries.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500">
+              No per-model usage recorded yet.
+            </p>
+          ) : (
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-[11px] font-medium text-slate-500">
+                    <th className="py-2 pr-4">Model</th>
+                    <th className="py-2 pr-4 text-right">Calls</th>
+                    <th className="py-2 pr-4 text-right">Cost (USD)</th>
+                    <th className="py-2 text-right">Cost (INR)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {modelEntries.map(([model, raw]) => {
+                    const isObj = raw !== null && typeof raw === "object";
+                    const calls = isObj ? Number(raw.calls ?? raw.count ?? 0) : 0;
+                    const usd = isObj
+                      ? Number(raw.costUsd ?? raw.totalCostUsd ?? 0)
+                      : Number(raw) || 0;
+                    const inr = isObj
+                      ? Number(raw.costInr ?? raw.totalCostInr ?? 0)
+                      : 0;
+                    return (
+                      <tr key={model}>
+                        <td className="py-2 pr-4 font-mono text-[11px] font-medium text-slate-800">
+                          {model}
+                        </td>
+                        <td className="tabular py-2 pr-4 text-right text-slate-600">
+                          {calls}
+                        </td>
+                        <td className="tabular py-2 pr-4 text-right font-mono text-slate-900">
+                          ${usd.toFixed(8)}
+                        </td>
+                        <td className="tabular py-2 text-right font-mono text-slate-600">
+                          ₹{inr.toFixed(4)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -130,9 +203,21 @@ function OutcomeStat({ label, value, dot }) {
   );
 }
 
-function DistributionCard({ title, data, emptyText, uppercaseKeys }) {
-  const entries = Object.entries(data || {}).sort((a, b) => Number(b[1]) - Number(a[1]));
-  const maxVal = entries.reduce((m, [, v]) => Math.max(m, Number(v) || 0), 0);
+function DistributionCard({ title, data, emptyText, uppercaseKeys, barColor = "bg-emerald-600/80" }) {
+  const entries = Object.entries(data || {})
+    .map(([key, rawVal]) => {
+      if (rawVal !== null && typeof rawVal === "object") {
+        const val = Number(rawVal.rtoCount ?? rawVal.count ?? rawVal.value ?? 0);
+        const rate = rawVal.rtoRatePercent;
+        const label =
+          rate !== undefined && rate !== null ? `${val} (${rate}%)` : String(val);
+        return [key, val, label];
+      }
+      const val = Number(rawVal) || 0;
+      return [key, val, String(val)];
+    })
+    .sort((a, b) => b[1] - a[1]);
+  const maxVal = entries.reduce((m, [, v]) => Math.max(m, v), 0);
 
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-panel">
@@ -141,8 +226,7 @@ function DistributionCard({ title, data, emptyText, uppercaseKeys }) {
         {entries.length === 0 && (
           <p className="py-4 text-center text-slate-500">{emptyText}</p>
         )}
-        {entries.map(([key, rawVal]) => {
-          const val = Number(rawVal) || 0;
+        {entries.map(([key, val, label]) => {
           const pct = maxVal > 0 ? (val / maxVal) * 100 : 0;
           return (
             <div key={key} className="space-y-1">
@@ -155,12 +239,12 @@ function DistributionCard({ title, data, emptyText, uppercaseKeys }) {
                   {key}
                 </span>
                 <span className="tabular text-[11px] font-semibold text-slate-900">
-                  {val}
+                  {label}
                 </span>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                 <div
-                  className="h-full rounded-full bg-emerald-600/80"
+                  className={`h-full rounded-full ${barColor}`}
                   style={{ width: `${pct}%` }}
                 />
               </div>

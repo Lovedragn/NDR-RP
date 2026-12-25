@@ -125,7 +125,7 @@ public class AppProperties {
         private String baseUrl = "https://generativelanguage.googleapis.com";
         private String decisionModel = "gemini-decision-2";
         private String generativeModel = "gemini-3.5-flash-lite";
-        private double decisionConfidenceThreshold = 0.75;
+        private double decisionConfidenceThreshold = 0.85;
         private double optOutUncertainThreshold = 0.45;
         private double escalationConfidenceThreshold = 0.70;
 
