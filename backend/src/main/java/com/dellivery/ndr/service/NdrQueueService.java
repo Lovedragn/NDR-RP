@@ -104,7 +104,10 @@ public class NdrQueueService {
             queueRepo.saveAndFlush(entry);
             return new EnqueueResult(true, "queued", dedupKey, awb, source);
         } catch (DataIntegrityViolationException dup) {
-            return new EnqueueResult(false, "duplicate", dedupKey, awb, source);
+            if (queueRepo.findByDedupKey(dedupKey).isPresent()) {
+                return new EnqueueResult(false, "duplicate", dedupKey, awb, source);
+            }
+            throw dup;
         }
     }
 
@@ -241,12 +244,13 @@ public class NdrQueueService {
                 .map(QueueItemView::from)
                 .toList();
 
-        List<NdrQueueEntry> recentSent = queueRepo
-                .findTop100ByStatusOrderByProcessedAtDescIdDesc(STATUS_SENT);
-        List<Long> recentSentIds = recentSent.stream().map(NdrQueueEntry::getId).toList();
-        List<QueueItemView> recentSentItems = recentSent.stream().limit(15).map(QueueItemView::from).toList();
+        List<Long> recentSentIds = queueRepo
+                .findTop100ByStatusOrderByProcessedAtDescIdDesc(STATUS_SENT)
+                .stream()
+                .map(NdrQueueEntry::getId)
+                .toList();
 
-        return new QueueSnapshot(paused, workerThreads, counts, activeItems, failedItems, recentSentIds, recentSentItems);
+        return new QueueSnapshot(paused, workerThreads, counts, activeItems, failedItems, recentSentIds);
     }
 
     private String serializePayload(NdrWebhookPayload payload) {
@@ -310,7 +314,6 @@ public class NdrQueueService {
             Map<String, Long> counts,
             List<QueueItemView> activeItems,
             List<QueueItemView> failedItems,
-            List<Long> recentSentIds,
-            List<QueueItemView> recentSentItems
+            List<Long> recentSentIds
     ) {}
 }

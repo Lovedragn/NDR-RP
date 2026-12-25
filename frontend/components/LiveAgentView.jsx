@@ -61,6 +61,54 @@ export default function LiveAgentView({
 
   const prevActiveRef = useRef(new Map());
   const exitTimersRef = useRef([]);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      exitTimersRef.current.forEach((t) => clearTimeout(t));
+    };
+  }, []);
+
+  function applySnapshot(data) {
+    if (!data || !mountedRef.current) return;
+    const nextActive = data.activeItems || [];
+    const nextActiveIds = new Set(nextActive.map((item) => item.id));
+    const sentIds = new Set(data.recentSentIds || []);
+
+    const newlySent = [];
+    prevActiveRef.current.forEach((prevItem, id) => {
+      if (!nextActiveIds.has(id) && sentIds.has(id)) {
+        newlySent.push({ ...prevItem, status: "SENT", _exiting: true });
+      }
+    });
+
+    if (newlySent.length > 0) {
+      setExitingItems((prev) => {
+        const seen = new Set(prev.map((x) => x.id));
+        const additions = newlySent.filter((x) => !seen.has(x.id));
+        return additions.length ? [...additions, ...prev] : prev;
+      });
+
+      const removeIds = new Set(newlySent.map((x) => x.id));
+      const timer = setTimeout(() => {
+        if (mountedRef.current) {
+          setExitingItems((prev) =>
+            prev.filter((item) => !removeIds.has(item.id))
+          );
+        }
+      }, EXIT_ANIMATION_MS);
+      exitTimersRef.current.push(timer);
+    }
+
+    const nextMap = new Map();
+    nextActive.forEach((item) => nextMap.set(item.id, item));
+    prevActiveRef.current = nextMap;
+
+    setSnapshot(data);
+    if (onSnapshotUpdate) onSnapshotUpdate(data);
+  }
 
   useEffect(() => {
     if (initialSnapshot && !snapshot) {
@@ -86,42 +134,7 @@ export default function LiveAgentView({
           headers: getAuthHeaders(token)
         });
         if (cancelled) return;
-
-        const nextActive = data?.activeItems || [];
-        const nextActiveIds = new Set(nextActive.map((item) => item.id));
-        const sentIds = new Set(data?.recentSentIds || []);
-
-        const newlySent = [];
-        prevActiveRef.current.forEach((prevItem, id) => {
-          if (!nextActiveIds.has(id) && sentIds.has(id)) {
-            newlySent.push({ ...prevItem, status: "SENT", _exiting: true });
-          }
-        });
-
-        if (newlySent.length > 0) {
-          setExitingItems((prev) => {
-            const seen = new Set(prev.map((x) => x.id));
-            const additions = newlySent.filter((x) => !seen.has(x.id));
-            return additions.length ? [...additions, ...prev] : prev;
-          });
-
-          const removeIds = new Set(newlySent.map((x) => x.id));
-          const timer = setTimeout(() => {
-            if (!cancelled) {
-              setExitingItems((prev) =>
-                prev.filter((item) => !removeIds.has(item.id))
-              );
-            }
-          }, EXIT_ANIMATION_MS);
-          exitTimersRef.current.push(timer);
-        }
-
-        const nextMap = new Map();
-        nextActive.forEach((item) => nextMap.set(item.id, item));
-        prevActiveRef.current = nextMap;
-
-        setSnapshot(data);
-        if (onSnapshotUpdate) onSnapshotUpdate(data);
+        applySnapshot(data);
       } catch (err) {
         if (!cancelled && err.status !== 401 && onNotify) {
           onNotify(err.message || "Failed to refresh queue snapshot");
@@ -137,12 +150,6 @@ export default function LiveAgentView({
     };
   }, [token]);
 
-  useEffect(() => {
-    return () => {
-      exitTimersRef.current.forEach((t) => clearTimeout(t));
-    };
-  }, []);
-
   async function handleTogglePause() {
     if (!token || pauseBusy) return;
     setPauseBusy(true);
@@ -154,8 +161,7 @@ export default function LiveAgentView({
         body: JSON.stringify({ paused: nextPaused })
       });
       if (res?.snapshot) {
-        setSnapshot(res.snapshot);
-        if (onSnapshotUpdate) onSnapshotUpdate(res.snapshot);
+        applySnapshot(res.snapshot);
       }
       if (onNotify) {
         onNotify(
@@ -188,8 +194,7 @@ export default function LiveAgentView({
       const snap = await apiFetch("/v1/ops/queue", {
         headers: getAuthHeaders(token)
       });
-      setSnapshot(snap);
-      if (onSnapshotUpdate) onSnapshotUpdate(snap);
+      applySnapshot(snap);
     } catch (err) {
       if (onNotify) onNotify(err.message || "TMS sync failed");
     } finally {
