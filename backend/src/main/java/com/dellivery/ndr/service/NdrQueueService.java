@@ -125,7 +125,7 @@ public class NdrQueueService {
         boolean next = requestedPaused == null ? !control.isAutoDispatchPaused() : requestedPaused;
         control.setAutoDispatchPaused(next);
         control.setUpdatedAt(Instant.now());
-        controlRepo.save(control);
+        controlRepo.saveAndFlush(control);
         log.info("NDR Intake Pause updated: auto_dispatch_paused={}", next);
         return next;
     }
