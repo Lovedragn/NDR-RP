@@ -119,7 +119,7 @@ class TmsClientTest {
     void honors429RetryAfterCooldownAnd30PerMinLimit() {
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.RETRY_AFTER, "5");
-        mockServer.expect(requestTo("https://tms.test/v1/ndr"))
+        mockServer.expect(requestTo("https://tms.test/v1/ndr?status=open&page=1&per_page=50"))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).headers(headers));
 
         assertThrows(Exception.class, () -> tmsClient.listNdr());
@@ -131,7 +131,7 @@ class TmsClientTest {
     void failsFastOnActiveCooldownDuringIdempotentPostWithoutRetrying() {
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.RETRY_AFTER, "5");
-        mockServer.expect(requestTo("https://tms.test/v1/ndr"))
+        mockServer.expect(requestTo("https://tms.test/v1/ndr?status=open&page=1&per_page=50"))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).headers(headers));
         assertThrows(Exception.class, () -> tmsClient.listNdr());
 

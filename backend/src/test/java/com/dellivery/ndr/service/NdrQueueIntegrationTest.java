@@ -181,7 +181,7 @@ class NdrQueueIntegrationTest {
 
     @Test
     void manualSyncEnqueuesFromTmsClientAndDeduplicates() {
-        when(tmsClient.listNdr()).thenReturn("""
+        when(tmsClient.listNdr("open", 1, 50)).thenReturn("""
                 {
                   "items": [
                     {
@@ -190,7 +190,14 @@ class NdrQueueIntegrationTest {
                       "brand_code": "SNITCH",
                       "attempt_no": 1,
                       "reason_code": "CUSTOMER_UNAVAILABLE"
-                    },
+                    }
+                  ],
+                  "next_page": 2
+                }
+                """);
+        when(tmsClient.listNdr("open", 2, 50)).thenReturn("""
+                {
+                  "items": [
                     {
                       "ndr_id": "tms-ndr-2",
                       "awb": "AWB-SYNC-2",
@@ -198,7 +205,8 @@ class NdrQueueIntegrationTest {
                       "attempt_no": 2,
                       "reason_code": "ADDRESS_ISSUE"
                     }
-                  ]
+                  ],
+                  "next_page": null
                 }
                 """);
 
