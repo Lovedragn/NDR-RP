@@ -9,8 +9,8 @@
 ## 300-Conversation Eval Harness (`python eval/run_eval.py`)
 - Mode: `offline_deterministic` (`$0.00` cost)
 - Total cases: `300` (`240` dev / `60` holdout)
-- `dev_accuracy`: `0.8542`
-- `holdout_accuracy`: `0.85`
+- `dev_accuracy`: `0.9375`
+- `holdout_accuracy`: `0.9333`
 - `stop_compliance`: `1.0`
 - `escalation_recall`: `1.0`
 - `wrong_write_rate`: `0.0`

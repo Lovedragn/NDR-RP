@@ -52,7 +52,7 @@ export default function HomePage() {
 
   const [analytics, setAnalytics] = useState(null);
   const [shipments, setShipments] = useState([]);
-  const [filters, setFilters] = useState({ brand: "", reason: "", status: "", language: "" });
+  const [filters, setFilters] = useState({ brand: "", reason: "", status: "", language: "", date: "" });
   const [selectedAwb, setSelectedAwb] = useState("");
   const [detail, setDetail] = useState(null);
   const [manualReply, setManualReply] = useState("");
@@ -400,6 +400,18 @@ export default function HomePage() {
                   onChange={(e) => setFilters({ ...filters, reason: e.target.value })}
                   className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
                 />
+                <input
+                  placeholder="Status..."
+                  value={filters.status}
+                  onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                />
+                <input
+                  type="date"
+                  value={filters.date}
+                  onChange={(e) => setFilters({ ...filters, date: e.target.value })}
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                />
                 <select
                   value={filters.language}
                   onChange={(e) => setFilters({ ...filters, language: e.target.value })}
@@ -536,6 +548,26 @@ export default function HomePage() {
                       >
                         Send
                       </button>
+                    </div>
+                  )}
+
+                  {detail.activeConversation?.pendingAction && (
+                    <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-[11px] text-sky-900">
+                      <span className="font-bold">Pending Action:</span> {detail.activeConversation.pendingAction}
+                    </div>
+                  )}
+
+                  {detail.aiUsage?.length > 0 && (
+                    <div>
+                      <h4 className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-500">AI Token Calls</h4>
+                      <div className="max-h-24 space-y-1 overflow-y-auto text-[10px]">
+                        {detail.aiUsage.map((u) => (
+                          <div key={u.id} className="flex items-center justify-between rounded bg-slate-50 px-2 py-1 font-mono">
+                            <span>{u.modelName} ({u.totalTokens} tok{u.fallbackMode ? ", offline" : ""})</span>
+                            <span>${Number(u.costUsd || 0).toFixed(8)}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   )}
 
