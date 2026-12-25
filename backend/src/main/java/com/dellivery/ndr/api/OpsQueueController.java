@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.client.HttpStatusCodeException;
 
 import java.util.Map;
 
@@ -78,6 +79,13 @@ public class OpsQueueController {
         } catch (TmsRateLimitException ex) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
                     .body(Map.of("error", ex.getMessage()));
+        } catch (HttpStatusCodeException ex) {
+            if (ex.getStatusCode() == HttpStatus.UNAUTHORIZED) {
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                        .body(Map.of("error", "TMS API key is missing or invalid. Set TMS_API_KEY and restart the backend."));
+            }
+            return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                    .body(Map.of("error", ex.getMessage() == null ? "TMS sync failed" : ex.getMessage()));
         } catch (Exception ex) {
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .body(Map.of("error", ex.getMessage() == null ? "TMS sync failed" : ex.getMessage()));

@@ -62,6 +62,7 @@ export default function LiveAgentView({
   const prevActiveRef = useRef(new Map());
   const exitTimersRef = useRef([]);
   const mountedRef = useRef(true);
+  const snapshotSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -129,11 +130,12 @@ export default function LiveAgentView({
     let cancelled = false;
 
     async function poll() {
+      const seqAtStart = snapshotSeqRef.current;
       try {
         const data = await apiFetch("/v1/ops/queue", {
           headers: getAuthHeaders(token)
         });
-        if (cancelled) return;
+        if (cancelled || seqAtStart !== snapshotSeqRef.current) return;
         applySnapshot(data);
       } catch (err) {
         if (!cancelled && err.status !== 401 && onNotify) {
@@ -155,11 +157,13 @@ export default function LiveAgentView({
     setPauseBusy(true);
     try {
       const nextPaused = !(snapshot?.paused);
+      snapshotSeqRef.current += 1;
       const res = await apiFetch("/v1/ops/queue/pause", {
         method: "POST",
         headers: getAuthHeaders(token),
         body: JSON.stringify({ paused: nextPaused })
       });
+      snapshotSeqRef.current += 1;
       if (res?.snapshot) {
         applySnapshot(res.snapshot);
       }

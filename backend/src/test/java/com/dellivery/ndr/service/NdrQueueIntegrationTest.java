@@ -16,9 +16,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.web.client.HttpClientErrorException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -307,5 +310,25 @@ class NdrQueueIntegrationTest {
         List<NdrQueueEntry> rows = queueRepo.findAll();
         assertEquals(1, rows.size());
         assertEquals("SENT", rows.get(0).getStatus());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void manualSyncReturns503WithClearMessageOnTms401WithoutLoggingOutAdmin() {
+        when(tmsClient.listNdr("open", 1, 50)).thenThrow(
+                HttpClientErrorException.create(
+                        HttpStatus.UNAUTHORIZED,
+                        "Unauthorized",
+                        HttpHeaders.EMPTY,
+                        "{\"error\":{\"code\":\"UNAUTHORIZED\",\"message\":\"Missing or invalid API key\"}}".getBytes(),
+                        null
+                )
+        );
+
+        ResponseEntity<?> resp = opsQueueController.manualSync(authHeader);
+        assertEquals(503, resp.getStatusCode().value());
+        Map<String, Object> body = (Map<String, Object>) resp.getBody();
+        assertNotNull(body);
+        assertTrue(String.valueOf(body.get("error")).contains("TMS_API_KEY"));
     }
 }
