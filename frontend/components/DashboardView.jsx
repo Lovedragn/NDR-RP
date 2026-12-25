@@ -18,6 +18,7 @@ function formatLangLabel(code) {
 export default function DashboardView({
   analytics,
   shipments = [],
+  queueSnapshot = null,
   onNavigate,
   onOpenShipment
 }) {
@@ -49,6 +50,13 @@ export default function DashboardView({
 
   const langMaxTotal =
     languageEntries.reduce((acc, item) => acc + item.count, 0) || total || 1;
+
+  const activeQueueItems = queueSnapshot?.activeItems || [];
+  const queueCount =
+    (queueSnapshot?.counts?.QUEUED ?? 0) +
+    (queueSnapshot?.counts?.PROCESSING ?? 0);
+  const topQueuedItems = activeQueueItems.slice(0, 5);
+  const intakePaused = Boolean(queueSnapshot?.paused);
 
   return (
     <div className="space-y-6">
@@ -208,6 +216,66 @@ export default function DashboardView({
           </div>
         </section>
       </div>
+
+      {/* Compact Queued NDRs summary card */}
+      <section className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-sm font-semibold text-zinc-950">Queued NDRs</h2>
+            <StatusPill className="border-zinc-200 bg-zinc-50 text-zinc-700 tabular-nums">
+              {queueCount} active
+            </StatusPill>
+            {intakePaused && (
+              <StatusPill className="border-amber-200 bg-amber-50 text-amber-800">
+                PAUSED
+              </StatusPill>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate("live")}
+            className="text-xs font-medium text-blue-600 hover:text-blue-700 hover:underline"
+          >
+            Open Live Agent
+          </button>
+        </div>
+
+        {topQueuedItems.length > 0 ? (
+          <div className="divide-y divide-zinc-200">
+            {topQueuedItems.map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-xs hover:bg-zinc-50"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono-data font-semibold text-zinc-950">
+                    {item.awb}
+                  </span>
+                  <span className="text-zinc-600">
+                    {item.brandCode || "DEFAULT"}
+                  </span>
+                  <span className="text-zinc-500">
+                    Attempt {item.attemptNo} · {item.reasonCode || "CUSTOMER_UNAVAILABLE"}
+                  </span>
+                </div>
+                <StatusPill
+                  className={
+                    item.status === "PROCESSING"
+                      ? "border-blue-200 bg-blue-50 text-blue-700"
+                      : "border-zinc-200 bg-zinc-50 text-zinc-700"
+                  }
+                >
+                  {item.status}
+                </StatusPill>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="px-5 py-6 text-center text-xs text-zinc-500">
+            No NDRs currently queued in PostgreSQL.
+          </p>
+        )}
+      </section>
     </div>
   );
 }

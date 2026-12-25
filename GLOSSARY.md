@@ -47,3 +47,11 @@ _Avoid_: Escalated, override
 **SLA Reminder**:
 The single follow-up message sent when a customer does not reply to the initial outreach before moving the conversation to **Escalated**.
 _Avoid_: Spam, nudge, ping
+
+**Starter Message**:
+The initial outbound message sent to a customer when an **NDR** is processed for a **Shipment**, distinct from an **SLA Reminder**.
+_Avoid_: Ping, welcome message, blast
+
+**NDR Intake Pause**:
+An operator state that pauses automatic **NDR** polling and automated **Starter Message** dispatch while incoming events stay queued for later processing.
+_Avoid_: Shutdown, mute, stop

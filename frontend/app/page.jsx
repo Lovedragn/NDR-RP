@@ -14,6 +14,7 @@ import AnalyticsView from "../components/AnalyticsView";
 import ConversationView from "../components/ConversationView";
 import CustomerSimulator from "../components/CustomerSimulator";
 import DashboardView from "../components/DashboardView";
+import LiveAgentView from "../components/LiveAgentView";
 import OpsShell from "../components/OpsShell";
 import ShipmentsTable from "../components/ShipmentsTable";
 import { Button } from "../components/ui";
@@ -22,6 +23,10 @@ const VIEW_META = {
   dashboard: {
     title: "Operations Overview",
     subtitle: "COD rescue performance, active escalations, and language reach."
+  },
+  live: {
+    title: "Live Agent",
+    subtitle: "Monitor the PostgreSQL NDR queue, pause automated intake, or sync manually from TMS."
   },
   shipments: {
     title: "Shipments queue",
@@ -51,6 +56,7 @@ export default function HomePage() {
 
   const [analytics, setAnalytics] = useState(null);
   const [shipments, setShipments] = useState([]);
+  const [queueSnapshot, setQueueSnapshot] = useState(null);
   const [filters, setFilters] = useState({
     brand: "",
     reason: "",
@@ -137,14 +143,18 @@ export default function HomePage() {
       Object.entries(currentFilters).forEach(([k, v]) => {
         if (v) qs.set(k, v);
       });
-      const [a, s] = await Promise.all([
+      const [a, s, q] = await Promise.all([
         apiFetch("/v1/ops/analytics", { headers: getAuthHeaders(token) }),
         apiFetch(`/v1/ops/shipments?${qs.toString()}`, {
           headers: getAuthHeaders(token)
-        })
+        }),
+        apiFetch("/v1/ops/queue", { headers: getAuthHeaders(token) }).catch(
+          () => null
+        )
       ]);
       setAnalytics(a);
       setShipments(s || []);
+      if (q) setQueueSnapshot(q);
       if (!simAwb && s?.length) {
         setSimAwb(s[0].awb);
       }
@@ -348,7 +358,7 @@ export default function HomePage() {
         <>
           <Button variant="secondary" size="sm" onClick={() => refreshOps()}>
             <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-            {activeTab === "dashboard" ? "Sync TMS feed" : "Refresh"}
+            Refresh
           </Button>
           {activeTab === "dashboard" && (
             <Button
@@ -376,8 +386,18 @@ export default function HomePage() {
         <DashboardView
           analytics={analytics}
           shipments={shipments}
+          queueSnapshot={queueSnapshot}
           onNavigate={handleSelectTab}
           onOpenShipment={(awb) => openShipment(awb, true)}
+        />
+      )}
+
+      {activeTab === "live" && (
+        <LiveAgentView
+          token={token}
+          initialSnapshot={queueSnapshot}
+          onSnapshotUpdate={setQueueSnapshot}
+          onNotify={notify}
         />
       )}
 

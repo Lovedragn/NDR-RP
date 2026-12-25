@@ -9,6 +9,7 @@ public class AppProperties {
 
     private RedisProps redis = new RedisProps();
     private TmsProps tms = new TmsProps();
+    private QueueProps queue = new QueueProps();
     private NdrProps ndr = new NdrProps();
     private AdminProps admin = new AdminProps();
     private AiProps ai = new AiProps();
@@ -18,6 +19,8 @@ public class AppProperties {
     public void setRedis(RedisProps redis) { this.redis = redis; }
     public TmsProps getTms() { return tms; }
     public void setTms(TmsProps tms) { this.tms = tms; }
+    public QueueProps getQueue() { return queue; }
+    public void setQueue(QueueProps queue) { this.queue = queue; }
     public NdrProps getNdr() { return ndr; }
     public void setNdr(NdrProps ndr) { this.ndr = ndr; }
     public AdminProps getAdmin() { return admin; }
@@ -73,6 +76,22 @@ public class AppProperties {
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
         public long getIntervalMs() { return intervalMs; }
         public void setIntervalMs(long intervalMs) { this.intervalMs = intervalMs; }
+    }
+
+    public static class QueueProps {
+        private int workerThreads = 2;
+        private boolean workersEnabled = true;
+        private long pollIntervalMs = 500;
+        private int maxRetries = 3;
+
+        public int getWorkerThreads() { return workerThreads; }
+        public void setWorkerThreads(int workerThreads) { this.workerThreads = workerThreads; }
+        public boolean isWorkersEnabled() { return workersEnabled; }
+        public void setWorkersEnabled(boolean workersEnabled) { this.workersEnabled = workersEnabled; }
+        public long getPollIntervalMs() { return pollIntervalMs; }
+        public void setPollIntervalMs(long pollIntervalMs) { this.pollIntervalMs = pollIntervalMs; }
+        public int getMaxRetries() { return maxRetries; }
+        public void setMaxRetries(int maxRetries) { this.maxRetries = maxRetries; }
     }
 
     public static class NdrProps {

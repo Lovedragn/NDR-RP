@@ -92,6 +92,24 @@
   background-color: #a1a1aa;
 }
 
+@keyframes queueSlideRightFade {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+    background-color: #ecfdf5;
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(48px);
+    background-color: #ecfdf5;
+  }
+}
+
+.queue-exit-slide-right {
+  animation: queueSlideRightFade 450ms ease-out forwards;
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
