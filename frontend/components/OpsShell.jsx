@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  Activity,
   BarChart3,
   FlaskConical,
   LayoutDashboard,
@@ -15,6 +16,7 @@ import {
 
 const NAV_ITEMS = [
   { id: "dashboard", label: "Overview", icon: LayoutDashboard },
+  { id: "live", label: "Live Agent", icon: Activity },
   { id: "shipments", label: "Shipments", icon: PackageSearch },
   { id: "analytics", label: "Analytics", icon: BarChart3 },
   { id: "simulator", label: "Chat Simulator", icon: MessageSquareText },
