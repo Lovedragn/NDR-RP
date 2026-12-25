@@ -106,6 +106,19 @@ export default function HomePage() {
     }
   }, [token]);
 
+  // Lightweight 5s queue refresh on Overview tab
+  useEffect(() => {
+    if (!token || activeTab !== "dashboard") return;
+    const interval = setInterval(() => {
+      apiFetch("/v1/ops/queue", { headers: getAuthHeaders(token) })
+        .then((q) => {
+          if (q) setQueueSnapshot(q);
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [token, activeTab]);
+
   function notify(msg) {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);

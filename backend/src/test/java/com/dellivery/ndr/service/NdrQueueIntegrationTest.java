@@ -99,6 +99,19 @@ class NdrQueueIntegrationTest {
         assertFalse(dup.getBody().queued());
         assertEquals("duplicate", dup.getBody().status());
 
+        // Fallback to ndr_id via WebhookController when event_id is blank
+        WebhookController.NdrWebhookRequest reqWithNdrId = new WebhookController.NdrWebhookRequest(
+                null, "ndr-wh-777", "AWB-101", "BOAT", "boAt", "Riya", "9876543211",
+                "en", "COD", new BigDecimal("500.00"), 1, "ADDRESS_ISSUE",
+                "Bad address", "560034", "Bengaluru", "Karnataka"
+        );
+        ResponseEntity<EnqueueResult> whNdrFirst = webhookController.onNdrCreated(reqWithNdrId);
+        ResponseEntity<EnqueueResult> whNdrDup = webhookController.onNdrCreated(reqWithNdrId);
+        assertEquals(202, whNdrFirst.getStatusCode().value());
+        assertTrue(whNdrFirst.getBody().queued());
+        assertFalse(whNdrDup.getBody().queued());
+        assertEquals("ndr-wh-777", whNdrFirst.getBody().dedupKey());
+
         // Fallback to ndr_id when event_id is blank
         NdrWebhookPayload noEventId = new NdrWebhookPayload(
                 null, "AWB-101", "BOAT", "boAt", "Riya", "9876543211",
