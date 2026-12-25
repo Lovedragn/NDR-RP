@@ -1,0 +1,296 @@
+package com.dellivery.ndr.tms;
+
+import com.dellivery.ndr.cache.RedisScratchpadService;
+import com.dellivery.ndr.config.AppProperties;
+import com.dellivery.ndr.domain.entity.IdempotencyRecord;
+import com.dellivery.ndr.repository.IdempotencyRecordRepository;
+import com.dellivery.ndr.tms.TmsModels.AddressUpdateRequest;
+import com.dellivery.ndr.tms.TmsModels.OptOutRequest;
+import com.dellivery.ndr.tms.TmsModels.PaymentModeRequest;
+import com.dellivery.ndr.tms.TmsModels.PincodeServiceability;
+import com.dellivery.ndr.tms.TmsModels.ReattemptRequest;
+import com.dellivery.ndr.tms.TmsModels.RtoRequest;
+import com.dellivery.ndr.tms.TmsModels.SandboxNdrRequest;
+import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import com.dellivery.ndr.tms.TmsModels.TmsShipment;
+import com.dellivery.ndr.tms.TmsModels.TmsWebhookRegisterRequest;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.RestClient;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.Instant;
+import java.util.HexFormat;
+import java.util.Optional;
+
+@Service
+public class TmsClient {
+
+    private static final Logger log = LoggerFactory.getLogger(TmsClient.class);
+
+    private final RestClient restClient;
+    private final AppProperties props;
+    private final RedisScratchpadService redis;
+    private final IdempotencyRecordRepository idempotencyRepo;
+    private final ObjectMapper objectMapper;
+
+    public TmsClient(
+            RestClient.Builder restClientBuilder,
+            AppProperties props,
+            RedisScratchpadService redis,
+            IdempotencyRecordRepository idempotencyRepo,
+            ObjectMapper objectMapper
+    ) {
+        this.restClient = restClientBuilder.baseUrl(props.getTms().getBaseUrl()).build();
+        this.props = props;
+        this.redis = redis;
+        this.idempotencyRepo = idempotencyRepo;
+        this.objectMapper = objectMapper;
+    }
+
+    public Optional<TmsShipment> getShipment(String awb) {
+        enforceRateAndCooldown();
+        try {
+            ResponseEntity<TmsShipment> resp = restClient.get()
+                    .uri("/v1/shipments/{awb}", awb)
+                    .header(HttpHeaders.AUTHORIZATION, bearer())
+                    .retrieve()
+                    .toEntity(TmsShipment.class);
+            return Optional.ofNullable(resp.getBody());
+        } catch (HttpStatusCodeException ex) {
+            if (ex.getStatusCode() == HttpStatus.NOT_FOUND) {
+                log.info("TMS shipment lookup returned 404 for awb={}", awb);
+                return Optional.empty();
+            }
+            if (ex.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) {
+                recordRetryAfter(ex.getResponseHeaders());
+            }
+            throw ex;
+        }
+    }
+
+    public String listNdr() {
+        enforceRateAndCooldown();
+        try {
+            return restClient.get()
+                    .uri("/v1/ndr")
+                    .header(HttpHeaders.AUTHORIZATION, bearer())
+                    .retrieve()
+                    .body(String.class);
+        } catch (HttpStatusCodeException ex) {
+            if (ex.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) {
+                recordRetryAfter(ex.getResponseHeaders());
+            }
+            throw ex;
+        }
+    }
+
+    public PincodeServiceability checkPincode(String pincode) {
+        enforceRateAndCooldown();
+        try {
+            PincodeServiceability result = restClient.get()
+                    .uri("/v1/pincodes/{pincode}", pincode)
+                    .header(HttpHeaders.AUTHORIZATION, bearer())
+                    .retrieve()
+                    .body(PincodeServiceability.class);
+            return result != null ? result : new PincodeServiceability(pincode, false, null, null, false, "No response");
+        } catch (HttpStatusCodeException ex) {
+            if (ex.getStatusCode() == HttpStatus.NOT_FOUND) {
+                return new PincodeServiceability(pincode, false, null, null, false, "Pincode not serviceable");
+            }
+            if (ex.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) {
+                recordRetryAfter(ex.getResponseHeaders());
+            }
+            throw ex;
+        }
+    }
+
+    public TmsActionResult reattempt(String awb, ReattemptRequest req, String idempotencyKey) {
+        return executeIdempotentPost("/v1/shipments/" + awb + "/reattempt", "REATTEMPT", awb, req, idempotencyKey);
+    }
+
+    public TmsActionResult updateAddress(String awb, AddressUpdateRequest req, String idempotencyKey) {
+        return executeIdempotentPost("/v1/shipments/" + awb + "/address", "ADDRESS_UPDATE", awb, req, idempotencyKey);
+    }
+
+    public TmsActionResult changePaymentMode(String awb, PaymentModeRequest req, String idempotencyKey) {
+        return executeIdempotentPost("/v1/shipments/" + awb + "/payment-mode", "PREPAID_SWITCH", awb, req, idempotencyKey);
+    }
+
+    public TmsActionResult triggerRto(String awb, RtoRequest req, String idempotencyKey) {
+        return executeIdempotentPost("/v1/shipments/" + awb + "/rto", "RTO", awb, req, idempotencyKey);
+    }
+
+    public TmsActionResult optOut(String awb, OptOutRequest req, String idempotencyKey) {
+        return executeIdempotentPost("/v1/shipments/" + awb + "/opt-out", "OPT_OUT", awb, req, idempotencyKey);
+    }
+
+    public TmsActionResult registerWebhook(TmsWebhookRegisterRequest req, String idempotencyKey) {
+        return executeIdempotentPost("/v1/webhooks", "WEBHOOK_REGISTER", "GLOBAL", req, idempotencyKey);
+    }
+
+    public TmsActionResult triggerSandboxNdr(SandboxNdrRequest req, String idempotencyKey) {
+        return executeIdempotentPost("/v1/sandbox/ndr", "SANDBOX_NDR", req.awb() == null ? "SANDBOX" : req.awb(), req, idempotencyKey);
+    }
+
+    private TmsActionResult executeIdempotentPost(
+            String path,
+            String operationType,
+            String awb,
+            Object payload,
+            String idempotencyKey
+    ) {
+        String key = (idempotencyKey == null || idempotencyKey.isBlank())
+                ? operationType + "-" + awb + "-" + System.currentTimeMillis()
+                : idempotencyKey;
+
+        Optional<IdempotencyRecord> existing = idempotencyRepo.findByIdempotencyKey(key);
+        if (existing.isPresent() && "COMPLETED".equals(existing.get().getState())) {
+            IdempotencyRecord rec = existing.get();
+            return new TmsActionResult(true, rec.getResponseStatus() == null ? 200 : rec.getResponseStatus(),
+                    key, rec.getResponseBody(), true, null);
+        }
+
+        String jsonPayload = serialize(payload);
+        IdempotencyRecord record = existing.orElseGet(() -> {
+            IdempotencyRecord r = new IdempotencyRecord();
+            r.setIdempotencyKey(key);
+            r.setOperationType(operationType);
+            r.setAwb(awb);
+            r.setRequestHash(sha256(jsonPayload));
+            r.setState("PENDING");
+            return idempotencyRepo.save(r);
+        });
+
+        int maxRetries = Math.max(0, props.getTms().getMax5xxRetries());
+        long backoffMs = Math.max(10L, props.getTms().getRetryInitialBackoffMs());
+        Exception lastError = null;
+
+        for (int attempt = 0; attempt <= maxRetries; attempt++) {
+            try {
+                enforceRateAndCooldown();
+                ResponseEntity<String> resp = restClient.post()
+                        .uri(path)
+                        .header(HttpHeaders.AUTHORIZATION, bearer())
+                        .header("Idempotency-Key", key)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(jsonPayload)
+                        .retrieve()
+                        .toEntity(String.class);
+
+                int code = resp.getStatusCode().value();
+                record.setResponseStatus(code);
+                record.setResponseBody(resp.getBody());
+                record.setState("COMPLETED");
+                record.setUpdatedAt(Instant.now());
+                idempotencyRepo.save(record);
+                return new TmsActionResult(true, code, key, resp.getBody(), false, null);
+            } catch (HttpStatusCodeException ex) {
+                lastError = ex;
+                int code = ex.getStatusCode().value();
+                if (code == 429) {
+                    recordRetryAfter(ex.getResponseHeaders());
+                    if (attempt < maxRetries) {
+                        sleepMs(Math.min(2000L, redis.getRemainingTmsCooldownMs()));
+                        continue;
+                    }
+                } else if (code >= 500 && attempt < maxRetries) {
+                    sleepMs(backoffMs * (1L << attempt));
+                    continue;
+                }
+                record.setResponseStatus(code);
+                record.setResponseBody(ex.getResponseBodyAsString());
+                record.setState("FAILED");
+                record.setUpdatedAt(Instant.now());
+                idempotencyRepo.save(record);
+                return new TmsActionResult(false, code, key, ex.getResponseBodyAsString(), false, ex.getMessage());
+            } catch (Exception ex) {
+                lastError = ex;
+                if (attempt < maxRetries) {
+                    sleepMs(backoffMs * (1L << attempt));
+                    continue;
+                }
+                record.setResponseStatus(503);
+                record.setState("FAILED");
+                record.setUpdatedAt(Instant.now());
+                idempotencyRepo.save(record);
+                return new TmsActionResult(false, 503, key, null, false, ex.getMessage());
+            }
+        }
+
+        return new TmsActionResult(false, 503, key, null, false,
+                lastError == null ? "TMS request failed" : lastError.getMessage());
+    }
+
+    private void enforceRateAndCooldown() {
+        long cooldownMs = redis.getRemainingTmsCooldownMs();
+        if (cooldownMs > 0) {
+            throw new TmsRateLimitException("TMS cooldown active for " + cooldownMs + "ms (Retry-After)");
+        }
+        if (!redis.tryConsumeTmsRateLimit(props.getTms().getRateLimitPerMinute())) {
+            throw new TmsRateLimitException("TMS 30 req/min rate limit exceeded");
+        }
+    }
+
+    private void recordRetryAfter(HttpHeaders headers) {
+        if (headers == null) {
+            redis.setTmsCooldownSeconds(1);
+            return;
+        }
+        String retryAfter = headers.getFirst(HttpHeaders.RETRY_AFTER);
+        if (retryAfter != null) {
+            try {
+                redis.setTmsCooldownSeconds(Long.parseLong(retryAfter.trim()));
+                return;
+            } catch (NumberFormatException ignored) {
+                // default below
+            }
+        }
+        redis.setTmsCooldownSeconds(1);
+    }
+
+    private String bearer() {
+        String key = props.getTms().getApiKey();
+        return "Bearer " + (key == null ? "" : key.trim());
+    }
+
+    private String serialize(Object obj) {
+        try {
+            return objectMapper.writeValueAsString(obj);
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to serialize TMS payload", ex);
+        }
+    }
+
+    private static String sha256(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));
+        } catch (Exception ex) {
+            return Integer.toHexString(input.hashCode());
+        }
+    }
+
+    private static void sleepMs(long ms) {
+        if (ms <= 0) return;
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    public static class TmsRateLimitException extends RuntimeException {
+        public TmsRateLimitException(String message) {
+            super(message);
+        }
+    }
+}

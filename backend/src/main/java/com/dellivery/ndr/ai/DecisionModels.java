@@ -1,0 +1,31 @@
+package com.dellivery.ndr.ai;
+
+public final class DecisionModels {
+
+    private DecisionModels() {}
+
+    public enum Intent {
+        OPT_OUT_REQUEST,
+        REFUSE_DELIVERY,
+        ABUSIVE_OR_ANGRY,
+        REQUEST_HUMAN,
+        NOT_ORDERED,
+        CONFIRM_YES,
+        CONFIRM_NO,
+        PREPAID_SWITCH,
+        ADDRESS_UPDATE,
+        REATTEMPT,
+        UNKNOWN
+    }
+
+    public record DecisionResult(
+            Intent intent,
+            double confidence,
+            double optOutProbability,
+            double refusalProbability,
+            double escalationProbability,
+            boolean fallbackMode,
+            int sharedInputTokens,
+            int questionTokens
+    ) {}
+}
