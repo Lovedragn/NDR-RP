@@ -338,19 +338,73 @@ public class OpsController {
                 : totalCostUsd.divide(BigDecimal.valueOf(rescuedCount), 8, RoundingMode.HALF_UP);
 
         List<Long> resSecs = new ArrayList<>();
+        long resSum = 0L;
         for (RescueOutcome o : outcomes) {
-            if (o.getResolutionSeconds() != null) resSecs.add(o.getResolutionSeconds());
+            if (o.getResolutionSeconds() != null) {
+                resSecs.add(o.getResolutionSeconds());
+                resSum += o.getResolutionSeconds();
+            }
         }
         resSecs.sort(Long::compareTo);
         long medianResolutionSeconds = resSecs.isEmpty() ? 0 : resSecs.get(resSecs.size() / 2);
+        double averageResolutionSeconds = resSecs.isEmpty() ? 0.0 : (resSum * 1.0) / resSecs.size();
 
         Map<String, Long> byBrand = new HashMap<>();
         Map<String, Long> byReason = new HashMap<>();
         Map<String, Long> byLanguage = new HashMap<>();
+        Map<String, String> awbToBrand = new HashMap<>();
         for (Shipment s : shipments) {
             byBrand.merge(s.getBrandName(), 1L, Long::sum);
             byReason.merge(s.getReasonCode(), 1L, Long::sum);
             byLanguage.merge(s.getPreferredLanguage(), 1L, Long::sum);
+            awbToBrand.put(s.getAwb(), s.getBrandName());
+        }
+
+        Map<String, Long> rtoCountByBrand = new HashMap<>();
+        for (RescueOutcome o : outcomes) {
+            if (o.getOutcome().startsWith("RTO_")) {
+                String brandLabel = awbToBrand.getOrDefault(o.getAwb(), o.getBrandCode());
+                rtoCountByBrand.merge(brandLabel, 1L, Long::sum);
+            }
+        }
+        Map<String, Map<String, Object>> rtoByBrand = new HashMap<>();
+        for (Map.Entry<String, Long> e : byBrand.entrySet()) {
+            long brandTotal = e.getValue();
+            long brandRto = rtoCountByBrand.getOrDefault(e.getKey(), 0L);
+            double rtoRate = brandTotal == 0 ? 0.0 : Math.round(((brandRto * 100.0) / brandTotal) * 10.0) / 10.0;
+            rtoByBrand.put(e.getKey(), Map.of(
+                    "total", brandTotal,
+                    "rtoCount", brandRto,
+                    "rtoRatePercent", rtoRate
+            ));
+        }
+
+        Map<String, long[]> modelTokens = new HashMap<>();
+        Map<String, BigDecimal> modelCostUsd = new HashMap<>();
+        for (AiUsageLog log : logs) {
+            String model = log.getModelName() == null ? "unknown" : log.getModelName();
+            long[] acc = modelTokens.computeIfAbsent(model, k -> new long[5]);
+            acc[0] += 1L;
+            acc[1] += log.getPromptTokens() + log.getQuestionTokens();
+            acc[2] += log.getCachedInputTokens();
+            acc[3] += log.getOutputTokens();
+            acc[4] += log.getThoughtTokens();
+            BigDecimal logCost = log.getCostUsd() == null ? BigDecimal.ZERO : log.getCostUsd();
+            modelCostUsd.merge(model, logCost, BigDecimal::add);
+        }
+        Map<String, Map<String, Object>> byModel = new HashMap<>();
+        for (Map.Entry<String, long[]> e : modelTokens.entrySet()) {
+            long[] acc = e.getValue();
+            BigDecimal usd = modelCostUsd.getOrDefault(e.getKey(), BigDecimal.ZERO);
+            byModel.put(e.getKey(), Map.of(
+                    "calls", acc[0],
+                    "inputTokens", acc[1],
+                    "cachedTokens", acc[2],
+                    "outputTokens", acc[3],
+                    "thinkingTokens", acc[4],
+                    "costUsd", usd,
+                    "costInr", costLedger.toInr(usd)
+            ));
         }
 
         double rescueRatePct = totalNdrs == 0 ? 0.0 : (rescuedCount * 100.0) / totalNdrs;
@@ -358,17 +412,21 @@ public class OpsController {
         Map<String, Object> resp = new HashMap<>();
         resp.put("totalNdrs", totalNdrs);
         resp.put("reached", reachedCount);
+        resp.put("contacted", reachedCount);
         resp.put("rescuedCount", rescuedCount);
         resp.put("rescuedRatePercent", Math.round(rescueRatePct * 10.0) / 10.0);
         resp.put("rtoCount", rtoCount);
         resp.put("optOutCount", optOutCount);
         resp.put("medianResolutionSeconds", medianResolutionSeconds);
+        resp.put("averageResolutionSeconds", Math.round(averageResolutionSeconds * 10.0) / 10.0);
         resp.put("totalAiCalls", logs.size());
         resp.put("totalAiCostUsd", totalCostUsd);
         resp.put("totalAiCostInr", costLedger.toInr(totalCostUsd));
         resp.put("costPerRescueUsd", costPerRescueUsd);
         resp.put("costPerRescueInr", costLedger.toInr(costPerRescueUsd));
         resp.put("byBrand", byBrand);
+        resp.put("rtoByBrand", rtoByBrand);
+        resp.put("byModel", byModel);
         resp.put("byReason", byReason);
         resp.put("byLanguage", byLanguage);
         resp.put("brands", brandRepo.findAll());

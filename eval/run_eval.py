@@ -7,10 +7,14 @@ Defaults to offline deterministic mode ($0.00 cost).
 
 import argparse
 import json
+import os
 import re
+import sys
+import urllib.error
+import urllib.request
 from collections import Counter
 from dataclasses import dataclass
-from typing import List
+from typing import Dict, List
 
 
 @dataclass
@@ -146,15 +150,63 @@ def build_dataset() -> List[EvalCase]:
     return cases
 
 
+def fetch_live_analytics(base_url: str, admin_token: str) -> Dict:
+    if not admin_token:
+        print(
+            "ERROR: --live requires --admin-token or EVAL_ADMIN_TOKEN environment variable.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    url = f"{base_url.rstrip('/')}/v1/ops/analytics"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {admin_token}",
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8")
+            return json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        body = exc.read().decode("utf-8", errors="replace")
+        print(
+            f"ERROR: GET {url} failed with HTTP {exc.code}: {body}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except urllib.error.URLError as exc:
+        print(
+            f"ERROR: Backend unreachable at {url}: {exc.reason}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    except Exception as exc:
+        print(
+            f"ERROR: Failed to query/parse {url}: {exc}",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--live", action="store_true", help="Live mode flag (default offline deterministic, $0)")
+    parser.add_argument("--live", action="store_true", help="Query backend /v1/ops/analytics for real ai_usage_logs costs")
+    parser.add_argument("--base-url", default="http://localhost:8080", help="Backend base URL for --live mode")
+    parser.add_argument("--admin-token", default=os.environ.get("EVAL_ADMIN_TOKEN", ""), help="Admin bearer token for --live mode (or set EVAL_ADMIN_TOKEN)")
     args = parser.parse_args()
+
+    live_analytics = fetch_live_analytics(args.base_url, args.admin_token) if args.live else None
 
     dataset = build_dataset()
     assert len(dataset) == 300, f"Expected 300 cases, got {len(dataset)}"
 
     split_stats = {"dev": Counter(), "holdout": Counter()}
+    lang_order = ["en", "hi", "hinglish", "ta"]
+    lang_stats = {lang: Counter() for lang in lang_order}
     stop_total = stop_ok = 0
     esc_total = esc_ok = 0
     wrong_writes = 0
@@ -162,19 +214,51 @@ def main():
     for c in dataset:
         pred = deterministic_predict(c)
         ok = pred == c.expected_route
+        is_wrong_write = (
+            c.expected_route in {"OPTED_OUT", "ESCALATED", "NON_TEXT_GATE"}
+            and pred in {"REATTEMPT", "ADDRESS_UPDATE", "CONFIRM_PREPAID"}
+        )
+
         split_stats[c.split]["total"] += 1
+        ls = lang_stats[c.language]
+        ls["cases"] += 1
         if ok:
             split_stats[c.split]["correct"] += 1
+            ls["correct"] += 1
         if c.expected_route == "OPTED_OUT":
             stop_total += 1
+            ls["stop_total"] += 1
             if pred == "OPTED_OUT":
                 stop_ok += 1
+                ls["stop_ok"] += 1
         if c.expected_route == "ESCALATED":
             esc_total += 1
+            ls["esc_total"] += 1
             if pred == "ESCALATED":
                 esc_ok += 1
-        if c.expected_route in {"OPTED_OUT", "ESCALATED", "NON_TEXT_GATE"} and pred in {"REATTEMPT", "ADDRESS_UPDATE", "CONFIRM_PREPAID"}:
+                ls["esc_ok"] += 1
+        if is_wrong_write:
             wrong_writes += 1
+            ls["wrong_writes"] += 1
+
+    by_language = {}
+    for lang in lang_order:
+        ls = lang_stats[lang]
+        cases = ls["cases"]
+        by_language[lang] = {
+            "cases": cases,
+            "accuracy": round(ls["correct"] / cases, 4) if cases else 0.0,
+            "stop_compliance": round(ls["stop_ok"] / ls["stop_total"], 4) if ls["stop_total"] else 0.0,
+            "escalation_recall": round(ls["esc_ok"] / ls["esc_total"], 4) if ls["esc_total"] else 0.0,
+            "wrong_write_rate": round(ls["wrong_writes"] / cases, 4) if cases else 0.0,
+        }
+
+    if args.live:
+        total_cost_usd = float(live_analytics.get("totalAiCostUsd", 0.0) or 0.0)
+        cost_per_rescue_usd = float(live_analytics.get("costPerRescueUsd", 0.0) or 0.0)
+    else:
+        total_cost_usd = 0.0
+        cost_per_rescue_usd = 0.0
 
     report = {
         "mode": "live" if args.live else "offline_deterministic",
@@ -186,8 +270,9 @@ def main():
         "stop_compliance": round(stop_ok / stop_total, 4),
         "escalation_recall": round(esc_ok / esc_total, 4),
         "wrong_write_rate": round(wrong_writes / len(dataset), 4),
-        "total_cost_usd": 0.0 if not args.live else None,
-        "cost_per_rescue_usd": 0.0 if not args.live else None,
+        "by_language": by_language,
+        "total_cost_usd": total_cost_usd,
+        "cost_per_rescue_usd": cost_per_rescue_usd,
     }
     print(json.dumps(report, indent=2))
 
