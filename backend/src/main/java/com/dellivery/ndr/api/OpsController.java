@@ -92,6 +92,37 @@ public class OpsController {
         this.pii = pii;
     }
 
+    private static Conversation maskConversationPii(Conversation src) {
+        String payload = src.getPendingActionPayload();
+        if (!"ADDRESS_UPDATE".equals(src.getPendingAction()) || payload == null || payload.isBlank()) {
+            return src;
+        }
+        Conversation copy = new Conversation();
+        copy.setId(src.getId());
+        copy.setShipmentId(src.getShipmentId());
+        copy.setAwb(src.getAwb());
+        copy.setAttemptNo(src.getAttemptNo());
+        copy.setStatus(src.getStatus());
+        copy.setLanguage(src.getLanguage());
+        copy.setHumanTakeover(src.isHumanTakeover());
+        copy.setSlaReminderSent(src.isSlaReminderSent());
+        copy.setSlaReminderSentAt(src.getSlaReminderSentAt());
+        copy.setLastCustomerMessageAt(src.getLastCustomerMessageAt());
+        copy.setLastOutboundAt(src.getLastOutboundAt());
+        copy.setPendingAction(src.getPendingAction());
+        copy.setLastAiClassification(src.getLastAiClassification());
+        copy.setLastAiConfidence(src.getLastAiConfidence());
+        copy.setEscalationReason(src.getEscalationReason());
+        copy.setResolvedAt(src.getResolvedAt());
+        copy.setCreatedAt(src.getCreatedAt());
+        copy.setUpdatedAt(src.getUpdatedAt());
+        String masked = payload
+                .replaceAll("\"line1\"\\s*:\\s*\"[^\"]*\"", "\"line1\":\"[REDACTED_ADDRESS]\"")
+                .replaceAll("\"landmark\"\\s*:\\s*\"[^\"]*\"", "\"landmark\":\"[REDACTED_ADDRESS]\"");
+        copy.setPendingActionPayload(masked);
+        return copy;
+    }
+
     private ResponseEntity<?> checkAuth(String authHeader) {
         if (!authService.isValidToken(authHeader)) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
@@ -133,7 +164,9 @@ public class OpsController {
         Shipment shipment = shipmentRepo.findByAwb(awb).orElse(null);
         if (shipment == null) return ResponseEntity.notFound().build();
 
-        List<Conversation> convs = conversationRepo.findByAwbOrderByCreatedAtDesc(awb);
+        List<Conversation> convs = conversationRepo.findByAwbOrderByCreatedAtDesc(awb).stream()
+                .map(OpsController::maskConversationPii)
+                .toList();
         Conversation latest = convs.isEmpty() ? null : convs.get(0);
         List<Message> messages = latest == null ? List.of() : messageRepo.findByConversationIdOrderByCreatedAtAsc(latest.getId());
         List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awb);

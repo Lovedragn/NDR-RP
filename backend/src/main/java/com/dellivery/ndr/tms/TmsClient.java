@@ -212,6 +212,12 @@ public class TmsClient {
                 record.setUpdatedAt(Instant.now());
                 idempotencyRepo.save(record);
                 return new TmsActionResult(false, code, key, ex.getResponseBodyAsString(), false, ex.getMessage());
+            } catch (TmsRateLimitException ex) {
+                record.setResponseStatus(429);
+                record.setState("FAILED");
+                record.setUpdatedAt(Instant.now());
+                idempotencyRepo.save(record);
+                return new TmsActionResult(false, 429, key, null, false, ex.getMessage());
             } catch (Exception ex) {
                 lastError = ex;
                 if (attempt < maxRetries) {

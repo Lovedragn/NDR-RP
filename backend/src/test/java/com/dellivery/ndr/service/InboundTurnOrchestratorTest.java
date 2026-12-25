@@ -253,4 +253,41 @@ class InboundTurnOrchestratorTest {
         assertEquals(ConversationStatus.ESCALATED, conv.getStatus());
         assertEquals("SLA_NO_RESPONSE_TIMEOUT", conv.getEscalationReason());
     }
+
+    @Test
+    void doesNotSendConfirmedReplyWhenTmsWriteFails() {
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+
+        TurnResponse first = orchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "please cancel my order", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", first.status());
+
+        when(tmsClient.triggerRto(eq(awb), any(), any()))
+                .thenReturn(new TmsActionResult(false, 503, "KEY-FAIL", null, false, "TMS unavailable"));
+
+        TurnResponse confirm = orchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "YES", null));
+        assertEquals("ESCALATED", confirm.status());
+        assertEquals("ACTION_FAILED", confirm.route());
+        assertFalse(confirm.reply().toLowerCase().contains("confirmed"),
+                "Must not claim action is confirmed when TMS write fails: " + confirm.reply());
+    }
+
+    @Test
+    void parsesNaturalLanguageTomorrowAndKalForReattempt() {
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+
+        LocalDate tomorrow = LocalDate.now(ZoneId.of("Asia/Kolkata")).plusDays(1);
+        TurnResponse resp = orchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "deliver kal morning", null));
+
+        if (tomorrow.getDayOfWeek() == DayOfWeek.SUNDAY) {
+            assertEquals("INVALID_DATE_OR_SLOT", resp.route());
+            assertTrue(resp.reply().toLowerCase().contains("sunday"), resp.reply());
+        } else {
+            assertEquals("CONFIRM_REATTEMPT", resp.route());
+            assertTrue(resp.awaitingConfirmation());
+            assertTrue(resp.reply().contains(tomorrow.toString()),
+                    "Expected reply to contain resolved date " + tomorrow + " but got: " + resp.reply());
+        }
+    }
 }

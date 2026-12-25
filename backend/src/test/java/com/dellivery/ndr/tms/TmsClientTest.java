@@ -126,4 +126,23 @@ class TmsClientTest {
         assertThrows(TmsClient.TmsRateLimitException.class, () -> tmsClient.listNdr());
         mockServer.verify();
     }
+
+    @Test
+    void failsFastOnActiveCooldownDuringIdempotentPostWithoutRetrying() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.RETRY_AFTER, "5");
+        mockServer.expect(requestTo("https://tms.test/v1/ndr"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).headers(headers));
+        assertThrows(Exception.class, () -> tmsClient.listNdr());
+
+        long start = System.currentTimeMillis();
+        TmsActionResult res = tmsClient.reattempt("AWB9", new ReattemptRequest("2026-12-26", "morning", "ok"), "KEY-COOLDOWN-1");
+        long elapsed = System.currentTimeMillis() - start;
+
+        assertFalse(res.success());
+        assertEquals(429, res.statusCode());
+        assertTrue(res.errorMessage().contains("cooldown"));
+        assertTrue(elapsed < 500, "Expected fail-fast without retry backoff, took " + elapsed + "ms");
+        mockServer.verify();
+    }
 }

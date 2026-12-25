@@ -60,7 +60,8 @@ public class GeminiDecisionService {
                     )
             );
             JsonNode resp = restClient.post()
-                    .uri("/v1beta/models/{model}:generateContent?key={key}", model, apiKey)
+                    .uri("/v1beta/models/{model}:generateContent", model)
+                    .header("x-goog-api-key", apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
                     .retrieve()
@@ -76,7 +77,7 @@ public class GeminiDecisionService {
                 } else if (resp.has("usageMetadata")) {
                     sharedInput = resp.get("usageMetadata").path("promptTokenCount").asInt(0);
                 }
-                questionTokens = resp.path("question_tokens").asInt(0);
+                questionTokens = sumQuestionTokens(resp);
             }
             DecisionResult parsed = parseLiveDecisionResponse(resp, redactedText, currentStatus);
             int latency = (int) (System.currentTimeMillis() - start);
@@ -206,6 +207,27 @@ public class GeminiDecisionService {
             log.debug("Could not parse live Decision API output, falling back: {}", ex.getMessage());
         }
         return deterministicClassify(redactedText, currentStatus);
+    }
+
+    private static int sumQuestionTokens(JsonNode resp) {
+        JsonNode answers = resp.path("answers");
+        if (answers.isArray() && !answers.isEmpty()) {
+            int total = 0;
+            boolean foundPerQuestion = false;
+            for (JsonNode ans : answers) {
+                if (ans.has("tokens")) {
+                    total += ans.get("tokens").asInt(0);
+                    foundPerQuestion = true;
+                } else if (ans.has("question_tokens")) {
+                    total += ans.get("question_tokens").asInt(0);
+                    foundPerQuestion = true;
+                }
+            }
+            if (foundPerQuestion) {
+                return total;
+            }
+        }
+        return resp.path("question_tokens").asInt(0);
     }
 
     private static boolean containsAny(String text, String... needles) {
