@@ -24,7 +24,7 @@ export default function HeaderNav({ activeTab, onSelectTab, onLogout }) {
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-2.5 sm:px-6">
         <div className="flex shrink-0 items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-emerald-600 text-white">
-            <ShieldCheck className="h-4.5 w-4.5" />
+            <ShieldCheck className="h-[18px] w-[18px]" />
           </div>
           <div className="leading-tight">
             <div className="text-sm font-semibold tracking-tight text-slate-900">
