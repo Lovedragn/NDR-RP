@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_PASSWORD,
@@ -37,6 +37,7 @@ export default function HomePage() {
   const [detail, setDetail] = useState(null);
   const [manualReply, setManualReply] = useState("");
   const [toast, setToast] = useState("");
+  const toastTimerRef = useRef(null);
 
   // Customer simulator state
   const [simAwb, setSimAwb] = useState("");
@@ -75,7 +76,8 @@ export default function HomePage() {
 
   function notify(msg) {
     setToast(msg);
-    setTimeout(() => setToast(""), 3500);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(""), 3500);
   }
 
   async function handleLogin(e) {

@@ -26,6 +26,7 @@ export default function CustomerSimulator({
     <div className="mx-auto max-w-lg space-y-3">
       <div className="flex gap-2">
         <input
+          aria-label="AWB number"
           placeholder="Enter AWB (e.g. DLV123456)"
           value={awb}
           onChange={(e) => onAwbChange(e.target.value)}
@@ -53,7 +54,7 @@ export default function CustomerSimulator({
                 : "Text-only WhatsApp simulator"}
             </div>
           </div>
-          <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-medium text-white">
+          <span className="shrink-0 rounded-full bg-white/15 px-2.5 py-0.5 text-[11px] font-medium text-white">
             Text-Only
           </span>
         </div>
@@ -87,24 +88,28 @@ export default function CustomerSimulator({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <input
+                aria-label="Address line 1"
                 placeholder="Line 1"
                 value={addrForm.line1}
                 onChange={(e) => onAddrFormChange({ ...addrForm, line1: e.target.value })}
                 className="focus-ring rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
               />
               <input
+                aria-label="Landmark"
                 placeholder="Landmark"
                 value={addrForm.landmark}
                 onChange={(e) => onAddrFormChange({ ...addrForm, landmark: e.target.value })}
                 className="focus-ring rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
               />
               <input
+                aria-label="City"
                 placeholder="City"
                 value={addrForm.city}
                 onChange={(e) => onAddrFormChange({ ...addrForm, city: e.target.value })}
                 className="focus-ring rounded-md border border-slate-300 px-2.5 py-1.5 text-xs"
               />
               <input
+                aria-label="6-digit Pincode"
                 placeholder="6-digit Pincode"
                 value={addrForm.pincode}
                 onChange={(e) => onAddrFormChange({ ...addrForm, pincode: e.target.value })}
@@ -115,7 +120,7 @@ export default function CustomerSimulator({
               <button
                 type="button"
                 onClick={() => onToggleAddrForm(false)}
-                className="rounded-md px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-100"
+                className="focus-ring rounded-md px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-100"
               >
                 Cancel
               </button>
@@ -180,6 +185,7 @@ export default function CustomerSimulator({
           className="flex items-center gap-2 border-t border-slate-200 bg-white p-2.5"
         >
           <input
+            aria-label="Customer message"
             value={simInput}
             onChange={(e) => onSimInputChange(e.target.value)}
             placeholder="Type in English, Hindi, Hinglish, or Tamil..."

@@ -30,7 +30,7 @@ export default function AnalyticsView({ analytics }) {
             <div className="text-xs font-medium text-slate-500">
               Rescued Shipment Rate
             </div>
-            <div className="tabular mt-1 text-3xl font-semibold tracking-tight text-slate-900">
+            <div className="tabular mt-1 text-2xl font-semibold tracking-tight text-slate-900">
               {rescueRate}%
             </div>
           </div>
@@ -107,7 +107,7 @@ export default function AnalyticsView({ analytics }) {
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3">
             <div className="text-[11px] font-medium text-slate-500">Logged AI Calls</div>
-            <div className="tabular mt-1 font-mono text-sm font-semibold text-slate-900">
+            <div className="tabular mt-1 text-sm font-semibold text-slate-900">
               {totalAiCalls}
             </div>
             <div className="mt-0.5 text-xs text-slate-600">
@@ -139,7 +139,7 @@ function DistributionCard({ title, data, emptyText, uppercaseKeys }) {
       <h3 className="text-xs font-semibold text-slate-900">{title}</h3>
       <div className="mt-3 space-y-2.5 text-xs">
         {entries.length === 0 && (
-          <p className="py-4 text-center text-slate-400">{emptyText}</p>
+          <p className="py-4 text-center text-slate-500">{emptyText}</p>
         )}
         {entries.map(([key, rawVal]) => {
           const val = Number(rawVal) || 0;
@@ -154,7 +154,7 @@ function DistributionCard({ title, data, emptyText, uppercaseKeys }) {
                 >
                   {key}
                 </span>
-                <span className="tabular font-mono text-[11px] font-semibold text-slate-900">
+                <span className="tabular text-[11px] font-semibold text-slate-900">
                   {val}
                 </span>
               </div>

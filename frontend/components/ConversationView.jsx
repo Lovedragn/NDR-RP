@@ -89,14 +89,14 @@ export default function ConversationView({
                 : "ml-6 border border-emerald-200 bg-emerald-50 text-emerald-950"
             }`}
           >
-            <div className="mb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
               {m.senderType}
             </div>
             <div className="whitespace-pre-wrap leading-relaxed">{m.bodyMasked}</div>
           </div>
         ))}
         {(detail.messages || []).length === 0 && (
-          <div className="py-6 text-center text-xs text-slate-400">
+          <div className="py-6 text-center text-xs text-slate-500">
             No messages logged yet.
           </div>
         )}
@@ -112,6 +112,7 @@ export default function ConversationView({
           className="flex gap-2"
         >
           <input
+            aria-label="Manual operator reply"
             placeholder="Manual operator reply..."
             value={manualReply}
             onChange={(e) => onManualReplyChange(e.target.value)}
@@ -176,7 +177,7 @@ export default function ConversationView({
             </div>
           ))}
           {(detail.events || []).length === 0 && (
-            <div className="text-slate-400">No timeline events recorded.</div>
+            <div className="text-slate-500">No timeline events recorded.</div>
           )}
         </div>
       </div>

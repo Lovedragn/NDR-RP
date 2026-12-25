@@ -31,9 +31,9 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
           <FlaskConical className="h-4 w-4" />
         </div>
         <div>
-          <h1 className="text-sm font-semibold text-slate-900">
+          <h2 className="text-sm font-semibold text-slate-900">
             Trigger Sandbox NDR
-          </h1>
+          </h2>
           <p className="mt-0.5 text-xs text-slate-500">
             Creates a live NDR via the sandbox endpoint and opens it immediately in the Customer Chat Simulator.
           </p>
@@ -42,10 +42,11 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
 
       <form onSubmit={onSubmit} className="grid gap-3.5 sm:grid-cols-2">
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-brand" className="mb-1 block text-xs font-medium text-slate-700">
             Brand
           </label>
           <select
+            id="demo-brand"
             value={demoForm.brandCode}
             onChange={(e) => onChange({ ...demoForm, brandCode: e.target.value })}
             className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
@@ -59,10 +60,11 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-reason" className="mb-1 block text-xs font-medium text-slate-700">
             NDR Reason
           </label>
           <select
+            id="demo-reason"
             value={demoForm.reasonCode}
             onChange={(e) => onChange({ ...demoForm, reasonCode: e.target.value })}
             className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
@@ -76,10 +78,11 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-language" className="mb-1 block text-xs font-medium text-slate-700">
             Preferred Language
           </label>
           <select
+            id="demo-language"
             value={demoForm.preferredLanguage}
             onChange={(e) =>
               onChange({ ...demoForm, preferredLanguage: e.target.value })
@@ -94,10 +97,11 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-attempt" className="mb-1 block text-xs font-medium text-slate-700">
             Attempt No (6 = Auto-RTO)
           </label>
           <input
+            id="demo-attempt"
             type="number"
             min="1"
             max="10"
@@ -108,10 +112,11 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-pincode" className="mb-1 block text-xs font-medium text-slate-700">
             Pincode
           </label>
           <input
+            id="demo-pincode"
             value={demoForm.pincode}
             onChange={(e) => onChange({ ...demoForm, pincode: e.target.value })}
             className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900"
@@ -119,10 +124,11 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-remark" className="mb-1 block text-xs font-medium text-slate-700">
             Courier Remark
           </label>
           <input
+            id="demo-remark"
             value={demoForm.courierRemark}
             onChange={(e) =>
               onChange({ ...demoForm, courierRemark: e.target.value })

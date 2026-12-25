@@ -6,7 +6,7 @@
 - **Golden Rule:** AI understands and recommends. **Java validates and executes.** Dellivery TMS performs the actual shipment write. Neither AI model may execute unchecked TMS writes or bypass `STOP`/opt-out.
 - **Monorepo Layout:**
   - `backend/` — Java 21, Spring Boot 3.x modular monolith (`mvnw.cmd`, Spring Web, Spring Data JPA/Hibernate, Spring RestClient, Resilience4j, JUnit 5, Mockito, Springdoc OpenAPI). Config via `application.properties`, `application-dev.properties`, `application-prod.properties`.
-  - `frontend/` — Next.js (JavaScript), Tailwind CSS, `shadcn/ui`, Lucide React.
+  - `frontend/` — Next.js (JavaScript), Tailwind CSS, Lucide React (tokens in `DESIGN.md`).
   - `docs/` — Context summary, architecture, design & sprint tickets, discovery doc, test log, AI usage log.
 - **Deployment Split:**
   - Frontend → **Vercel** (Ops Console + Admin Demo controls + WhatsApp-style customer simulator).

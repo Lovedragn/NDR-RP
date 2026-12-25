@@ -19,7 +19,7 @@ export default function StatusBadge({ status }) {
     STATUS_STYLES[status] || "bg-slate-100 text-slate-700 border-slate-200";
   return (
     <span
-      className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-tight ${styles}`}
+      className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold tracking-tight ${styles}`}
     >
       {status || "UNKNOWN"}
     </span>
