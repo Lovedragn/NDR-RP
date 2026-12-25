@@ -78,19 +78,48 @@ public class TmsClient {
     }
 
     public String listNdr() {
-        enforceRateAndCooldown();
-        try {
-            return restClient.get()
-                    .uri("/v1/ndr")
-                    .header(HttpHeaders.AUTHORIZATION, bearer())
-                    .retrieve()
-                    .body(String.class);
-        } catch (HttpStatusCodeException ex) {
-            if (ex.getStatusCode() == HttpStatus.TOO_MANY_REQUESTS) {
-                recordRetryAfter(ex.getResponseHeaders());
+        return listNdr("open", 1, 50);
+    }
+
+    public String listNdr(String status, int page, int perPage) {
+        String safeStatus = (status == null || status.isBlank()) ? "open" : status.trim();
+        int safePage = Math.max(1, page);
+        int safePerPage = Math.min(100, Math.max(1, perPage));
+
+        int maxRetries = Math.max(0, props.getTms().getMax5xxRetries());
+        long backoffMs = Math.max(10L, props.getTms().getRetryInitialBackoffMs());
+        RuntimeException lastError = null;
+
+        for (int attempt = 0; attempt <= maxRetries; attempt++) {
+            try {
+                enforceRateAndCooldown();
+                return restClient.get()
+                        .uri(uriBuilder -> uriBuilder
+                                .path("/v1/ndr")
+                                .queryParam("status", safeStatus)
+                                .queryParam("page", safePage)
+                                .queryParam("per_page", safePerPage)
+                                .build())
+                        .header(HttpHeaders.AUTHORIZATION, bearer())
+                        .retrieve()
+                        .body(String.class);
+            } catch (HttpStatusCodeException ex) {
+                lastError = ex;
+                int code = ex.getStatusCode().value();
+                if (code == 429) {
+                    recordRetryAfter(ex.getResponseHeaders());
+                    if (attempt < maxRetries) {
+                        sleepMs(Math.min(2000L, redis.getRemainingTmsCooldownMs()));
+                        continue;
+                    }
+                } else if (code >= 500 && attempt < maxRetries) {
+                    sleepMs(backoffMs * (1L << attempt));
+                    continue;
+                }
+                throw ex;
             }
-            throw ex;
         }
+        throw lastError != null ? lastError : new IllegalStateException("TMS GET /v1/ndr failed after retries");
     }
 
     public PincodeServiceability checkPincode(String pincode) {

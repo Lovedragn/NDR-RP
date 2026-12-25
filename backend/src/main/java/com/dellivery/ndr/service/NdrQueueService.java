@@ -167,10 +167,13 @@ public class NdrQueueService {
         }
         Long id = ids.get(0);
         Instant now = Instant.now();
-        jdbcTemplate.update(
-                "UPDATE ndr_queue SET status = ?, updated_at = ? WHERE id = ?",
-                STATUS_PROCESSING, Timestamp.from(now), id
+        int claimed = jdbcTemplate.update(
+                "UPDATE ndr_queue SET status = ?, updated_at = ? WHERE id = ? AND status = ?",
+                STATUS_PROCESSING, Timestamp.from(now), id, STATUS_QUEUED
         );
+        if (claimed == 0) {
+            return Optional.empty();
+        }
         return queueRepo.findById(id);
     }
 

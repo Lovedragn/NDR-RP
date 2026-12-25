@@ -58,25 +58,37 @@ public class TmsPollingService {
         }
     }
 
+    private static final int DEFAULT_PER_PAGE = 50;
+    private static final int MAX_PAGES_PER_SYNC = 20;
+
     public SyncResult syncFromTms(String source) {
-        String raw = tmsClient.listNdr();
-        List<ParsedNdr> items = parseNdrList(raw);
+        int fetched = 0;
         int enqueued = 0;
         int duplicates = 0;
-        for (ParsedNdr item : items) {
-            EnqueueResult r = queueService.enqueue(item.payload(), source, item.ndrId());
-            if (r.queued()) {
-                enqueued++;
-            } else {
-                duplicates++;
+        Integer page = 1;
+        int pagesRead = 0;
+
+        while (page != null && pagesRead < MAX_PAGES_PER_SYNC) {
+            String raw = tmsClient.listNdr("open", page, DEFAULT_PER_PAGE);
+            ParsedPage parsedPage = parseNdrPage(raw);
+            fetched += parsedPage.items().size();
+            for (ParsedNdr item : parsedPage.items()) {
+                EnqueueResult r = queueService.enqueue(item.payload(), source, item.ndrId());
+                if (r.queued()) {
+                    enqueued++;
+                } else {
+                    duplicates++;
+                }
             }
+            page = parsedPage.nextPage();
+            pagesRead++;
         }
-        return new SyncResult(items.size(), enqueued, duplicates, source, Instant.now());
+        return new SyncResult(fetched, enqueued, duplicates, source, Instant.now());
     }
 
-    private List<ParsedNdr> parseNdrList(String raw) {
+    private ParsedPage parseNdrPage(String raw) {
         if (raw == null || raw.isBlank()) {
-            return List.of();
+            return new ParsedPage(List.of(), null);
         }
         try {
             JsonNode root = objectMapper.readTree(raw);
@@ -93,7 +105,7 @@ public class TmsPollingService {
                 arr = root.get("results");
             }
             if (arr == null) {
-                return List.of();
+                return new ParsedPage(List.of(), null);
             }
 
             List<ParsedNdr> parsed = new ArrayList<>();
@@ -137,7 +149,21 @@ public class TmsPollingService {
                 );
                 parsed.add(new ParsedNdr(payload, ndrId));
             }
-            return parsed;
+
+            Integer nextPage = null;
+            if (root.isObject() && root.has("next_page") && !root.get("next_page").isNull()) {
+                JsonNode np = root.get("next_page");
+                if (np.isNumber()) {
+                    nextPage = np.asInt();
+                } else {
+                    try {
+                        nextPage = Integer.parseInt(np.asText().trim());
+                    } catch (NumberFormatException ignored) {
+                        nextPage = null;
+                    }
+                }
+            }
+            return new ParsedPage(parsed, nextPage);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to parse TMS NDR feed response", ex);
         }
@@ -187,6 +213,7 @@ public class TmsPollingService {
     }
 
     private record ParsedNdr(NdrWebhookPayload payload, String ndrId) {}
+    private record ParsedPage(List<ParsedNdr> items, Integer nextPage) {}
 
     public record SyncResult(
             int fetched,
