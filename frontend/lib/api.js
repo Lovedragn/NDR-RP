@@ -32,3 +32,7 @@ export async function apiFetch(path, options = {}) {
   }
   return data;
 }
+
+export async function fetchHealth() {
+  return apiFetch("/v1/health");
+}
