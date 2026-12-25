@@ -78,7 +78,7 @@ public class GeminiDecisionService {
                 }
                 questionTokens = resp.path("question_tokens").asInt(0);
             }
-            DecisionResult parsed = deterministicClassify(redactedText, currentStatus);
+            DecisionResult parsed = parseLiveDecisionResponse(resp, redactedText, currentStatus);
             int latency = (int) (System.currentTimeMillis() - start);
             costLedger.recordDecisionUsage(conversationId, awb, "CLASSIFY_TURN", sharedInput, questionTokens, false, latency);
             return new DecisionResult(
@@ -157,6 +157,55 @@ public class GeminiDecisionService {
         }
 
         return new DecisionResult(Intent.UNKNOWN, 0.45, 0.05, 0.05, 0.05, true, 0, 0);
+    }
+
+    private DecisionResult parseLiveDecisionResponse(JsonNode resp, String redactedText, String currentStatus) {
+        if (resp == null) {
+            return deterministicClassify(redactedText, currentStatus);
+        }
+        try {
+            // Support structured Decisions API response ({ answers: [...] }) or JSON text inside candidates
+            JsonNode answers = resp.path("answers");
+            if (answers.isArray() && !answers.isEmpty()) {
+                JsonNode first = answers.get(0);
+                String choice = first.path("choice").asText(first.path("value").asText(""));
+                double conf = first.path("probability").asDouble(first.path("confidence").asDouble(0.0));
+                if (!choice.isBlank()) {
+                    Intent intent = Intent.valueOf(choice.trim().toUpperCase(Locale.ROOT));
+                    return new DecisionResult(
+                            intent,
+                            conf > 0 ? conf : 0.85,
+                            intent == Intent.OPT_OUT_REQUEST ? (conf > 0 ? conf : 0.85) : 0.0,
+                            intent == Intent.REFUSE_DELIVERY ? (conf > 0 ? conf : 0.85) : 0.0,
+                            (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? (conf > 0 ? conf : 0.85) : 0.0,
+                            false,
+                            0,
+                            0
+                    );
+                }
+            }
+            String text = resp.path("candidates").path(0).path("content").path("parts").path(0).path("text").asText("");
+            if (!text.isBlank()) {
+                String normalized = text.trim().toUpperCase(Locale.ROOT);
+                for (Intent candidate : Intent.values()) {
+                    if (normalized.contains(candidate.name())) {
+                        return new DecisionResult(
+                                candidate,
+                                0.85,
+                                candidate == Intent.OPT_OUT_REQUEST ? 0.85 : 0.0,
+                                candidate == Intent.REFUSE_DELIVERY ? 0.85 : 0.0,
+                                (candidate == Intent.ABUSIVE_OR_ANGRY || candidate == Intent.REQUEST_HUMAN) ? 0.85 : 0.0,
+                                false,
+                                0,
+                                0
+                        );
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Could not parse live Decision API output, falling back: {}", ex.getMessage());
+        }
+        return deterministicClassify(redactedText, currentStatus);
     }
 
     private static boolean containsAny(String text, String... needles) {

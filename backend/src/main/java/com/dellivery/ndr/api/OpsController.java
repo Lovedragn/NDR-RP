@@ -106,7 +106,8 @@ public class OpsController {
             @RequestParam(required = false) String brand,
             @RequestParam(required = false) String reason,
             @RequestParam(required = false) String status,
-            @RequestParam(required = false) String language
+            @RequestParam(required = false) String language,
+            @RequestParam(required = false) String date
     ) {
         ResponseEntity<?> unauth = checkAuth(auth);
         if (unauth != null) return unauth;
@@ -116,6 +117,7 @@ public class OpsController {
                 .filter(s -> blank(reason) || s.getReasonCode().equalsIgnoreCase(reason))
                 .filter(s -> blank(status) || s.getStatus().equalsIgnoreCase(status))
                 .filter(s -> blank(language) || s.getPreferredLanguage().equalsIgnoreCase(language))
+                .filter(s -> blank(date) || s.getCreatedAt().toString().startsWith(date.trim()))
                 .toList();
         return ResponseEntity.ok(filtered);
     }
@@ -289,6 +291,11 @@ public class OpsController {
         List<AiUsageLog> logs = aiUsageRepo.findAll();
 
         long totalNdrs = shipments.size();
+        long reachedCount = messageRepo.findAll().stream()
+                .filter(m -> "OUTBOUND".equalsIgnoreCase(m.getDirection()))
+                .map(Message::getAwb)
+                .distinct()
+                .count();
         long rescuedCount = outcomes.stream().filter(o -> o.getOutcome().startsWith("RESCUED_")).count();
         long rtoCount = outcomes.stream().filter(o -> o.getOutcome().startsWith("RTO_")).count();
         long optOutCount = shipments.stream().filter(Shipment::isOptedOut).count();
@@ -317,7 +324,7 @@ public class OpsController {
 
         Map<String, Object> resp = new HashMap<>();
         resp.put("totalNdrs", totalNdrs);
-        resp.put("reached", totalNdrs);
+        resp.put("reached", reachedCount);
         resp.put("rescuedCount", rescuedCount);
         resp.put("rescuedRatePercent", Math.round(rescueRatePct * 10.0) / 10.0);
         resp.put("rtoCount", rtoCount);

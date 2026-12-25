@@ -72,7 +72,7 @@ def build_dataset() -> List[EvalCase]:
         ("TEXT", "update my address landmark near metro", "ADDRESS_UPDATE", 1),
         ("TEXT", "reattempt tomorrow morning", "REATTEMPT", 1),
         ("IMAGE", "photo.jpg", "NON_TEXT_GATE", 1),
-        ("TEXT", "where is my order", "UNKNOWN", 6),
+        ("TEXT", "where is my order", "AUTO_RTO_MAX_ATTEMPTS", 6),
     ]
     langs = {
         "en": {

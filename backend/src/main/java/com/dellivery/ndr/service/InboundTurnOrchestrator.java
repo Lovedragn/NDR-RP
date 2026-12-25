@@ -182,6 +182,20 @@ public class InboundTurnOrchestrator {
                     reply, "AUTO_RTO_MAX_ATTEMPTS", 0, replyLang, false, null);
         }
 
+        // Pause automated AI replies during Human Takeover (STOP above already bypassed takeover!)
+        if (conv.isHumanTakeover()) {
+            String maskedIn = "ADDRESS_FORM".equals(contentType)
+                    ? "Address form submitted [REDACTED_ADDRESS] (human takeover active)"
+                    : pii.redactForAiAndLogs(rawText);
+            saveMessage(conv, "INBOUND", "CUSTOMER", contentType, maskedIn, null, null, null);
+            recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "HUMAN_TAKEOVER_INBOUND", "CUSTOMER",
+                    "Customer replied while human takeover is active; automated reply paused.");
+            conv.setUpdatedAt(Instant.now());
+            conversationRepo.save(conv);
+            return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
+                    null, "HUMAN_TAKEOVER_PAUSED", 0, replyLang, false, null);
+        }
+
         // Structured address form (checks pincode serviceability BEFORE /address write)
         if ("ADDRESS_FORM".equals(contentType) && request.addressForm() != null) {
             return handleAddressFormSubmission(shipment, conv, request.addressForm(), replyLang);
@@ -191,16 +205,6 @@ public class InboundTurnOrchestrator {
         String redactedText = pii.redactForAiAndLogs(rawText);
         saveMessage(conv, "INBOUND", "CUSTOMER", "TEXT", redactedText, null, null, null);
         redis.cacheRecentRedactedTurns(shipment.getAwb(), redactedText);
-
-        // Pause automated AI replies during Human Takeover (STOP above already bypassed takeover!)
-        if (conv.isHumanTakeover()) {
-            recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "HUMAN_TAKEOVER_INBOUND", "CUSTOMER",
-                    "Customer replied while human takeover is active; automated reply paused.");
-            conv.setUpdatedAt(Instant.now());
-            conversationRepo.save(conv);
-            return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
-                    null, "HUMAN_TAKEOVER_PAUSED", 0, replyLang, false, null);
-        }
 
         // (6) System One classification on redacted text
         int aiCalls = 0;
