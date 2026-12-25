@@ -40,6 +40,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -450,7 +452,9 @@ public class InboundTurnOrchestrator {
             }
             case PREPAID_SWITCH -> {
                 result = tmsClient.changePaymentMode(shipment.getAwb(), new PaymentModeRequest("prepaid"), key);
-                shipment.setPaymentMode("PREPAID");
+                if (result.success()) {
+                    shipment.setPaymentMode("PREPAID");
+                }
                 outcomeLabel = "RESCUED_PREPAID_SWITCH";
                 confirmMsg = "Confirmed! Shipment " + shipment.getAwb() + " has been switched to prepaid payment mode.";
             }
@@ -482,12 +486,17 @@ public class InboundTurnOrchestrator {
         if (result.success()) {
             saveOutcome(shipment, conv, outcomeLabel, action.name(), key);
         }
+        String replyMsg = result.success()
+                ? confirmMsg
+                : "Sorry, we could not complete this update right now. Our team has been notified and will follow up shortly.";
+        String route = result.success() ? outcomeLabel : "ACTION_FAILED";
+        String tplKey = result.success() ? "TPL_ACTION_DONE" : "TPL_ACTION_FAILED";
         recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "TMS_ACTION_" + action.name(), "TMS_CLIENT",
                 "Action " + action.name() + " key=" + key + " success=" + result.success() + " status=" + result.statusCode());
-        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", confirmMsg, "TPL_ACTION_DONE", null, null);
+        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", replyMsg, tplKey, null, null);
 
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
-                confirmMsg, outcomeLabel, aiCalls, lang, false, null);
+                replyMsg, route, aiCalls, lang, false, null);
     }
 
     private void saveOutcome(Shipment shipment, Conversation conv, String outcomeLabel, String actionTaken, String idempotencyKey) {
@@ -541,9 +550,19 @@ public class InboundTurnOrchestrator {
         eventRepo.save(ev);
     }
 
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+
     private static String extractDate(String text) {
         Matcher m = ISO_DATE.matcher(text);
-        return m.find() ? m.group(1) : null;
+        if (m.find()) return m.group(1);
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.matches(".*\\b(tomorrow|kal)\\b.*")) {
+            return LocalDate.now(IST).plusDays(1).toString();
+        }
+        if (lower.matches(".*\\b(today|aaj)\\b.*")) {
+            return LocalDate.now(IST).toString();
+        }
+        return null;
     }
 
     private static String extractSlot(String text) {
