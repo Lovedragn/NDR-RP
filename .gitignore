@@ -1,0 +1,15 @@
+# Added by redisctl init - never commit credentials
+.env
+.env.local
+
+# Backend build outputs
+backend/target/
+
+# Frontend build outputs
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# Python caches
+__pycache__/
+*.pyc
