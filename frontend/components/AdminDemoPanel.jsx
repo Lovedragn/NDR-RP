@@ -1,6 +1,7 @@
 "use client";
 
 import { FlaskConical } from "lucide-react";
+import { Button } from "./ui";
 
 const BRAND_OPTIONS = [
   { value: "WAKEFIT", label: "Wakefit" },
@@ -25,31 +26,31 @@ const REASON_OPTIONS = [
 
 export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
   return (
-    <div className="mx-auto max-w-xl rounded-xl border border-slate-200 bg-white p-6 shadow-panel">
-      <div className="mb-5 flex items-start gap-2.5">
-        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
-          <FlaskConical className="h-4 w-4" />
+    <div className="mx-auto max-w-xl overflow-hidden rounded-md border border-zinc-200 bg-white">
+      <div className="flex items-start gap-3 border-b border-zinc-200 px-6 py-4">
+        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-zinc-950 text-white">
+          <FlaskConical className="h-4 w-4" aria-hidden="true" />
         </div>
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">
+          <h2 className="text-sm font-semibold text-zinc-950">
             Trigger Sandbox NDR
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500">
+          <p className="mt-0.5 text-xs text-zinc-600">
             Creates a live NDR via the sandbox endpoint and opens it immediately in the Customer Chat Simulator.
           </p>
         </div>
       </div>
 
-      <form onSubmit={onSubmit} className="grid gap-3.5 sm:grid-cols-2">
+      <form onSubmit={onSubmit} className="grid gap-4 p-6 sm:grid-cols-2">
         <div>
-          <label htmlFor="demo-brand" className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-brand" className="mb-1.5 block text-xs font-medium text-zinc-800">
             Brand
           </label>
           <select
             id="demo-brand"
             value={demoForm.brandCode}
             onChange={(e) => onChange({ ...demoForm, brandCode: e.target.value })}
-            className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
           >
             {BRAND_OPTIONS.map((b) => (
               <option key={b.value} value={b.value}>
@@ -60,14 +61,14 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
         </div>
 
         <div>
-          <label htmlFor="demo-reason" className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-reason" className="mb-1.5 block text-xs font-medium text-zinc-800">
             NDR Reason
           </label>
           <select
             id="demo-reason"
             value={demoForm.reasonCode}
             onChange={(e) => onChange({ ...demoForm, reasonCode: e.target.value })}
-            className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
           >
             {REASON_OPTIONS.map((r) => (
               <option key={r} value={r}>
@@ -78,7 +79,7 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
         </div>
 
         <div>
-          <label htmlFor="demo-language" className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-language" className="mb-1.5 block text-xs font-medium text-zinc-800">
             Preferred Language
           </label>
           <select
@@ -87,7 +88,7 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
             onChange={(e) =>
               onChange({ ...demoForm, preferredLanguage: e.target.value })
             }
-            className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
           >
             <option value="en">English (en)</option>
             <option value="hi">Hindi (hi)</option>
@@ -97,7 +98,7 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
         </div>
 
         <div>
-          <label htmlFor="demo-attempt" className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-attempt" className="mb-1.5 block text-xs font-medium text-zinc-800">
             Attempt No (6 = Auto-RTO)
           </label>
           <input
@@ -107,24 +108,24 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
             max="10"
             value={demoForm.attemptNo}
             onChange={(e) => onChange({ ...demoForm, attemptNo: e.target.value })}
-            className="tabular focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 tabular-nums focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
           />
         </div>
 
         <div>
-          <label htmlFor="demo-pincode" className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-pincode" className="mb-1.5 block text-xs font-medium text-zinc-800">
             Pincode
           </label>
           <input
             id="demo-pincode"
             value={demoForm.pincode}
             onChange={(e) => onChange({ ...demoForm, pincode: e.target.value })}
-            className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900"
+            className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 tabular-nums focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
           />
         </div>
 
         <div>
-          <label htmlFor="demo-remark" className="mb-1 block text-xs font-medium text-slate-700">
+          <label htmlFor="demo-remark" className="mb-1.5 block text-xs font-medium text-zinc-800">
             Courier Remark
           </label>
           <input
@@ -133,17 +134,14 @@ export default function AdminDemoPanel({ demoForm, onChange, onSubmit }) {
             onChange={(e) =>
               onChange({ ...demoForm, courierRemark: e.target.value })
             }
-            className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+            className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
           />
         </div>
 
         <div className="pt-1 sm:col-span-2">
-          <button
-            type="submit"
-            className="focus-ring w-full rounded-lg bg-emerald-600 py-2.5 text-xs font-semibold text-white transition hover:bg-emerald-700 active:bg-emerald-800"
-          >
+          <Button type="submit" variant="primary" size="lg" className="w-full">
             Trigger Sandbox NDR &amp; Open Simulator
-          </button>
+          </Button>
         </div>
       </form>
     </div>

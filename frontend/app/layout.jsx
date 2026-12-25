@@ -1,23 +1,32 @@
-import { Inter } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 
 const inter = Inter({
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
   variable: "--font-inter",
   display: "swap"
 });
 
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  variable: "--font-jetbrains-mono",
+  display: "swap"
+});
+
 export const metadata = {
-  title: "Dellivery NDR Rescue — Ops Console & Simulator",
+  title: "Dellivery NDR — Rescue Operations",
   description:
-    "Multilingual, policy-safe COD NDR rescue console with dual Gemini AI and real token cost tracking."
+    "COD shipment rescue console with dual Gemini AI routing, Java policy gates, exact token cost ledger, and human takeover."
 };
 
 export default function RootLayout({ children }) {
   return (
-    <html lang="en" className={inter.variable}>
-      <body className="min-h-screen bg-slate-50 text-slate-900 font-sans antialiased">
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${inter.variable} ${jetbrainsMono.variable}`}
+    >
+      <body className="min-h-screen bg-white text-zinc-950 font-sans antialiased">
         {children}
       </body>
     </html>

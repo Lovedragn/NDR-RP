@@ -1,63 +1,47 @@
-# DESIGN.md — Dellivery NDR Rescue
+# DESIGN.md — NDR-RP (Rescue Operations)
 
 > Durable design system for the **Ops Console**, **Analytics**, **Admin Demo Panel**, and **Customer Chat Simulator**.
-> Mode: **Operate** (precision logistics — scannability, restraint, semantic clarity, and tabular data accuracy).
+> Mode: **Operate** (precision logistics — pure white background, light gray hairline borders, gently rounded corners, zero drop shadows, uniform `Inter` tabular typography).
 
 ## 1. Visual Direction & Principles
-- **Precision Logistics, Light Mode:** Calm, high-contrast light slate canvas designed for sustained NDR triage without visual fatigue.
-- **Restraint Over Decoration:** Primary emerald accent marks active states, primary actions, and rescued outcomes only. No neon glows, no gradient text, no thick colored side-stripe borders, no kickers/eyebrows above headings.
-- **Earned Familiarity:** Standard top navigation bar, crisp hairline-bordered panels, predictable button shapes, and consistent form controls across every tab.
-- **Authentic Customer Surface:** The WhatsApp-style Customer Chat Simulator intentionally retains its recognizable light-mode chat palette (`#efeae2` canvas, `#075e54` header, `#d9fdd3` outbound customer bubbles) and **never** renders a "Talk to human" button.
+- **Pure White + Light Gray Hairlines:** Every surface sits on `#ffffff` framed by crisp `1px` light gray borders (`border-zinc-200`, `divide-zinc-200`) with gently rounded corners (`rounded-lg` on outer panels, KPI strips, cards, tables, login card, and toast; `rounded-md` on buttons, inputs, and controls). Zero drop shadows, zero gradient text, zero glassmorphism, zero thick colored side-stripe borders.
+- **Restraint Over Decoration:** Primary ink is `#09090b`. `blue-600` (`#2563eb`) is reserved strictly for primary action buttons. Semantic colors appear only as thin outlined status pills (`StatusPill`) and chart series fills.
+- **Earned Familiarity:** Fixed `w-60` left sidebar navigation shell (`OpsShell`) with sticky header (`min-h-16`) and mobile slide-over drawer. Single-page tab state switches cleanly across Overview, Shipments, Analytics, Chat Simulator, and Demo Panel. No sidebar DB/Redis health card or background health polling.
+- **Unified Customer Simulator:** The Customer Chat Simulator uses the same pure-white + light-gray rounded language (solid `zinc-950` customer bubbles, crisp white outlined assistant bubbles) while strictly preserving every policy invariant (text-only gate, pincode serviceability check, and **never** renders a "Talk to human" button).
 
 ## 2. Color Tokens
 | Role | Token / Tailwind | Hex | Usage |
 |---|---|---|---|
-| App Canvas | `bg-slate-50` | `#f8fafc` | Primary page background |
-| Surface | `bg-white` | `#ffffff` | Panels, tables, KPI tiles, forms |
-| Subtle Surface | `bg-slate-100` | `#f1f5f9` | Table headers, secondary chips, meter tracks |
-| Hairline Border | `border-slate-200` | `#e2e8f0` | Structural dividers and container edges |
-| Strong Border | `border-slate-300` | `#cbd5e1` | Form inputs, inactive secondary controls |
-| Primary Ink | `text-slate-900` | `#0f172a` | Headings, AWBs, primary KPI values |
-| Secondary Ink | `text-slate-600` | `#475569` | Body copy, inactive nav labels |
-| Muted Ink | `text-slate-500` | `#64748b` | Table column labels, supporting metadata |
-| Brand Accent | `bg-emerald-600` | `#059669` | Primary CTAs, active indicators |
-| Brand Accent Hover | `bg-emerald-700` | `#047857` | Primary CTA hover |
-| Brand Accent Tint | `bg-emerald-50` | `#ecfdf5` | Active nav tab, selected row highlight |
-| WhatsApp Header | `bg-[#075e54]` | `#075e54` | Customer simulator header & send button |
-| WhatsApp Canvas | `bg-[#efeae2]` | `#efeae2` | Customer simulator message area |
-| WhatsApp Customer Bubble | `bg-[#d9fdd3]` | `#d9fdd3` | Customer inbound message bubbles |
+| App Canvas | `bg-white` | `#ffffff` | Primary page background, panels, tables, inputs |
+| Hairline Border & Divider | `border-zinc-200` / `divide-zinc-200` | `#e4e4e7` | Outer container borders, sidebar/header dividers, table rows, chart gridlines |
+| Primary Ink | `text-zinc-950` | `#09090b` | Headings, AWBs, KPI values, logo mark |
+| Secondary Ink | `text-zinc-600` | `#52525b` | Body copy, metadata, inactive nav descriptions |
+| Muted Ink | `text-zinc-500` | `#71717a` | Table headers, secondary timestamps |
+| Primary Action Accent | `bg-blue-600` | `#2563eb` | Primary CTA buttons only |
+| Rescued / Semantic | `border-emerald-700 text-emerald-800` | `#047857` / `#065f46` | Outlined status pill for rescued outcomes |
+| Escalated / Warning | `border-amber-700 text-amber-800` | `#b45309` / `#92400e` | Outlined status pill for escalated threads |
+| RTO / Danger | `border-rose-700 text-rose-800` | `#be123c` / `#9f1239` | Outlined status pill for RTO outcomes |
 
-## 3. Semantic Status Badges
-| Status Group | Values | Classes |
-|---|---|---|
-| Rescued | `RESOLVED`, `RESCUED_REATTEMPT`, `RESCUED_ADDRESS_UPDATE`, `RESCUED_PREPAID_SWITCH` | `bg-emerald-50 text-emerald-800 border-emerald-200` |
-| Opt-Out | `OPTED_OUT` | `bg-slate-100 text-slate-700 border-slate-300` |
-| Escalated | `ESCALATED` | `bg-amber-50 text-amber-800 border-amber-200` |
-| RTO | `RTO_INITIATED`, `RTO_CONFIRMED` | `bg-rose-50 text-rose-800 border-rose-200` |
-| Waiting (Confirmation) | `WAITING_FOR_CONFIRMATION` | `bg-sky-50 text-sky-800 border-sky-200` |
-| Waiting (Customer / Details) | `WAITING_FOR_CUSTOMER`, `COLLECTING_DETAILS` | `bg-indigo-50 text-indigo-800 border-indigo-200` |
+## 3. Typography
+- **UI & Data Sans:** `Inter` (`--font-inter` via `next/font/google`), fallback to system sans-serif stack. Used strictly across the entire layout—including KPI cards, dollar/rupee amounts, token ledgers, AWBs, pincodes, model identifiers, and codes.
+- **Tabular Numerals:** `tabular-nums` applied to every KPI metric, rate percentage, attempt count, table count, AWB, pincode, and cost figure.
 
-## 4. Typography
-- **UI Sans:** `Inter` (`next/font/google`), fallback to system sans-serif stack. Single family across headings, labels, body, and controls.
-- **Data Mono:** System monospace strictly for AWBs, AI classification codes, event types, pincodes, and exact USD/INR token ledger values.
-- **Tabular Numerals:** `tabular-nums` applied to every KPI metric, rate percentage, attempt count, table count, and cost figure so columns align vertically.
-- **Scale:** Fixed `rem` scale (`11px` metadata, `12px` dense table/control text, `14px` body/headings, `24px–28px` KPI numbers).
+## 4. Layout & Navigation
+- **Shell:** Fixed `w-60` left sidebar on `lg+`, slide-over drawer on mobile, sticky header (`min-h-16`) with title, subtitle, Refresh, and Launch Simulator actions. Brand title is **NDR-RP** with subtitle **Rescue Operations**.
+- **Single-Page Tab State:** Root page manages `dashboard`, `shipments`, `analytics`, `simulator`, and `demo` without route splitting.
+- **Shipments Split:** `lg:col-span-7` filterable table + `lg:col-span-5` conversation inspector.
+- **Charts:** Interactive `Recharts` horizontal bar charts inside Analytics for Brand, Brand RTO Trends, NDR Reason, and Language distributions.
 
-## 5. Layout & Spacing
-- Max container width: `max-w-7xl mx-auto px-4 sm:px-6`.
-- Sticky top bar (`h-14` / compact padding) with 5 distinct tabs: **Dashboard**, **Analytics**, **Shipments**, **Chat Simulator**, **Demo Panel**.
-- Primary-detail split on Shipments: `lg:col-span-7` filterable table, `lg:col-span-5` conversation inspector.
-- Responsive breakpoints stack columns cleanly below `lg`.
+## 5. Browser Surface & Accessibility
+- Selection themed to monochrome (`#18181b` bg, `#ffffff` text).
+- Visible focus rings (`1.5px solid #a1a1aa` / `focus:ring-2 focus:ring-zinc-200`).
+- Minimal `6px` hairline scrollbars.
+- Skip-to-content link in `OpsShell`.
+- `prefers-reduced-motion: reduce` disables transitions and animations.
+- ≥4.5:1 contrast on body and placeholder text.
 
-## 6. Browser Surface & Accessibility
-- Text selection themed to emerald tint (`selection:bg-emerald-100 selection:text-emerald-900`).
-- Visible focus rings (`focus-visible:ring-2 focus-visible:ring-emerald-500/40 focus-visible:outline-none`).
-- Subtle custom scrollbars for dense message/timeline/table regions.
-- All interactive controls include default, hover, focus, active, and disabled states with ≥4.5:1 contrast on body text.
-- Short, functional transitions (`150ms–200ms`) conveying state change only.
-
-## 7. Policy Invariants Preserved in UI
-- Text-only customer simulator with explicit non-text test (`"Please reply in text"`).
-- **No "Talk to human" button** anywhere in customer chat.
-- Structured address update form explicitly indicates pincode serviceability is checked before TMS writes.
-- Hackathon demo admin login credentials prefilled via `NEXT_PUBLIC_DEMO_ADMIN_EMAIL` / `NEXT_PUBLIC_DEMO_ADMIN_PASSWORD`.
+## 6. Policy Invariants Preserved in UI
+- Text-only customer simulator with explicit non-text attachment test (`IMAGE` → `"Please reply in text"`, 0 AI tokens).
+- **No "Talk to human" button** anywhere in the customer simulator.
+- Structured address update form checks pincode serviceability before TMS writes.
+- Hackathon demo admin credentials prefilled via `NEXT_PUBLIC_DEMO_ADMIN_EMAIL` / `NEXT_PUBLIC_DEMO_ADMIN_PASSWORD`.
