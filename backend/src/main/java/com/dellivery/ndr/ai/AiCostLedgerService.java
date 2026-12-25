@@ -1,0 +1,112 @@
+package com.dellivery.ndr.ai;
+
+import com.dellivery.ndr.config.AppProperties;
+import com.dellivery.ndr.domain.entity.AiUsageLog;
+import com.dellivery.ndr.repository.AiUsageLogRepository;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+
+/**
+ * Real token-based USD cost ledger (ADR 0003). Zero mock or flat per-rescue pricing.
+ */
+@Service
+public class AiCostLedgerService {
+
+    private static final BigDecimal ONE_MILLION = new BigDecimal("1000000");
+
+    private final AppProperties props;
+    private final AiUsageLogRepository usageRepo;
+
+    public AiCostLedgerService(AppProperties props, AiUsageLogRepository usageRepo) {
+        this.props = props;
+        this.usageRepo = usageRepo;
+    }
+
+    public BigDecimal calculateDecisionCostUsd(int sharedInputTokens, int questionTokens) {
+        int totalInput = Math.max(0, sharedInputTokens) + Math.max(0, questionTokens);
+        BigDecimal rate = props.getPricing().getDecision().getInputPer1m();
+        return BigDecimal.valueOf(totalInput)
+                .multiply(rate)
+                .divide(ONE_MILLION, 8, RoundingMode.HALF_UP);
+    }
+
+    public BigDecimal calculateGenerativeCostUsd(int promptTokens, int cachedInputTokens, int outputTokens, int thoughtTokens) {
+        int safePrompt = Math.max(0, promptTokens);
+        int safeCached = Math.max(0, Math.min(cachedInputTokens, safePrompt));
+        int nonCached = safePrompt - safeCached;
+        int billableOut = Math.max(0, outputTokens) + Math.max(0, thoughtTokens);
+
+        BigDecimal rIn = props.getPricing().getGenerative().getInputPer1m();
+        BigDecimal rCached = props.getPricing().getGenerative().getCachedInputPer1m();
+        BigDecimal rOut = props.getPricing().getGenerative().getOutputPer1m();
+
+        BigDecimal numerator = BigDecimal.valueOf(nonCached).multiply(rIn)
+                .add(BigDecimal.valueOf(safeCached).multiply(rCached))
+                .add(BigDecimal.valueOf(billableOut).multiply(rOut));
+
+        return numerator.divide(ONE_MILLION, 8, RoundingMode.HALF_UP);
+    }
+
+    public BigDecimal toInr(BigDecimal usd) {
+        if (usd == null) return BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
+        return usd.multiply(props.getPricing().getUsdToInr()).setScale(4, RoundingMode.HALF_UP);
+    }
+
+    public AiUsageLog recordDecisionUsage(
+            Long conversationId,
+            String awb,
+            String purpose,
+            int sharedInputTokens,
+            int questionTokens,
+            boolean fallbackMode,
+            int latencyMs
+    ) {
+        AiUsageLog log = new AiUsageLog();
+        log.setConversationId(conversationId);
+        log.setAwb(awb);
+        log.setModelName(props.getAi().getDecisionModel());
+        log.setModelTier("SYSTEM_ONE");
+        log.setPurpose(purpose);
+        log.setPromptTokens(Math.max(0, sharedInputTokens));
+        log.setQuestionTokens(Math.max(0, questionTokens));
+        log.setOutputTokens(0);
+        log.setThoughtTokens(0);
+        log.setTotalTokens(Math.max(0, sharedInputTokens) + Math.max(0, questionTokens));
+        log.setFallbackMode(fallbackMode);
+        log.setCostUsd(fallbackMode ? BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP)
+                : calculateDecisionCostUsd(sharedInputTokens, questionTokens));
+        log.setLatencyMs(Math.max(0, latencyMs));
+        return usageRepo.save(log);
+    }
+
+    public AiUsageLog recordGenerativeUsage(
+            Long conversationId,
+            String awb,
+            String purpose,
+            int promptTokens,
+            int cachedInputTokens,
+            int outputTokens,
+            int thoughtTokens,
+            boolean fallbackMode,
+            int latencyMs
+    ) {
+        AiUsageLog log = new AiUsageLog();
+        log.setConversationId(conversationId);
+        log.setAwb(awb);
+        log.setModelName(props.getAi().getGenerativeModel());
+        log.setModelTier("SYSTEM_TWO");
+        log.setPurpose(purpose);
+        log.setPromptTokens(Math.max(0, promptTokens));
+        log.setCachedInputTokens(Math.max(0, cachedInputTokens));
+        log.setOutputTokens(Math.max(0, outputTokens));
+        log.setThoughtTokens(Math.max(0, thoughtTokens));
+        log.setTotalTokens(Math.max(0, promptTokens) + Math.max(0, outputTokens) + Math.max(0, thoughtTokens));
+        log.setFallbackMode(fallbackMode);
+        log.setCostUsd(fallbackMode ? BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP)
+                : calculateGenerativeCostUsd(promptTokens, cachedInputTokens, outputTokens, thoughtTokens));
+        log.setLatencyMs(Math.max(0, latencyMs));
+        return usageRepo.save(log);
+    }
+}

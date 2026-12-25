@@ -1,0 +1,129 @@
+package com.dellivery.ndr.tms;
+
+import com.dellivery.ndr.cache.RedisScratchpadService;
+import com.dellivery.ndr.config.AppProperties;
+import com.dellivery.ndr.domain.entity.IdempotencyRecord;
+import com.dellivery.ndr.repository.IdempotencyRecordRepository;
+import com.dellivery.ndr.tms.TmsModels.ReattemptRequest;
+import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.client.MockRestServiceServer;
+import org.springframework.web.client.RestClient;
+
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+
+class TmsClientTest {
+
+    private AppProperties props;
+    private MockRestServiceServer mockServer;
+    private TmsClient tmsClient;
+    private Map<String, IdempotencyRecord> store;
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void setUp() {
+        props = new AppProperties();
+        props.getTms().setBaseUrl("https://tms.test");
+        props.getTms().setApiKey("secret-bearer-token");
+        props.getTms().setMax5xxRetries(2);
+        props.getTms().setRetryInitialBackoffMs(10);
+        props.getRedis().setEnabled(false);
+
+        ObjectProvider<StringRedisTemplate> emptyProvider = mock(ObjectProvider.class);
+        when(emptyProvider.getIfAvailable()).thenReturn(null);
+        RedisScratchpadService redis = new RedisScratchpadService(props, emptyProvider);
+
+        store = new ConcurrentHashMap<>();
+        IdempotencyRecordRepository repo = mock(IdempotencyRecordRepository.class);
+        when(repo.findByIdempotencyKey(any())).thenAnswer(inv -> Optional.ofNullable(store.get(inv.getArgument(0))));
+        when(repo.save(any(IdempotencyRecord.class))).thenAnswer(inv -> {
+            IdempotencyRecord r = inv.getArgument(0);
+            store.put(r.getIdempotencyKey(), r);
+            return r;
+        });
+
+        RestClient.Builder builder = RestClient.builder();
+        mockServer = MockRestServiceServer.bindTo(builder).build();
+        tmsClient = new TmsClient(builder, props, redis, repo, new ObjectMapper());
+    }
+
+    @Test
+    void sendsBearerAuthAndHandles404Safely() {
+        mockServer.expect(requestTo("https://tms.test/v1/shipments/AWB404"))
+                .andExpect(method(HttpMethod.GET))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer secret-bearer-token"))
+                .andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+        assertTrue(tmsClient.getShipment("AWB404").isEmpty());
+        mockServer.verify();
+    }
+
+    @Test
+    void reusesIdempotencyKeyAndReplaysCompletedWrite() {
+        mockServer.expect(requestTo("https://tms.test/v1/shipments/AWB1/reattempt"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer secret-bearer-token"))
+                .andExpect(header("Idempotency-Key", "KEY-REATTEMPT-1"))
+                .andRespond(withSuccess("{\"ok\":true}", MediaType.APPLICATION_JSON));
+
+        TmsActionResult first = tmsClient.reattempt("AWB1", new ReattemptRequest("2026-12-26", "morning", "ok"), "KEY-REATTEMPT-1");
+        assertTrue(first.success());
+        assertFalse(first.replayedFromIdempotency());
+
+        // Second call replays from DB without hitting TMS again
+        TmsActionResult second = tmsClient.reattempt("AWB1", new ReattemptRequest("2026-12-26", "morning", "ok"), "KEY-REATTEMPT-1");
+        assertTrue(second.success());
+        assertTrue(second.replayedFromIdempotency());
+        assertEquals("KEY-REATTEMPT-1", second.idempotencyKey());
+        mockServer.verify();
+    }
+
+    @Test
+    void retriesTransient5xxWithSameIdempotencyKey() {
+        mockServer.expect(requestTo("https://tms.test/v1/shipments/AWB5/reattempt"))
+                .andExpect(header("Idempotency-Key", "KEY-RETRY-5XX"))
+                .andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+        mockServer.expect(requestTo("https://tms.test/v1/shipments/AWB5/reattempt"))
+                .andExpect(header("Idempotency-Key", "KEY-RETRY-5XX"))
+                .andRespond(withSuccess("{\"retried\":true}", MediaType.APPLICATION_JSON));
+
+        TmsActionResult res = tmsClient.reattempt("AWB5", new ReattemptRequest("2026-12-26", "evening", ""), "KEY-RETRY-5XX");
+        assertTrue(res.success());
+        mockServer.verify();
+    }
+
+    @Test
+    void honors429RetryAfterCooldownAnd30PerMinLimit() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.set(HttpHeaders.RETRY_AFTER, "5");
+        mockServer.expect(requestTo("https://tms.test/v1/ndr"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).headers(headers));
+
+        assertThrows(Exception.class, () -> tmsClient.listNdr());
+        assertThrows(TmsClient.TmsRateLimitException.class, () -> tmsClient.listNdr());
+        mockServer.verify();
+    }
+}
