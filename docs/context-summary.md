@@ -24,9 +24,10 @@
   6. `idempotency_records` (unique `idempotency_key`)
   7. `brand_configs` (seeded with real TMS brands + `DEFAULT`)
   8. `ai_usage_logs` (exact per-call token & USD cost attribution)
-- **Redis Cloud (Mandatory in BOTH `dev` and `prod`):**
-  - Free Essentials DB `ndr-rp` (subscription `3530514`, database `14861323`), connection string in `.env` as `REDIS_URL`.
-  - Key naming convention: `ndr:<entity>:<id>`, mandatory TTL on every cache key, `SCAN` never `KEYS`.
+- **Redis Scratchpad (Ephemeral Docker in `dev`, Redis Cloud in `prod`):**
+  - Local `dev`: ephemeral Docker `redis/redis-stack` via `docker-compose.yml` (`redis://localhost:6379`, RedisInsight on `http://localhost:8001`, no persistent volume, no PostgreSQL container).
+  - Production (`prod`): mandatory Redis Cloud Essentials DB `ndr-rp` (subscription `3530514`, database `14861323`), connection string in `.env`/Render env as `REDIS_URL`.
+  - Parity: both environments use `StringRedisTemplate` with `ndr:<entity>:<id>` key prefixes, mandatory TTL on every cache key, and `SCAN` (never `KEYS`). Do not introduce RedisJSON/RediSearch-only backend code paths.
   - Used for: recent redacted turns (15–60 min TTL), per-AWB dedup locks (30–60s TTL), 30 req/min TMS rate-limit buckets, and `429 Retry-After` cooldowns. Always fall back to PostgreSQL on cache miss.
   - **No `pgvector` for customer chats** (state-machine problem + PII leakage risk).
 
