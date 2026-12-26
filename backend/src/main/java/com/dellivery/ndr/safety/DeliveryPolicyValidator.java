@@ -35,7 +35,7 @@ public class DeliveryPolicyValidator {
             return ValidationResult.invalid("Invalid date format. Please use YYYY-MM-DD.");
         }
 
-        LocalDate todayIst = LocalDate.now(clock.withZone(IST));
+        LocalDate todayIst = todayIst();
         LocalDate maxDateIst = todayIst.plusDays(3);
 
         if (requested.isBefore(todayIst) || requested.isAfter(maxDateIst)) {
