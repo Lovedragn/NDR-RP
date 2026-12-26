@@ -545,4 +545,70 @@ class InboundTurnOrchestratorTest {
         assertEquals("en", shipmentRepo.findByAwb(awbNull).orElseThrow().getPreferredLanguage());
         assertEquals("en", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awbNull).orElseThrow().getLanguage());
     }
+
+    @Test
+    void suppressesClosingAcknowledgmentOnResolvedConversationWithNoReplyTurn() {
+        AppProperties customProps = new AppProperties();
+        assertEquals(0.50, customProps.getAi().getReplyRequiredThreshold(), 1e-6);
+
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, policyValidator, templates,
+                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
+        );
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow();
+        conv.setStatus(ConversationStatus.RESOLVED);
+        conversationRepo.save(conv);
+        int messagesBefore = messageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId()).size();
+
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.UNKNOWN, 0.90, 0.01, 0.01, 0.01, 0.80, 0.12, false, 100, 25, null));
+
+        TurnResponse resp = customOrchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "thanks!", null));
+
+        assertEquals("NO_REPLY_TURN", resp.route());
+        assertNull(resp.reply());
+        assertEquals("RESOLVED", resp.status());
+        assertEquals(1, resp.aiCalls());
+        verify(mockedGen, never()).generateReply(any(), eq(awb), any(), any(), any(), any());
+
+        // Only the customer's inbound message is saved; zero outbound bot messages
+        List<Message> afterMsgs = messageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId());
+        assertEquals(messagesBefore + 1, afterMsgs.size());
+        assertEquals("INBOUND", afterMsgs.get(afterMsgs.size() - 1).getDirection());
+
+        // Conversation remains RESOLVED in persistence and NO_REPLY_TURN audit event is logged
+        assertEquals(ConversationStatus.RESOLVED, conversationRepo.findById(conv.getId()).orElseThrow().getStatus());
+        List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awb);
+        assertTrue(events.stream().anyMatch(e -> "NO_REPLY_TURN".equals(e.getEventType())));
+    }
+
+    @Test
+    void hardSafetyGateOverridesLowReplyRequiredProbability() {
+        AppProperties customProps = new AppProperties();
+        customProps.getAi().setReplyRequiredThreshold(0.50);
+
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, policyValidator, templates,
+                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
+        );
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REFUSE_DELIVERY, 0.92, 0.0, 0.95, 0.0, 0.0, 0.05, false, 100, 20, null));
+
+        TurnResponse resp = customOrchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "cancel my order", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", resp.status());
+        assertEquals("CONFIRM_RTO", resp.route());
+    }
 }

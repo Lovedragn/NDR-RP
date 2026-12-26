@@ -367,6 +367,20 @@ public class InboundTurnOrchestrator {
             }
         }
 
+        // (8.5) No-Reply Turn gate: suppress pure closing acknowledgments without reopening RESOLVED conversations
+        if (decision.shouldSuppressReply(props.getAi().getReplyRequiredThreshold())) {
+            recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "NO_REPLY_TURN", "AI_GATE",
+                    String.format(Locale.ROOT,
+                            "Suppressed outbound reply (replyRequiredProbability=%.3f < threshold=%.3f, status=%s).",
+                            decision.replyRequiredProbability(),
+                            props.getAi().getReplyRequiredThreshold(),
+                            conv.getStatus().name()));
+            conv.setUpdatedAt(Instant.now());
+            conversationRepo.save(conv);
+            return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
+                    null, "NO_REPLY_TURN", aiCalls, replyLang, false, null);
+        }
+
         // (9) Gate System Two behind System One needs_generative_reply probability
         conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
         conv.setUpdatedAt(Instant.now());

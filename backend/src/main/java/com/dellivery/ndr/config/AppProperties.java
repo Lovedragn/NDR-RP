@@ -154,6 +154,7 @@ public class AppProperties {
         private double optOutUncertainThreshold = 0.45;
         private double escalationConfidenceThreshold = 0.70;
         private double generativeReplyThreshold = 0.50;
+        private double replyRequiredThreshold = 0.50;
 
         public String getApiKey() { return apiKey; }
         public void setApiKey(String apiKey) { this.apiKey = apiKey; }
@@ -171,6 +172,8 @@ public class AppProperties {
         public void setEscalationConfidenceThreshold(double v) { this.escalationConfidenceThreshold = v; }
         public double getGenerativeReplyThreshold() { return generativeReplyThreshold; }
         public void setGenerativeReplyThreshold(double v) { this.generativeReplyThreshold = v; }
+        public double getReplyRequiredThreshold() { return replyRequiredThreshold; }
+        public void setReplyRequiredThreshold(double v) { this.replyRequiredThreshold = v; }
     }
 
     public static class PricingProps {
