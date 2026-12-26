@@ -4,6 +4,7 @@ import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.entity.BrandConfig;
 import com.dellivery.ndr.domain.entity.Conversation;
+import com.dellivery.ndr.domain.entity.Message;
 import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.domain.entity.ShipmentEvent;
 import com.dellivery.ndr.repository.BrandConfigRepository;
@@ -40,6 +41,7 @@ class NdrIngestionServiceReasonCodeTest {
 
     private ShipmentRepository shipmentRepo;
     private ConversationRepository conversationRepo;
+    private MessageRepository messageRepo;
     private ShipmentEventRepository eventRepo;
     private NdrIngestionService service;
 
@@ -47,7 +49,7 @@ class NdrIngestionServiceReasonCodeTest {
     void setUp() {
         shipmentRepo = mock(ShipmentRepository.class);
         conversationRepo = mock(ConversationRepository.class);
-        MessageRepository messageRepo = mock(MessageRepository.class);
+        messageRepo = mock(MessageRepository.class);
         eventRepo = mock(ShipmentEventRepository.class);
         RescueOutcomeRepository outcomeRepo = mock(RescueOutcomeRepository.class);
         BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
@@ -188,6 +190,33 @@ class NdrIngestionServiceReasonCodeTest {
         ArgumentCaptor<Conversation> convCaptor = ArgumentCaptor.forClass(Conversation.class);
         verify(conversationRepo, times(2)).save(convCaptor.capture());
         assertEquals("en", convCaptor.getAllValues().getFirst().getLanguage());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "CUSTOMER_NOT_REACHABLE, 'Phone switched off, no answer at door', TPL_CUSTOMER_UNAVAILABLE",
+            "COD_NOT_READY, 'Customer did not have cash', TPL_COD_CASH_REATTEMPT",
+            "CUSTOMER_REFUSED, 'Refused at door', TPL_REFUSAL_CONFIRM",
+            "CUSTOMER_REFUSED, 'Customer says not ordered', TPL_NOT_ORDERED_CHECK",
+            "FUTURE_DELIVERY_REQUESTED, 'Customer asked to come later', TPL_FUTURE_DELIVERY",
+            "ADDRESS_ISSUE, 'Address incomplete, house number missing', TPL_ADDRESS_INCOMPLETE",
+            "ADDRESS_ISSUE, 'Could not locate, landmark needed', TPL_ADDRESS_LANDMARK",
+            "ADDRESS_ISSUE, 'Pincode mismatch', TPL_ADDRESS_PINCODE",
+            "OTHERS_REASON, 'Any other remark', TPL_OTHER_REASON"
+    })
+    void routesAllNineMatrixRowsToExpectedStarterTemplate(String reasonCode, String remark, String expectedTemplate) {
+        NdrIngestionService.IngestionResult result = service.ingestNdrCreated(
+                new NdrWebhookPayload(
+                        "evt-rc-1", "AWB-RC-1", "WAKEFIT", "Wakefit", "Aarav", "9876543210",
+                        "en", "COD", new BigDecimal("1000.00"), 1, reasonCode,
+                        remark, "560034", "Bengaluru", "Karnataka"
+                )
+        );
+
+        assertEquals("WAITING_FOR_CUSTOMER", result.status());
+        ArgumentCaptor<Message> messageCaptor = ArgumentCaptor.forClass(Message.class);
+        verify(messageRepo).save(messageCaptor.capture());
+        assertEquals(expectedTemplate, messageCaptor.getValue().getTemplateKey());
     }
 
     private static NdrWebhookPayload payload(String reasonCode) {

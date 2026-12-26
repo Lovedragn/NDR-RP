@@ -29,7 +29,8 @@ public interface ShipmentRepository extends JpaRepository<Shipment, Long> {
                       'TPL_CUSTOMER_UNAVAILABLE',
                       'TPL_FUTURE_DELIVERY',
                       'TPL_NOT_ORDERED_CHECK',
-                      'TPL_REFUSAL_CONFIRM'
+                      'TPL_REFUSAL_CONFIRM',
+                      'TPL_OTHER_REASON'
                   )
             )
             ORDER BY s.updatedAt DESC
