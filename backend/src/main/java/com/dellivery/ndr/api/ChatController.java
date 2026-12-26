@@ -8,13 +8,15 @@ import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.service.InboundTurnOrchestrator;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.TurnRequest;
-import com.dellivery.ndr.service.InboundTurnOrchestrator.TurnResponse;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -41,12 +43,25 @@ public class ChatController {
         this.messageRepo = messageRepo;
     }
 
+    @GetMapping("/threads")
+    public ResponseEntity<List<Shipment>> listRecentThreads(
+            @RequestParam(defaultValue = "10") int limit
+    ) {
+        int clamped = Math.max(1, Math.min(limit, 10));
+        return ResponseEntity.ok(shipmentRepo.findRecentWithStarterMessage(PageRequest.of(0, clamped)));
+    }
+
     @PostMapping("/turn")
-    public ResponseEntity<TurnResponse> handleTurn(@RequestBody TurnRequest request) {
+    public ResponseEntity<?> handleTurn(@RequestBody TurnRequest request) {
         if (request == null || request.awb() == null || request.awb().isBlank()) {
-            return ResponseEntity.badRequest().build();
+            return ResponseEntity.badRequest().body(Map.of("error", "AWB is required"));
         }
-        return ResponseEntity.ok(orchestrator.handleCustomerTurn(request));
+        try {
+            return ResponseEntity.ok(orchestrator.handleCustomerTurn(request));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND)
+                    .body(Map.of("error", ex.getMessage() == null ? "Shipment or conversation not found" : ex.getMessage()));
+        }
     }
 
     @GetMapping("/{awb}")
