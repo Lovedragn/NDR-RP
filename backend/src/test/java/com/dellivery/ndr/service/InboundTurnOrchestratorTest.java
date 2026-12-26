@@ -763,4 +763,75 @@ class InboundTurnOrchestratorTest {
         assertEquals("REATTEMPT", resp.route());
         assertFalse(resp.awaitingConfirmation());
     }
+
+    @Test
+    void barePincodeReplyInAddressIssueChecksServiceabilityAsksConfirmationAndUpdatesOnYes() {
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "ADDRESS_ISSUE");
+        when(tmsClient.checkPincode("600016"))
+                .thenReturn(new PincodeServiceability("600016", true, "Chennai", "Tamil Nadu", true, "OK"));
+
+        TurnResponse first = orchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "600016", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", first.status());
+        assertEquals("CONFIRM_ADDRESS", first.route());
+        assertTrue(first.awaitingConfirmation());
+        assertEquals("ADDRESS_UPDATE", first.pendingAction());
+        assertEquals(0, first.aiCalls());
+        assertTrue(first.reply().contains("600016"), first.reply());
+        assertTrue(first.reply().contains("Chennai"), first.reply());
+        verify(tmsClient).checkPincode("600016");
+        verify(tmsClient, never()).updateAddress(eq(awb), any(), any());
+
+        // Persisted inbound message stays PII-redacted as [PINCODE]
+        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow();
+        List<Message> msgs = messageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId());
+        assertTrue(msgs.stream().anyMatch(m -> "INBOUND".equals(m.getDirection()) && "[PINCODE]".equals(m.getBodyMasked())));
+
+        // Replying YES executes /address with pincode 600016 and city Chennai
+        TurnResponse confirm = orchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "YES", null));
+        assertEquals("RESOLVED", confirm.status());
+        assertEquals("RESCUED_ADDRESS_UPDATE", confirm.route());
+        org.mockito.ArgumentCaptor<com.dellivery.ndr.tms.TmsModels.AddressUpdateRequest> addrCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.dellivery.ndr.tms.TmsModels.AddressUpdateRequest.class);
+        verify(tmsClient).updateAddress(eq(awb), addrCaptor.capture(), any());
+        assertEquals("600016", addrCaptor.getValue().pincode());
+        assertEquals("Chennai", addrCaptor.getValue().city());
+    }
+
+    @Test
+    void bareUnserviceablePincodeBlocksAddressWriteInAddressIssue() {
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "ADDRESS_ISSUE");
+        when(tmsClient.checkPincode("999999"))
+                .thenReturn(new PincodeServiceability("999999", false, null, null, false, "Not serviceable"));
+
+        TurnResponse resp = orchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "999999", null));
+        assertEquals("COLLECTING_DETAILS", resp.status());
+        assertEquals("PINCODE_UNSERVICEABLE", resp.route());
+        assertEquals(0, resp.aiCalls());
+        verify(tmsClient).checkPincode("999999");
+        verify(tmsClient, never()).updateAddress(eq(awb), any(), any());
+    }
+
+    @Test
+    void inlinePincodeWithAddressUpdateIntentChecksServiceabilityInsteadOfReaskingForm() {
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen, props);
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "ADDRESS_ISSUE");
+        when(tmsClient.checkPincode("600016"))
+                .thenReturn(new PincodeServiceability("600016", true, "Chennai", "Tamil Nadu", true, "OK"));
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.ADDRESS_UPDATE, 0.92, 0.0, 0.0, 0.0, 0.0, 1.0, false, 100, 20, null));
+
+        TurnResponse resp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awb, "TEXT", "please update pincode to 600016", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", resp.status());
+        assertEquals("CONFIRM_ADDRESS", resp.route());
+        assertTrue(resp.awaitingConfirmation());
+        verify(tmsClient).checkPincode("600016");
+        verify(tmsClient, never()).updateAddress(eq(awb), any(), any());
+    }
 }
