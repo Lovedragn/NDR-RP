@@ -1,5 +1,6 @@
 package com.dellivery.ndr.tms;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 
@@ -26,8 +27,30 @@ public final class TmsModels {
             String pincode,
             String city,
             String state,
-            String status
-    ) {}
+            String status,
+            @JsonProperty("payment_url") @JsonAlias({"paymentUrl", "payment_link", "url"}) String paymentUrl
+    ) {
+        public TmsShipment(
+                String awb,
+                String brandCode,
+                String brandName,
+                String customerName,
+                String customerPhone,
+                String preferredLanguage,
+                String paymentMode,
+                BigDecimal codAmount,
+                Integer attemptNo,
+                String reasonCode,
+                String courierRemark,
+                String pincode,
+                String city,
+                String state,
+                String status
+        ) {
+            this(awb, brandCode, brandName, customerName, customerPhone, preferredLanguage,
+                    paymentMode, codAmount, attemptNo, reasonCode, courierRemark, pincode, city, state, status, null);
+        }
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record PincodeServiceability(
@@ -53,7 +76,7 @@ public final class TmsModels {
     ) {}
 
     public record PaymentModeRequest(
-            @JsonProperty("payment_mode") String paymentMode
+            @JsonProperty("mode") String mode
     ) {}
 
     public record RtoRequest(

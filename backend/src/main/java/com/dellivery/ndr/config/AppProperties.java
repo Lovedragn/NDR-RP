@@ -52,6 +52,8 @@ public class AppProperties {
         private int rateLimitPerMinute = 30;
         private int max5xxRetries = 3;
         private long retryInitialBackoffMs = 100;
+        private long paymentUrlWaitTimeoutMs = 10000;
+        private long paymentUrlPollIntervalMs = 500;
         private PollingProps polling = new PollingProps();
 
         public String getBaseUrl() { return baseUrl; }
@@ -64,6 +66,10 @@ public class AppProperties {
         public void setMax5xxRetries(int v) { this.max5xxRetries = v; }
         public long getRetryInitialBackoffMs() { return retryInitialBackoffMs; }
         public void setRetryInitialBackoffMs(long v) { this.retryInitialBackoffMs = v; }
+        public long getPaymentUrlWaitTimeoutMs() { return paymentUrlWaitTimeoutMs; }
+        public void setPaymentUrlWaitTimeoutMs(long v) { this.paymentUrlWaitTimeoutMs = v; }
+        public long getPaymentUrlPollIntervalMs() { return paymentUrlPollIntervalMs; }
+        public void setPaymentUrlPollIntervalMs(long v) { this.paymentUrlPollIntervalMs = v; }
         public PollingProps getPolling() { return polling; }
         public void setPolling(PollingProps polling) { this.polling = polling; }
     }
@@ -147,6 +153,7 @@ public class AppProperties {
         private double decisionConfidenceThreshold = 0.85;
         private double optOutUncertainThreshold = 0.45;
         private double escalationConfidenceThreshold = 0.70;
+        private double generativeReplyThreshold = 0.50;
 
         public String getApiKey() { return apiKey; }
         public void setApiKey(String apiKey) { this.apiKey = apiKey; }
@@ -162,6 +169,8 @@ public class AppProperties {
         public void setOptOutUncertainThreshold(double v) { this.optOutUncertainThreshold = v; }
         public double getEscalationConfidenceThreshold() { return escalationConfidenceThreshold; }
         public void setEscalationConfidenceThreshold(double v) { this.escalationConfidenceThreshold = v; }
+        public double getGenerativeReplyThreshold() { return generativeReplyThreshold; }
+        public void setGenerativeReplyThreshold(double v) { this.generativeReplyThreshold = v; }
     }
 
     public static class PricingProps {

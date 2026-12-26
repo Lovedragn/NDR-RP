@@ -14,6 +14,7 @@ import com.dellivery.ndr.tms.TmsModels.SandboxNdrRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
 import com.dellivery.ndr.tms.TmsModels.TmsShipment;
 import com.dellivery.ndr.tms.TmsModels.TmsWebhookRegisterRequest;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -152,6 +153,34 @@ public class TmsClient {
 
     public TmsActionResult changePaymentMode(String awb, PaymentModeRequest req, String idempotencyKey) {
         return executeIdempotentPost("/v1/shipments/" + awb + "/payment-mode", "PREPAID_SWITCH", awb, req, idempotencyKey);
+    }
+
+    public String extractPaymentUrl(String jsonBody) {
+        if (jsonBody == null || jsonBody.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode root = objectMapper.readTree(jsonBody);
+            String[] keys = {"payment_url", "paymentUrl", "url", "payment_link"};
+            for (String k : keys) {
+                JsonNode val = root.path(k);
+                if (val.isTextual() && !val.asText().isBlank()) {
+                    return val.asText().trim();
+                }
+            }
+            JsonNode data = root.path("data");
+            if (data.isObject()) {
+                for (String k : keys) {
+                    JsonNode val = data.path(k);
+                    if (val.isTextual() && !val.asText().isBlank()) {
+                        return val.asText().trim();
+                    }
+                }
+            }
+        } catch (Exception ex) {
+            log.debug("Could not parse payment URL from TMS response: {}", ex.getMessage());
+        }
+        return null;
     }
 
     public TmsActionResult triggerRto(String awb, RtoRequest req, String idempotencyKey) {
