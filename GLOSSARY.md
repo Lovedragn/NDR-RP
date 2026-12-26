@@ -36,6 +36,10 @@ _Avoid_: Opt-out, unsubscribe
 A customer's explicit `STOP` instruction permanently blocking all outbound messages for that **Shipment**, distinct from a **Refusal**.
 _Avoid_: Refusal, mute, cancel
 
+**No-Reply Turn**:
+An inbound customer message (such as a closing acknowledgment like *"ok"*, *"thanks"*, or *"welcome"*) that requires no outbound reply from the assistant, distinct from an **Opt-Out** or **Human Takeover**.
+_Avoid_: Mute, silent skip, ignored message
+
 **Escalated**:
 A conversation handed over to a human operator because the customer asked for a person/call, crossed a safety threshold, or timed out after the **SLA Reminder**.
 _Avoid_: Support ticket, fallback
