@@ -13,6 +13,7 @@ import org.springframework.web.client.RestClient;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * System One classifier (gemini-decision-2). Returns calibrated probabilities with 0 output tokens.
@@ -22,6 +23,17 @@ import java.util.Map;
 public class GeminiDecisionService {
 
     private static final Logger log = LoggerFactory.getLogger(GeminiDecisionService.class);
+
+    private static final Set<String> CLOSING_ACKNOWLEDGMENTS = Set.of(
+            "ok", "okay", "k", "kk", "okey", "okie",
+            "thanks", "thank you", "thankyou", "thx", "ty", "thanks a lot", "thank you so much",
+            "ok thanks", "okay thanks", "ok thank you", "okay thank you", "no thanks",
+            "welcome", "you are welcome", "youre welcome", "ur welcome",
+            "hmm", "hm", "hmmm", "noted", "got it", "understood",
+            "alright", "all right", "fine", "cool", "great", "good", "nice", "done", "sure", "yep", "yup",
+            "shukriya", "dhanyawad", "dhanyavaad", "nandri", "theek hai", "thik hai", "achha", "accha",
+            "👍", "🙏", "👌"
+    );
 
     private final AppProperties props;
     private final RestClient restClient;
@@ -98,6 +110,10 @@ public class GeminiDecisionService {
                             "type", "noul",
                             "instructions", "If no fixed safety gate or confirmation template handles this turn, does replying helpfully require a free-form generative response?"
                     ),
+                    "reply_required", Map.of(
+                            "type", "noul",
+                            "instructions", "Does this customer message require an outbound reply from the assistant? Return low probability for pure closing acknowledgments (e.g., ok, okay, thanks, thank you, welcome, hmm, noted, got it, alright, fine, cool), especially when the conversation status is already RESOLVED."
+                    ),
                     "language", Map.of(
                             "type", "choice",
                             "instructions", "Only if the customer explicitly requests or switches to another language, pick that language; otherwise return keep.",
@@ -156,6 +172,7 @@ public class GeminiDecisionService {
                     parsed.refusalProbability(),
                     parsed.escalationProbability(),
                     parsed.generativeReplyProbability(),
+                    parsed.replyRequiredProbability(),
                     false,
                     sharedInput,
                     questionTokens,
@@ -223,10 +240,23 @@ public class GeminiDecisionService {
 
         // Reattempt / schedule
         if (containsAny(text, "tomorrow", "today", "morning", "afternoon", "evening", "reattempt", "reschedule", "deliver", "kal", "aaj", "subah", "shaam", "dopahar", "2026-", "2027-")) {
-            return new DecisionResult(Intent.REATTEMPT, 0.84, 0.0, 0.0, 0.0, 0.65, true, 0, 0);
+            return new DecisionResult(Intent.REATTEMPT, 0.84, 0.0, 0.0, 0.0, 0.65, 1.0, true, 0, 0, null);
         }
 
-        return new DecisionResult(Intent.UNKNOWN, 0.45, 0.05, 0.05, 0.05, 0.75, true, 0, 0);
+        // Pure closing acknowledgments (No-Reply Turn) when not awaiting confirmation
+        if (!"WAITING_FOR_CONFIRMATION".equalsIgnoreCase(currentStatus) && isClosingAcknowledgment(text)) {
+            return new DecisionResult(Intent.UNKNOWN, 0.85, 0.0, 0.0, 0.0, 0.0, 0.05, true, 0, 0, null);
+        }
+
+        return new DecisionResult(Intent.UNKNOWN, 0.45, 0.05, 0.05, 0.05, 0.75, 1.0, true, 0, 0, null);
+    }
+
+    private static boolean isClosingAcknowledgment(String text) {
+        String normalized = text
+                .replaceAll("[.,!?;:'\"()\\[\\]{}\\-]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return !normalized.isEmpty() && CLOSING_ACKNOWLEDGMENTS.contains(normalized);
     }
 
     private DecisionResult parseLiveDecisionResponse(JsonNode resp, String redactedText, String currentStatus) {
@@ -251,8 +281,9 @@ public class GeminiDecisionService {
                             (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? conf : 0.0);
                     double genReply = extractNoulProb(answers.path("needs_generative_reply"),
                             intent == Intent.UNKNOWN ? 0.75 : 0.0);
+                    double replyRequired = extractNoulProb(answers.path("reply_required"), 1.0);
                     String replyLanguage = parseReplyLanguage(answers.path("language"));
-                    return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, false, 0, 0, replyLanguage);
+                    return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, replyRequired, false, 0, 0, replyLanguage);
                 }
             }
             // Support array-shaped Decisions API responses ({ answers: [...] }) or JSON text inside candidates
@@ -263,11 +294,14 @@ public class GeminiDecisionService {
                 if (!choice.isBlank()) {
                     Intent intent = Intent.valueOf(choice.trim().toUpperCase(Locale.ROOT));
                     double genReply = intent == Intent.UNKNOWN ? 0.75 : 0.0;
+                    double replyRequired = 1.0;
                     String replyLanguage = null;
                     for (JsonNode ans : answers) {
                         String id = ans.path("id").asText("");
                         if ("needs_generative_reply".equalsIgnoreCase(id)) {
                             genReply = extractNoulProb(ans, genReply);
+                        } else if ("reply_required".equalsIgnoreCase(id)) {
+                            replyRequired = extractNoulProb(ans, replyRequired);
                         } else if ("language".equalsIgnoreCase(id)) {
                             replyLanguage = parseReplyLanguage(ans);
                         }
@@ -279,6 +313,7 @@ public class GeminiDecisionService {
                             intent == Intent.REFUSE_DELIVERY ? (conf > 0 ? conf : 0.85) : 0.0,
                             (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? (conf > 0 ? conf : 0.85) : 0.0,
                             genReply,
+                            replyRequired,
                             false,
                             0,
                             0,
@@ -305,7 +340,10 @@ public class GeminiDecisionService {
                         double genReply = json.has("generativeReplyProbability")
                                 ? clamp01(json.path("generativeReplyProbability").asDouble(0.0))
                                 : (intent == Intent.UNKNOWN ? 0.75 : 0.0);
-                        return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, false, 0, 0);
+                        double replyRequired = json.has("replyRequiredProbability")
+                                ? clamp01(json.path("replyRequiredProbability").asDouble(1.0))
+                                : 1.0;
+                        return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, replyRequired, false, 0, 0, null);
                     }
                 }
                 String normalized = text.trim().toUpperCase(Locale.ROOT);

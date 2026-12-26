@@ -25,6 +25,7 @@ public final class DecisionModels {
             double refusalProbability,
             double escalationProbability,
             double generativeReplyProbability,
+            double replyRequiredProbability,
             boolean fallbackMode,
             int sharedInputTokens,
             int questionTokens,
@@ -39,10 +40,26 @@ public final class DecisionModels {
                 double generativeReplyProbability,
                 boolean fallbackMode,
                 int sharedInputTokens,
+                int questionTokens,
+                String replyLanguage
+        ) {
+            this(intent, confidence, optOutProbability, refusalProbability, escalationProbability,
+                    generativeReplyProbability, 1.0, fallbackMode, sharedInputTokens, questionTokens, replyLanguage);
+        }
+
+        public DecisionResult(
+                Intent intent,
+                double confidence,
+                double optOutProbability,
+                double refusalProbability,
+                double escalationProbability,
+                double generativeReplyProbability,
+                boolean fallbackMode,
+                int sharedInputTokens,
                 int questionTokens
         ) {
             this(intent, confidence, optOutProbability, refusalProbability, escalationProbability,
-                    generativeReplyProbability, fallbackMode, sharedInputTokens, questionTokens, null);
+                    generativeReplyProbability, 1.0, fallbackMode, sharedInputTokens, questionTokens, null);
         }
 
         public DecisionResult(
@@ -56,11 +73,15 @@ public final class DecisionModels {
                 int questionTokens
         ) {
             this(intent, confidence, optOutProbability, refusalProbability, escalationProbability,
-                    intent == Intent.UNKNOWN ? 0.75 : 0.0, fallbackMode, sharedInputTokens, questionTokens, null);
+                    intent == Intent.UNKNOWN ? 0.75 : 0.0, 1.0, fallbackMode, sharedInputTokens, questionTokens, null);
         }
 
         public boolean shouldInvokeGenerativeReply(double threshold) {
             return generativeReplyProbability >= threshold;
+        }
+
+        public boolean shouldSuppressReply(double threshold) {
+            return replyRequiredProbability < threshold;
         }
     }
 }
