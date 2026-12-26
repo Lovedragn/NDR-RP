@@ -368,12 +368,13 @@ public class InboundTurnOrchestrator {
         }
 
         // (8.5) No-Reply Turn gate: suppress pure closing acknowledgments without reopening RESOLVED conversations
-        if (decision.shouldSuppressReply(props.getAi().getReplyRequiredThreshold())) {
+        double replyRequiredThreshold = props.getAi().getReplyRequiredThreshold();
+        if (decision.intent() == Intent.UNKNOWN && decision.shouldSuppressReply(replyRequiredThreshold)) {
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "NO_REPLY_TURN", "AI_GATE",
                     String.format(Locale.ROOT,
                             "Suppressed outbound reply (replyRequiredProbability=%.3f < threshold=%.3f, status=%s).",
                             decision.replyRequiredProbability(),
-                            props.getAi().getReplyRequiredThreshold(),
+                            replyRequiredThreshold,
                             conv.getStatus().name()));
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
