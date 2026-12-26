@@ -27,7 +27,8 @@ class TemplateCatalogServiceTest {
             "TPL_CUSTOMER_UNAVAILABLE",
             "TPL_FUTURE_DELIVERY",
             "TPL_NOT_ORDERED_CHECK",
-            "TPL_REFUSAL_CONFIRM"
+            "TPL_REFUSAL_CONFIRM",
+            "TPL_OTHER_REASON"
     );
 
     @Test
@@ -46,22 +47,60 @@ class TemplateCatalogServiceTest {
         assertEquals("TPL_COD_CASH_REATTEMPT", catalog.starterTemplateKey("COD_NOT_READY", "Cash not available"));
 
         assertEquals("TPL_DOOR_LOCKED", catalog.starterTemplateKey("CUSTOMER_NOT_REACHABLE", "Door was locked"));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("CUSTOMER_NOT_REACHABLE", "Phone ringing"));
+        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("CUSTOMER_NOT_REACHABLE", "Phone switched off, no answer at door"));
+        assertEquals("TPL_REFUSAL_CONFIRM", catalog.starterTemplateKey("CUSTOMER_REFUSED", "Refused at door"));
         assertEquals("TPL_REFUSAL_CONFIRM", catalog.starterTemplateKey("CUSTOMER_REFUSED", ""));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("OTHERS_REASON", ""));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey(null, null));
+        assertEquals("TPL_NOT_ORDERED_CHECK", catalog.starterTemplateKey("CUSTOMER_REFUSED", "Customer says not ordered"));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("OTHERS_REASON", ""));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey(null, null));
 
-        // Legacy non-canonical aliases map to OTHERS_REASON default starter
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("INCORRECT_ADDRESS", "No landmark"));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("WRONG_ADDRESS", "Missing house no"));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("CASH_NOT_READY", "Asked for UPI link"));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("DOOR_LOCKED", ""));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("CUSTOMER_UNAVAILABLE", "Door was locked"));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("NO_ANSWER", "Phone ringing"));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("NOT_ORDERED", ""));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("FAKE_ORDER", ""));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("REFUSED", ""));
-        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("GENERAL", ""));
+        // Legacy non-canonical aliases map to OTHERS_REASON neutral starter
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("INCORRECT_ADDRESS", "No landmark"));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("WRONG_ADDRESS", "Missing house no"));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("CASH_NOT_READY", "Asked for UPI link"));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("DOOR_LOCKED", ""));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("CUSTOMER_UNAVAILABLE", "Door was locked"));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("NO_ANSWER", "Phone ringing"));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("NOT_ORDERED", ""));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("FAKE_ORDER", ""));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("REFUSED", ""));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("GENERAL", ""));
+    }
+
+    @Test
+    void mapsAllNineSpecMatrixRowsDeterministically() {
+        assertEquals("TPL_CUSTOMER_UNAVAILABLE", catalog.starterTemplateKey("CUSTOMER_NOT_REACHABLE", "Phone switched off, no answer at door"));
+        assertEquals("TPL_COD_CASH_REATTEMPT", catalog.starterTemplateKey("COD_NOT_READY", "Customer did not have cash"));
+        assertEquals("TPL_REFUSAL_CONFIRM", catalog.starterTemplateKey("CUSTOMER_REFUSED", "Refused at door"));
+        assertEquals("TPL_NOT_ORDERED_CHECK", catalog.starterTemplateKey("CUSTOMER_REFUSED", "Customer says not ordered"));
+        assertEquals("TPL_FUTURE_DELIVERY", catalog.starterTemplateKey("FUTURE_DELIVERY_REQUESTED", "Customer asked to come later"));
+        assertEquals("TPL_ADDRESS_INCOMPLETE", catalog.starterTemplateKey("ADDRESS_ISSUE", "Address incomplete, house number missing"));
+        assertEquals("TPL_ADDRESS_LANDMARK", catalog.starterTemplateKey("ADDRESS_ISSUE", "Could not locate, landmark needed"));
+        assertEquals("TPL_ADDRESS_PINCODE", catalog.starterTemplateKey("ADDRESS_ISSUE", "Pincode mismatch"));
+        assertEquals("TPL_OTHER_REASON", catalog.starterTemplateKey("OTHERS_REASON", "Courier weather delay"));
+    }
+
+    @Test
+    void codCashReattemptOffersBothRescheduleAndPrepaidSwitchInAllLanguages() {
+        for (String lang : ALL_LANGUAGES) {
+            String rendered = catalog.renderStarter("TPL_COD_CASH_REATTEMPT", "Wakefit", "AWB123", lang)
+                    .toLowerCase(Locale.ROOT);
+            assertTrue(rendered.contains("upi") || rendered.contains("prepaid") || rendered.contains("online"),
+                    "Missing prepaid/UPI option in TPL_COD_CASH_REATTEMPT / " + lang + ": " + rendered);
+            assertTrue(rendered.contains("day") || rendered.contains("दिन") || rendered.contains("din") || rendered.contains("நாள்"),
+                    "Missing reschedule day option in TPL_COD_CASH_REATTEMPT / " + lang + ": " + rendered);
+        }
+    }
+
+    @Test
+    void otherReasonStarterIsNeutralAndDistinctFromCustomerUnavailable() {
+        for (String lang : ALL_LANGUAGES) {
+            String other = catalog.renderStarter("TPL_OTHER_REASON", "Wakefit", "AWB123", lang);
+            String unavailable = catalog.renderStarter("TPL_CUSTOMER_UNAVAILABLE", "Wakefit", "AWB123", lang);
+            assertNotEquals(other, unavailable, "TPL_OTHER_REASON must not fall back to default missed-you starter for " + lang);
+            String lower = other.toLowerCase(Locale.ROOT);
+            assertFalse(lower.contains("missed you"), "Neutral TPL_OTHER_REASON must not guess missed delivery in " + lang);
+        }
     }
 
     @Test

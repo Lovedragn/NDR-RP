@@ -73,10 +73,10 @@ public class TemplateCatalogService {
                     "வணக்கம்! உங்கள் %s COD ஆர்டரை (%s) இன்னும் எளிதாகப் பெற ஆன்லைன்/UPI கட்டணத்திற்கு மாற்ற விரும்புகிறீர்களா?"
             ),
             "TPL_COD_CASH_REATTEMPT", new LocalizedText(
-                    "Hi! We'd love to bring your %s COD order (%s) over again when it suits you. Which day works best for another try?",
-                    "नमस्ते! हम %s का आपका COD ऑर्डर (%s) फिर से लेकर आने को तैयार हैं। दोबारा कोशिश के लिए कौन सा दिन सही रहेगा?",
-                    "Namaste! Hum %s ka aapka COD order (%s) phir se lekar aane ko ready hain. Dobara try karne ke liye kaun sa din best rahega?",
-                    "வணக்கம்! உங்கள் %s COD ஆர்டரை (%s) உங்களுக்கு வசதியான நேரத்தில் மீண்டும் கொண்டு வரலாம். எந்த நாள் சரியாக இருக்கும்?"
+                    "Hi! For your %s COD order (%s), would you like to reschedule another delivery day or switch to prepaid/UPI payment?",
+                    "नमस्ते! %s के आपके COD ऑर्डर (%s) के लिए, क्या आप किसी और दिन दोबारा डिलीवरी शेड्यूल करना चाहेंगे या प्रीपेड/UPI पेमेंट में बदलना चाहेंगे?",
+                    "Namaste! %s ke aapke COD order (%s) ke liye, kya aap kisi aur din delivery reschedule karna chahenge ya prepaid/UPI payment mein switch karna chahenge?",
+                    "வணக்கம்! உங்கள் %s COD ஆர்டருக்கு (%s), வேறு ஒரு நாள் மீண்டும் டெலிவரி செய்ய வேண்டுமா அல்லது ப்ரீபெய்ட்/UPI கட்டணத்திற்கு மாற்ற விரும்புகிறீர்களா?"
             ),
             "TPL_DOOR_LOCKED", new LocalizedText(
                     "Hi! Looks like we missed you — the door was locked when we stopped by with your %s order (%s). Which day works best for us to visit again?",
@@ -101,6 +101,12 @@ public class TemplateCatalogService {
                     "नमस्ते! हमने देखा कि %s का आपका ऑर्डर (%s) डिलीवरी के समय लिया नहीं गया। क्या आप चाहेंगे कि हम एक बार फिर कोशिश करें?",
                     "Namaste! Humne dekha ki %s ka aapka order (%s) delivery ke time liya nahi gaya. Kya aap chahenge ki hum ek baar phir try karein?",
                     "வணக்கம்! உங்கள் %s ஆர்டர் (%s) டெலிவரி போது பெறப்படவில்லை. மீண்டும் ஒருமுறை முயற்சிக்க விரும்புகிறீர்களா?"
+            ),
+            "TPL_OTHER_REASON", new LocalizedText(
+                    "Hi! There's an update needed for your %s order (%s). How would you like to proceed?",
+                    "नमस्ते! %s के आपके ऑर्डर (%s) के लिए आपके जवाब की ज़रूरत है। आप आगे कैसे बढ़ना चाहेंगे?",
+                    "Namaste! %s ke aapke order (%s) ke liye ek update chahiye. Aap aage kaise proceed karna chahenge?",
+                    "வணக்கம்! உங்கள் %s ஆர்டர் (%s) குறித்து ஒரு தகவல் தேவை. அடுத்து எப்படித் தொடர விரும்புகிறீர்கள்?"
             )
     );
 
@@ -176,8 +182,9 @@ public class TemplateCatalogService {
             case CUSTOMER_NOT_REACHABLE ->
                     rem.contains("locked") ? "TPL_DOOR_LOCKED" : "TPL_CUSTOMER_UNAVAILABLE";
             case FUTURE_DELIVERY_REQUESTED -> "TPL_FUTURE_DELIVERY";
-            case CUSTOMER_REFUSED -> "TPL_REFUSAL_CONFIRM";
-            case OTHERS_REASON -> "TPL_CUSTOMER_UNAVAILABLE";
+            case CUSTOMER_REFUSED ->
+                    rem.contains("not ordered") ? "TPL_NOT_ORDERED_CHECK" : "TPL_REFUSAL_CONFIRM";
+            case OTHERS_REASON -> "TPL_OTHER_REASON";
         };
     }
 
