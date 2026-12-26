@@ -166,10 +166,10 @@ export default function DashboardView({
               <Button
                 size="sm"
                 variant="secondary"
-                onClick={() => onNavigate("demo")}
+                onClick={() => onNavigate("simulator")}
                 className="mt-4"
               >
-                Trigger sandbox NDR
+                Open Chat Simulator
               </Button>
             </div>
           )}
@@ -255,7 +255,7 @@ export default function DashboardView({
                     {item.brandCode || "DEFAULT"}
                   </span>
                   <span className="text-zinc-500">
-                    Attempt {item.attemptNo} · {item.reasonCode || "CUSTOMER_UNAVAILABLE"}
+                    Attempt {item.attemptNo} · {item.reasonCode || "OTHERS_REASON"}
                   </span>
                 </div>
                 <StatusPill

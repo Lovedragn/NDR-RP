@@ -19,11 +19,12 @@ const BRAND_OPTIONS = [
 ];
 
 const REASON_OPTIONS = [
-  "CUSTOMER_UNAVAILABLE",
-  "ADDRESS_ISSUE",
+  "CUSTOMER_NOT_REACHABLE",
   "COD_NOT_READY",
-  "NOT_ORDERED",
-  "CUSTOMER_REFUSED"
+  "CUSTOMER_REFUSED",
+  "FUTURE_DELIVERY_REQUESTED",
+  "ADDRESS_ISSUE",
+  "OTHERS_REASON"
 ];
 
 const STATUS_OPTIONS = [
@@ -54,7 +55,7 @@ export default function ShipmentsTable({
   onFiltersChange,
   onApplyFilters,
   onSelectShipment,
-  onOpenDemo
+  onOpenLiveAgent
 }) {
   const [searchQuery, setSearchQuery] = useState("");
 
@@ -228,14 +229,14 @@ export default function ShipmentsTable({
                   className="px-4 py-12 text-center text-xs text-zinc-600"
                 >
                   <p>No Shipments match these filters.</p>
-                  {onOpenDemo && (
+                  {onOpenLiveAgent && (
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={onOpenDemo}
+                      onClick={onOpenLiveAgent}
                       className="mt-3"
                     >
-                      Trigger a sandbox NDR in Demo Panel
+                      Open Live Agent
                     </Button>
                   )}
                 </td>
