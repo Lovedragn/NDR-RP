@@ -2,6 +2,7 @@ package com.dellivery.ndr.api;
 
 import com.dellivery.ndr.ai.AiCostLedgerService;
 import com.dellivery.ndr.auth.AdminAuthService;
+import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
 import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
@@ -23,6 +24,10 @@ import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.dellivery.ndr.service.SlaReminderScheduler;
 import com.dellivery.ndr.tms.TmsClient;
 import com.dellivery.ndr.tms.TmsModels.SandboxNdrRequest;
+import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import com.dellivery.ndr.tms.TmsModels.TmsWebhookRegisterRequest;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -37,9 +42,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -62,6 +72,8 @@ public class OpsController {
     private final SlaReminderScheduler slaScheduler;
     private final TmsClient tmsClient;
     private final PiiProtectionService pii;
+    private final AppProperties props;
+    private final Environment env;
 
     public OpsController(
             AdminAuthService authService,
@@ -78,6 +90,29 @@ public class OpsController {
             TmsClient tmsClient,
             PiiProtectionService pii
     ) {
+        this(authService, shipmentRepo, conversationRepo, messageRepo, eventRepo,
+                outcomeRepo, aiUsageRepo, brandRepo, costLedger, ingestionService,
+                slaScheduler, tmsClient, pii, new AppProperties(), null);
+    }
+
+    @Autowired
+    public OpsController(
+            AdminAuthService authService,
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            MessageRepository messageRepo,
+            ShipmentEventRepository eventRepo,
+            RescueOutcomeRepository outcomeRepo,
+            AiUsageLogRepository aiUsageRepo,
+            BrandConfigRepository brandRepo,
+            AiCostLedgerService costLedger,
+            NdrIngestionService ingestionService,
+            SlaReminderScheduler slaScheduler,
+            TmsClient tmsClient,
+            PiiProtectionService pii,
+            AppProperties props,
+            Environment env
+    ) {
         this.authService = authService;
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
@@ -91,6 +126,8 @@ public class OpsController {
         this.slaScheduler = slaScheduler;
         this.tmsClient = tmsClient;
         this.pii = pii;
+        this.props = props;
+        this.env = env;
     }
 
     private static Conversation maskConversationPii(Conversation src) {
@@ -434,9 +471,71 @@ public class OpsController {
         return ResponseEntity.ok(resp);
     }
 
+    @PostMapping("/webhooks/register")
+    public ResponseEntity<?> registerWebhook(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String auth,
+            @RequestBody(required = false) WebhookRegisterRequest req
+    ) {
+        ResponseEntity<?> unauth = checkAuth(auth);
+        if (unauth != null) return unauth;
+
+        String rawUrl = (req != null && !blank(req.url()))
+                ? req.url()
+                : props.getTms().getWebhookPublicUrl();
+        boolean isProd = env != null && Arrays.stream(env.getActiveProfiles())
+                .anyMatch(p -> "prod".equalsIgnoreCase(p));
+
+        String callbackUrl;
+        try {
+            callbackUrl = WebhookUrlNormalizer.normalize(rawUrl, isProd);
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", ex.getMessage()));
+        }
+
+        String[] events = (req != null && req.events() != null && req.events().length > 0)
+                ? req.events()
+                : new String[]{"ndr.created"};
+        Map<String, String> metadata = (req != null && req.metadata() != null)
+                ? req.metadata()
+                : Map.of("source", "dellivery-ndr-rescue");
+
+        String idempotencyKey = "WEBHOOK-REGISTER-" + shortSha256(callbackUrl);
+        TmsActionResult result = tmsClient.registerWebhook(
+                new TmsWebhookRegisterRequest(callbackUrl, events, metadata),
+                idempotencyKey
+        );
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("callbackUrl", callbackUrl);
+        body.put("success", result.success());
+        body.put("statusCode", result.statusCode());
+        body.put("idempotencyKey", result.idempotencyKey());
+        body.put("replayedFromIdempotency", result.replayedFromIdempotency());
+        body.put("errorMessage", result.errorMessage());
+        if (result.body() != null) {
+            body.put("tmsBody", result.body());
+        }
+        return ResponseEntity.status(result.success() ? HttpStatus.OK : HttpStatus.BAD_GATEWAY).body(body);
+    }
+
+    private static String shortSha256(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8))).substring(0, 16);
+        } catch (Exception ex) {
+            return Integer.toHexString(input.hashCode());
+        }
+    }
+
     private static boolean blank(String s) {
         return s == null || s.isBlank();
     }
+
+    public record WebhookRegisterRequest(
+            String url,
+            String[] events,
+            Map<String, String> metadata
+    ) {}
 
     public record DemoNdrRequest(
             String awb,

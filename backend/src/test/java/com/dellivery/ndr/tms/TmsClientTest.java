@@ -7,6 +7,7 @@ import com.dellivery.ndr.repository.IdempotencyRecordRepository;
 import com.dellivery.ndr.tms.TmsModels.PaymentModeRequest;
 import com.dellivery.ndr.tms.TmsModels.ReattemptRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import com.dellivery.ndr.tms.TmsModels.TmsWebhookRegisterRequest;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -170,5 +171,28 @@ class TmsClientTest {
         assertEquals("https://pay.test/4", tmsClient.extractPaymentUrl("{\"payment_link\":\"https://pay.test/4\"}"));
         assertEquals("https://pay.test/5", tmsClient.extractPaymentUrl("{\"data\":{\"payment_url\":\"https://pay.test/5\"}}"));
         assertEquals(null, tmsClient.extractPaymentUrl("{\"status\":\"ok\"}"));
+    }
+
+    @Test
+    void registerWebhookSendsBearerAuthAndIdempotencyKey() {
+        mockServer.expect(requestTo("https://tms.test/v1/webhooks"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer secret-bearer-token"))
+                .andExpect(header("Idempotency-Key", "WEBHOOK-REGISTER-abc"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content()
+                        .json("{\"url\":\"https://my-app.onrender.com/v1/webhooks/ndr\",\"events\":[\"ndr.created\"],\"metadata\":{\"source\":\"dellivery-ndr-rescue\"}}", true))
+                .andRespond(withSuccess("{\"id\":\"wh_1\"}", MediaType.APPLICATION_JSON));
+
+        TmsActionResult res = tmsClient.registerWebhook(
+                new TmsWebhookRegisterRequest(
+                        "https://my-app.onrender.com/v1/webhooks/ndr",
+                        new String[]{"ndr.created"},
+                        Map.of("source", "dellivery-ndr-rescue")
+                ),
+                "WEBHOOK-REGISTER-abc"
+        );
+        assertTrue(res.success());
+        assertEquals(200, res.statusCode());
+        mockServer.verify();
     }
 }

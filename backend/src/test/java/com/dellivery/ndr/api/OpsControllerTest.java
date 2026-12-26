@@ -21,8 +21,11 @@ import com.dellivery.ndr.service.NdrIngestionService;
 import com.dellivery.ndr.service.SlaReminderScheduler;
 import com.dellivery.ndr.tms.TmsClient;
 import com.dellivery.ndr.tms.TmsModels.SandboxNdrRequest;
+import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import com.dellivery.ndr.tms.TmsModels.TmsWebhookRegisterRequest;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
 
 import java.math.BigDecimal;
@@ -287,5 +290,77 @@ class OpsControllerTest {
                 ArgumentCaptor.forClass(NdrIngestionService.NdrWebhookPayload.class);
         verify(ingestionService).ingestNdrCreated(captor.capture());
         assertEquals("DOOR_LOCKED", captor.getValue().reasonCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void registerWebhookNormalizesBareHostAndFullUrlAndUsesDeterministicIdempotencyKey() {
+        AdminAuthService authService = mock(AdminAuthService.class);
+        TmsClient tmsClient = mock(TmsClient.class);
+        AppProperties props = new AppProperties();
+        props.getTms().setWebhookPublicUrl("https://my-app.onrender.com/");
+        Environment env = mock(Environment.class);
+        when(env.getActiveProfiles()).thenReturn(new String[]{"prod"});
+        when(authService.isValidToken("Bearer ok")).thenReturn(true);
+        when(tmsClient.registerWebhook(any(), any()))
+                .thenReturn(new TmsActionResult(true, 200, "WEBHOOK-REGISTER-test", "{\"ok\":true}", false, null));
+
+        OpsController controller = new OpsController(
+                authService, mock(ShipmentRepository.class), mock(ConversationRepository.class),
+                mock(MessageRepository.class), mock(ShipmentEventRepository.class),
+                mock(RescueOutcomeRepository.class), mock(AiUsageLogRepository.class),
+                mock(BrandConfigRepository.class), mock(AiCostLedgerService.class),
+                mock(NdrIngestionService.class), mock(SlaReminderScheduler.class),
+                tmsClient, new PiiProtectionService(), props, env
+        );
+
+        // Bare host from env fallback appends /v1/webhooks/ndr
+        ResponseEntity<?> r1 = controller.registerWebhook("Bearer ok", null);
+        assertEquals(200, r1.getStatusCode().value());
+        Map<String, Object> body1 = (Map<String, Object>) r1.getBody();
+        assertEquals("https://my-app.onrender.com/v1/webhooks/ndr", body1.get("callbackUrl"));
+        assertEquals(true, body1.get("success"));
+
+        // Full callback URL is NOT double-appended and produces identical idempotency key
+        ResponseEntity<?> r2 = controller.registerWebhook("Bearer ok",
+                new OpsController.WebhookRegisterRequest("https://my-app.onrender.com/v1/webhooks/ndr/", null, null));
+        assertEquals(200, r2.getStatusCode().value());
+        Map<String, Object> body2 = (Map<String, Object>) r2.getBody();
+        assertEquals("https://my-app.onrender.com/v1/webhooks/ndr", body2.get("callbackUrl"));
+
+        ArgumentCaptor<TmsWebhookRegisterRequest> reqCaptor = ArgumentCaptor.forClass(TmsWebhookRegisterRequest.class);
+        ArgumentCaptor<String> keyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(tmsClient, org.mockito.Mockito.times(2)).registerWebhook(reqCaptor.capture(), keyCaptor.capture());
+        assertEquals("https://my-app.onrender.com/v1/webhooks/ndr", reqCaptor.getAllValues().get(0).url());
+        assertEquals("https://my-app.onrender.com/v1/webhooks/ndr", reqCaptor.getAllValues().get(1).url());
+        assertEquals(keyCaptor.getAllValues().get(0), keyCaptor.getAllValues().get(1));
+    }
+
+    @Test
+    void registerWebhookRejectsUnauthenticatedAndNonHttpsInProd() {
+        AdminAuthService authService = mock(AdminAuthService.class);
+        TmsClient tmsClient = mock(TmsClient.class);
+        AppProperties props = new AppProperties();
+        Environment env = mock(Environment.class);
+        when(env.getActiveProfiles()).thenReturn(new String[]{"prod"});
+        when(authService.isValidToken("Bearer bad")).thenReturn(false);
+        when(authService.isValidToken("Bearer ok")).thenReturn(true);
+
+        OpsController controller = new OpsController(
+                authService, mock(ShipmentRepository.class), mock(ConversationRepository.class),
+                mock(MessageRepository.class), mock(ShipmentEventRepository.class),
+                mock(RescueOutcomeRepository.class), mock(AiUsageLogRepository.class),
+                mock(BrandConfigRepository.class), mock(AiCostLedgerService.class),
+                mock(NdrIngestionService.class), mock(SlaReminderScheduler.class),
+                tmsClient, new PiiProtectionService(), props, env
+        );
+
+        ResponseEntity<?> unauth = controller.registerWebhook("Bearer bad",
+                new OpsController.WebhookRegisterRequest("https://my-app.onrender.com", null, null));
+        assertEquals(401, unauth.getStatusCode().value());
+
+        ResponseEntity<?> httpInProd = controller.registerWebhook("Bearer ok",
+                new OpsController.WebhookRegisterRequest("http://localhost:8080", null, null));
+        assertEquals(400, httpInProd.getStatusCode().value());
     }
 }
