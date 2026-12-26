@@ -8,7 +8,6 @@ import {
   apiFetch,
   getAuthHeaders
 } from "../lib/api";
-import AdminDemoPanel from "../components/AdminDemoPanel";
 import AdminLogin from "../components/AdminLogin";
 import AnalyticsView from "../components/AnalyticsView";
 import ConversationView from "../components/ConversationView";
@@ -18,6 +17,13 @@ import LiveAgentView from "../components/LiveAgentView";
 import OpsShell from "../components/OpsShell";
 import ShipmentsTable from "../components/ShipmentsTable";
 import { Button } from "../components/ui";
+
+const EMPTY_ADDR_FORM = {
+  line1: "",
+  landmark: "",
+  city: "",
+  pincode: ""
+};
 
 const VIEW_META = {
   dashboard: {
@@ -37,12 +43,8 @@ const VIEW_META = {
     subtitle: "Brand-level RTO trends, NDR reason distribution, language reach, and exact AI token spend."
   },
   simulator: {
-    title: "Customer Chat Simulator",
-    subtitle: "Dual Gemini routing & Java policy gates with text-only privacy mode."
-  },
-  demo: {
-    title: "Admin Demo Panel",
-    subtitle: "Create live sandbox NDR Shipments for end-to-end evaluation."
+    title: "Chat Simulator",
+    subtitle: "Latest 10 Starter-Message-sent threads from PostgreSQL · Dual Gemini routing & Java policy gates."
   }
 };
 
@@ -71,29 +73,18 @@ export default function HomePage() {
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef(null);
 
-  // Customer simulator state
+  // Chat simulator state (top 10 Starter-Message-sent threads from PostgreSQL)
+  const [simThreads, setSimThreads] = useState([]);
+  const [simThreadsLoading, setSimThreadsLoading] = useState(false);
   const [simAwb, setSimAwb] = useState("");
   const [simState, setSimState] = useState(null);
+  const [simChatLoading, setSimChatLoading] = useState(false);
+  const [simSending, setSimSending] = useState(false);
   const [simInput, setSimInput] = useState("");
   const [showAddrForm, setShowAddrForm] = useState(false);
-  const [addrForm, setAddrForm] = useState({
-    line1: "",
-    landmark: "",
-    city: "",
-    pincode: ""
-  });
-
-  // Admin Demo Panel state
-  const [demoForm, setDemoForm] = useState({
-    brandCode: "WAKEFIT",
-    reasonCode: "CUSTOMER_UNAVAILABLE",
-    courierRemark: "Customer did not answer call",
-    attemptNo: 1,
-    preferredLanguage: "en",
-    pincode: "560034",
-    customerName: "Aarav Sharma",
-    customerPhone: "9876543210"
-  });
+  const [addrForm, setAddrForm] = useState(EMPTY_ADDR_FORM);
+  const chatLoadSeqRef = useRef(0);
+  const threadsLoadSeqRef = useRef(0);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("ndr_admin_token");
@@ -117,6 +108,13 @@ export default function HomePage() {
         .catch(() => {});
     }, 5000);
     return () => clearInterval(interval);
+  }, [token, activeTab]);
+
+  // Auto-load top 10 DB threads when entering Chat Simulator
+  useEffect(() => {
+    if (token && activeTab === "simulator") {
+      loadSimThreads({ autoLoadSelected: true });
+    }
   }, [token, activeTab]);
 
   function notify(msg) {
@@ -168,9 +166,6 @@ export default function HomePage() {
       setAnalytics(a);
       setShipments(s || []);
       if (q) setQueueSnapshot(q);
-      if (!simAwb && s?.length) {
-        setSimAwb(s[0].awb);
-      }
       if (selectedAwb) {
         const d = await apiFetch(`/v1/ops/shipments/${selectedAwb}`, {
           headers: getAuthHeaders(token)
@@ -183,9 +178,62 @@ export default function HomePage() {
     }
   }
 
+  async function loadSimChat(awb = simAwb) {
+    const trimmed = (awb || "").trim();
+    if (!trimmed) return;
+    const seq = ++chatLoadSeqRef.current;
+    setSimChatLoading(true);
+    try {
+      const data = await apiFetch(`/v1/chat/${encodeURIComponent(trimmed)}`);
+      if (seq !== chatLoadSeqRef.current) return;
+      setSimState(data);
+    } catch (err) {
+      if (seq !== chatLoadSeqRef.current) return;
+      setSimState(null);
+      notify(err.message || "Failed to load conversation");
+    } finally {
+      if (seq === chatLoadSeqRef.current) {
+        setSimChatLoading(false);
+      }
+    }
+  }
+
+  async function loadSimThreads({ autoLoadSelected = false, showToast = false } = {}) {
+    const seq = ++threadsLoadSeqRef.current;
+    setSimThreadsLoading(true);
+    try {
+      const list = await apiFetch("/v1/chat/threads?limit=10");
+      if (seq !== threadsLoadSeqRef.current) return;
+      const rows = Array.isArray(list) ? list : [];
+      setSimThreads(rows);
+
+      if (showToast) {
+        notify(`Loaded ${rows.length} Starter-Message thread(s) from database`);
+      }
+
+      if (autoLoadSelected) {
+        const target = simAwb && rows.some((r) => r.awb === simAwb)
+          ? simAwb
+          : rows[0]?.awb || simAwb;
+        if (target) {
+          setSimAwb(target);
+          await loadSimChat(target);
+        } else {
+          setSimState(null);
+        }
+      }
+    } catch (err) {
+      if (seq !== threadsLoadSeqRef.current) return;
+      notify(err.message || "Failed to load threads from database");
+    } finally {
+      if (seq === threadsLoadSeqRef.current) {
+        setSimThreadsLoading(false);
+      }
+    }
+  }
+
   async function openShipment(awb, switchToDetail = false) {
     setSelectedAwb(awb);
-    setSimAwb(awb);
     if (switchToDetail) {
       setActiveTab("shipments");
       setShowDetailView(true);
@@ -248,52 +296,30 @@ export default function HomePage() {
     }
   }
 
-  async function triggerDemoNdr(e) {
-    e.preventDefault();
-    try {
-      const res = await apiFetch("/v1/ops/demo/sandbox-ndr", {
-        method: "POST",
-        headers: getAuthHeaders(token),
-        body: JSON.stringify({
-          ...demoForm,
-          attemptNo: Number(demoForm.attemptNo)
-        })
-      });
-      const newAwb = res.ingestion.awb;
-      notify(`Created NDR ${newAwb} (${res.ingestion.status})`);
-      setSimAwb(newAwb);
-      await refreshOps();
-      await loadSimChat(newAwb);
-      setActiveTab("simulator");
-    } catch (err) {
-      notify(err.message);
-    }
-  }
-
-  async function loadSimChat(awb = simAwb) {
-    if (!awb) return;
-    try {
-      const data = await apiFetch(`/v1/chat/${awb}`);
-      setSimState(data);
-    } catch (err) {
-      notify(err.message);
-    }
-  }
-
   async function sendSimTurn(payload) {
-    if (!simAwb) return;
+    const activeAwb = (simAwb || "").trim();
+    if (!activeAwb || simSending) return;
+    setSimSending(true);
     try {
       await apiFetch("/v1/chat/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ awb: simAwb, ...payload })
+        body: JSON.stringify({ awb: activeAwb, ...payload })
       });
       setSimInput("");
-      setShowAddrForm(false);
-      await loadSimChat(simAwb);
-      await refreshOps();
+      if (payload.contentType === "ADDRESS_FORM") {
+        setShowAddrForm(false);
+        setAddrForm(EMPTY_ADDR_FORM);
+      }
+      await Promise.all([
+        loadSimChat(activeAwb),
+        loadSimThreads(),
+        refreshOps()
+      ]);
     } catch (err) {
-      notify(err.message);
+      notify(err.message || "Failed to send message");
+    } finally {
+      setSimSending(false);
     }
   }
 
@@ -302,15 +328,13 @@ export default function HomePage() {
     if (tabId !== "shipments") {
       setShowDetailView(false);
     }
-    if (tabId === "simulator" && simAwb) {
-      loadSimChat(simAwb);
-    }
   }
 
   function handleOpenInSimulator(awb) {
     setSimAwb(awb);
+    setShowAddrForm(false);
+    setAddrForm(EMPTY_ADDR_FORM);
     setActiveTab("simulator");
-    loadSimChat(awb);
   }
 
   if (!token) {
@@ -327,37 +351,6 @@ export default function HomePage() {
     );
   }
 
-  if (activeTab === "simulator") {
-    return (
-      <>
-        {toast && (
-          <div
-            role="status"
-            className="fixed bottom-4 right-4 z-50 rounded-lg border border-zinc-200 bg-zinc-950 px-4 py-2.5 text-xs font-medium text-white"
-          >
-            {toast}
-          </div>
-        )}
-        <CustomerSimulator
-          awb={simAwb}
-          shipments={shipments}
-          simState={simState}
-          simInput={simInput}
-          showAddrForm={showAddrForm}
-          addrForm={addrForm}
-          onAwbChange={setSimAwb}
-          onLoadChat={loadSimChat}
-          onSimInputChange={setSimInput}
-          onToggleAddrForm={setShowAddrForm}
-          onAddrFormChange={setAddrForm}
-          onSendTurn={sendSimTurn}
-          onBackToOps={() => handleSelectTab("dashboard")}
-          onInspectInOps={(awb) => openShipment(awb, true)}
-        />
-      </>
-    );
-  }
-
   const meta = VIEW_META[activeTab] || VIEW_META.dashboard;
 
   return (
@@ -369,8 +362,22 @@ export default function HomePage() {
       subtitle={meta.subtitle}
       actions={
         <>
-          <Button variant="secondary" size="sm" onClick={() => refreshOps()}>
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              activeTab === "simulator"
+                ? loadSimThreads({ autoLoadSelected: true, showToast: true })
+                : refreshOps()
+            }
+            disabled={activeTab === "simulator" && simThreadsLoading}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${
+                activeTab === "simulator" && simThreadsLoading ? "animate-spin" : ""
+              }`}
+              aria-hidden="true"
+            />
             Refresh
           </Button>
           {activeTab === "dashboard" && (
@@ -379,7 +386,7 @@ export default function HomePage() {
               size="sm"
               onClick={() => handleSelectTab("simulator")}
             >
-              Launch Simulator
+              Open Chat Simulator
               <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           )}
@@ -436,15 +443,31 @@ export default function HomePage() {
             onFiltersChange={setFilters}
             onApplyFilters={refreshOps}
             onSelectShipment={(awb) => openShipment(awb, true)}
-            onOpenDemo={() => handleSelectTab("demo")}
+            onOpenLiveAgent={() => handleSelectTab("live")}
           />
         ))}
 
-      {activeTab === "demo" && (
-        <AdminDemoPanel
-          demoForm={demoForm}
-          onChange={setDemoForm}
-          onSubmit={triggerDemoNdr}
+      {activeTab === "simulator" && (
+        <CustomerSimulator
+          awb={simAwb}
+          threads={simThreads}
+          threadsLoading={simThreadsLoading}
+          chatLoading={simChatLoading}
+          sending={simSending}
+          simState={simState}
+          simInput={simInput}
+          showAddrForm={showAddrForm}
+          addrForm={addrForm}
+          onAwbChange={setSimAwb}
+          onLoadChat={loadSimChat}
+          onRefreshThreads={() =>
+            loadSimThreads({ autoLoadSelected: true, showToast: true })
+          }
+          onSimInputChange={setSimInput}
+          onToggleAddrForm={setShowAddrForm}
+          onAddrFormChange={setAddrForm}
+          onSendTurn={sendSimTurn}
+          onInspectInOps={(awb) => openShipment(awb, true)}
         />
       )}
     </OpsShell>

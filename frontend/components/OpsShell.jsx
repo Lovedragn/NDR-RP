@@ -4,7 +4,6 @@ import { useState } from "react";
 import {
   Activity,
   BarChart3,
-  FlaskConical,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -19,8 +18,7 @@ const NAV_ITEMS = [
   { id: "live", label: "Live Agent", icon: Activity },
   { id: "shipments", label: "Shipments", icon: PackageSearch },
   { id: "analytics", label: "Analytics", icon: BarChart3 },
-  { id: "simulator", label: "Chat Simulator", icon: MessageSquareText },
-  { id: "demo", label: "Demo Panel", icon: FlaskConical }
+  { id: "simulator", label: "Chat Simulator", icon: MessageSquareText }
 ];
 
 export default function OpsShell({
