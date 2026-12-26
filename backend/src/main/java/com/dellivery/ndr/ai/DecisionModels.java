@@ -27,8 +27,24 @@ public final class DecisionModels {
             double generativeReplyProbability,
             boolean fallbackMode,
             int sharedInputTokens,
-            int questionTokens
+            int questionTokens,
+            String replyLanguage
     ) {
+        public DecisionResult(
+                Intent intent,
+                double confidence,
+                double optOutProbability,
+                double refusalProbability,
+                double escalationProbability,
+                double generativeReplyProbability,
+                boolean fallbackMode,
+                int sharedInputTokens,
+                int questionTokens
+        ) {
+            this(intent, confidence, optOutProbability, refusalProbability, escalationProbability,
+                    generativeReplyProbability, fallbackMode, sharedInputTokens, questionTokens, null);
+        }
+
         public DecisionResult(
                 Intent intent,
                 double confidence,
@@ -40,7 +56,7 @@ public final class DecisionModels {
                 int questionTokens
         ) {
             this(intent, confidence, optOutProbability, refusalProbability, escalationProbability,
-                    intent == Intent.UNKNOWN ? 0.75 : 0.0, fallbackMode, sharedInputTokens, questionTokens);
+                    intent == Intent.UNKNOWN ? 0.75 : 0.0, fallbackMode, sharedInputTokens, questionTokens, null);
         }
 
         public boolean shouldInvokeGenerativeReply(double threshold) {

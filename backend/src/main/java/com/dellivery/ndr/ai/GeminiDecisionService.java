@@ -69,6 +69,13 @@ public class GeminiDecisionService {
             intentCriteria.put("REATTEMPT", "Customer wants to reschedule or reattempt delivery (date/time slot).");
             intentCriteria.put("UNKNOWN", "Message is unclear or does not match any other intent.");
 
+            Map<String, String> languageCriteria = new LinkedHashMap<>();
+            languageCriteria.put("keep", "Keep the current conversation language.");
+            languageCriteria.put("en", "Customer explicitly requested English or switched to English.");
+            languageCriteria.put("hi", "Customer explicitly requested Hindi or switched to Hindi.");
+            languageCriteria.put("hinglish", "Customer explicitly requested Hinglish (Hindi in Roman script) or switched to Hinglish.");
+            languageCriteria.put("ta", "Customer explicitly requested Tamil or switched to Tamil.");
+
             Map<String, Object> questions = Map.of(
                     "intent", Map.of(
                             "type", "choice",
@@ -90,6 +97,11 @@ public class GeminiDecisionService {
                     "needs_generative_reply", Map.of(
                             "type", "noul",
                             "instructions", "If no fixed safety gate or confirmation template handles this turn, does replying helpfully require a free-form generative response?"
+                    ),
+                    "language", Map.of(
+                            "type", "choice",
+                            "instructions", "Only if the customer explicitly requests or switches to another language, pick that language; otherwise return keep.",
+                            "criteria", languageCriteria
                     )
             );
 
@@ -146,7 +158,8 @@ public class GeminiDecisionService {
                     parsed.generativeReplyProbability(),
                     false,
                     sharedInput,
-                    questionTokens
+                    questionTokens,
+                    parsed.replyLanguage()
             );
         } catch (Exception ex) {
             log.warn("Live Decision API call failed, falling back deterministically: {}", ex.getMessage());
@@ -238,7 +251,8 @@ public class GeminiDecisionService {
                             (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? conf : 0.0);
                     double genReply = extractNoulProb(answers.path("needs_generative_reply"),
                             intent == Intent.UNKNOWN ? 0.75 : 0.0);
-                    return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, false, 0, 0);
+                    String replyLanguage = parseReplyLanguage(answers.path("language"));
+                    return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, false, 0, 0, replyLanguage);
                 }
             }
             // Support array-shaped Decisions API responses ({ answers: [...] }) or JSON text inside candidates
@@ -249,9 +263,13 @@ public class GeminiDecisionService {
                 if (!choice.isBlank()) {
                     Intent intent = Intent.valueOf(choice.trim().toUpperCase(Locale.ROOT));
                     double genReply = intent == Intent.UNKNOWN ? 0.75 : 0.0;
+                    String replyLanguage = null;
                     for (JsonNode ans : answers) {
-                        if ("needs_generative_reply".equalsIgnoreCase(ans.path("id").asText(""))) {
+                        String id = ans.path("id").asText("");
+                        if ("needs_generative_reply".equalsIgnoreCase(id)) {
                             genReply = extractNoulProb(ans, genReply);
+                        } else if ("language".equalsIgnoreCase(id)) {
+                            replyLanguage = parseReplyLanguage(ans);
                         }
                     }
                     return new DecisionResult(
@@ -263,7 +281,8 @@ public class GeminiDecisionService {
                             genReply,
                             false,
                             0,
-                            0
+                            0,
+                            replyLanguage
                     );
                 }
             }
@@ -346,6 +365,17 @@ public class GeminiDecisionService {
             }
         }
         return resp.path("question_tokens").asInt(0);
+    }
+
+    private static String parseReplyLanguage(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        String raw = node.path("choice").asText(node.path("value").asText("")).trim().toLowerCase(Locale.ROOT);
+        return switch (raw) {
+            case "en", "hi", "ta", "hinglish" -> raw;
+            default -> null;
+        };
     }
 
     private static double clamp01(double v) {

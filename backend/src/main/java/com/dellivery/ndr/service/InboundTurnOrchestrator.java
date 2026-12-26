@@ -21,7 +21,6 @@ import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.DeliveryPolicyValidator;
-import com.dellivery.ndr.safety.LanguageResolverService;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.safety.StopDetectionService;
 import com.dellivery.ndr.safety.TemplateCatalogService;
@@ -73,7 +72,6 @@ public class InboundTurnOrchestrator {
     private final AiUsageLogRepository aiUsageRepo;
     private final StopDetectionService stopDetector;
     private final PiiProtectionService pii;
-    private final LanguageResolverService languageResolver;
     private final DeliveryPolicyValidator policyValidator;
     private final TemplateCatalogService templates;
     private final GeminiDecisionService decisionService;
@@ -92,7 +90,6 @@ public class InboundTurnOrchestrator {
             AiUsageLogRepository aiUsageRepo,
             StopDetectionService stopDetector,
             PiiProtectionService pii,
-            LanguageResolverService languageResolver,
             DeliveryPolicyValidator policyValidator,
             TemplateCatalogService templates,
             GeminiDecisionService decisionService,
@@ -110,7 +107,6 @@ public class InboundTurnOrchestrator {
         this.aiUsageRepo = aiUsageRepo;
         this.stopDetector = stopDetector;
         this.pii = pii;
-        this.languageResolver = languageResolver;
         this.policyValidator = policyValidator;
         this.templates = templates;
         this.decisionService = decisionService;
@@ -150,9 +146,8 @@ public class InboundTurnOrchestrator {
                     reply, "NON_TEXT_GATE", 0, conv.getLanguage(), false, null);
         }
 
-        // Detect reply language (supports Roman-script Hinglish, Hindi, Tamil, English)
-        String replyLang = languageResolver.detectReplyLanguage(rawText, conv.getLanguage());
-        conv.setLanguage(replyLang);
+        // Keep conversation locked to the NDR preferred language unless model switches it mid-chat
+        String replyLang = (conv.getLanguage() == null || conv.getLanguage().isBlank()) ? "en" : conv.getLanguage();
         conv.setLastCustomerMessageAt(Instant.now());
 
         // (3) Explicit STOP / opt-out keyword -> 0 AI, ALWAYS BEATS Human Takeover!
@@ -212,6 +207,7 @@ public class InboundTurnOrchestrator {
         // (6) Build shared context metadata ONCE per turn for both System One and System Two
         String pending = conv.getPendingAction() == null ? "NONE" : conv.getPendingAction();
         String sharedContext = "status=" + conv.getStatus().name()
+                + ", language=" + replyLang
                 + ", pending_action=" + pending
                 + ", reason=" + shipment.getReasonCode()
                 + ", attempt=" + shipment.getAttemptNo();
@@ -221,6 +217,10 @@ public class InboundTurnOrchestrator {
         DecisionResult decision = decisionService.classify(
                 conv.getId(), shipment.getAwb(), redactedText, conv.getStatus().name(), sharedContext, recentHistory);
         aiCalls++;
+        if (decision.replyLanguage() != null && !decision.replyLanguage().isBlank()) {
+            replyLang = decision.replyLanguage();
+            conv.setLanguage(replyLang);
+        }
         conv.setLastAiClassification(decision.intent().name());
         conv.setLastAiConfidence(BigDecimal.valueOf(decision.confidence()));
 

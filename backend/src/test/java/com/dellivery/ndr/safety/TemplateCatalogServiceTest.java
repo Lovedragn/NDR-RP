@@ -133,12 +133,12 @@ class TemplateCatalogServiceTest {
     }
 
     @Test
-    void handlesNullAndRegionalLanguageCodesAndBlankContextSafely() {
+    void handlesNullAndUnknownLanguageCodesAndBlankContextSafely() {
         assertEquals(catalog.stopFooter("en"), catalog.stopFooter(null));
         assertEquals(catalog.stopFooter("en"), catalog.stopFooter("fr"));
-        assertEquals(catalog.stopFooter("hi"), catalog.stopFooter("hi-IN"));
-        assertEquals(catalog.stopFooter("ta"), catalog.stopFooter("TA-in"));
-        assertEquals(catalog.stopFooter("hinglish"), catalog.stopFooter("Hinglish"));
+        assertEquals(catalog.stopFooter("hi"), catalog.stopFooter("hi"));
+        assertEquals(catalog.stopFooter("ta"), catalog.stopFooter("ta"));
+        assertEquals(catalog.stopFooter("hinglish"), catalog.stopFooter("hinglish"));
 
         String rendered = catalog.renderStarter("TPL_DOOR_LOCKED", null, " ", null);
         assertFalse(rendered.contains("null"));

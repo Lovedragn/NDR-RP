@@ -16,7 +16,6 @@ import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
-import com.dellivery.ndr.safety.LanguageResolverService;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.safety.TemplateCatalogService;
 import com.dellivery.ndr.tms.TmsClient;
@@ -41,7 +40,6 @@ public class NdrIngestionService {
     private final BrandConfigRepository brandRepo;
     private final RedisScratchpadService redis;
     private final PiiProtectionService pii;
-    private final LanguageResolverService languageResolver;
     private final TemplateCatalogService templates;
     private final TmsClient tmsClient;
     private final AppProperties props;
@@ -55,7 +53,6 @@ public class NdrIngestionService {
             BrandConfigRepository brandRepo,
             RedisScratchpadService redis,
             PiiProtectionService pii,
-            LanguageResolverService languageResolver,
             TemplateCatalogService templates,
             TmsClient tmsClient,
             AppProperties props
@@ -68,7 +65,6 @@ public class NdrIngestionService {
         this.brandRepo = brandRepo;
         this.redis = redis;
         this.pii = pii;
-        this.languageResolver = languageResolver;
         this.templates = templates;
         this.tmsClient = tmsClient;
         this.props = props;
@@ -99,8 +95,9 @@ public class NdrIngestionService {
         BrandConfig brand = brandRepo.findById(brandCode)
                 .orElseGet(() -> brandRepo.findById("DEFAULT")
                         .orElse(new BrandConfig("DEFAULT", "Dellivery Partner Brand", "en", "Delivery Support")));
-        String normalizedLang = languageResolver.normalizePreferredLanguage(
-                payload.preferredLanguage() != null ? payload.preferredLanguage() : brand.getDefaultLanguage());
+        String preferredLang = (payload.preferredLanguage() == null || payload.preferredLanguage().isBlank())
+                ? "en"
+                : payload.preferredLanguage().trim();
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
 
         Shipment shipment = existingOpt.orElseGet(Shipment::new);
@@ -113,7 +110,7 @@ public class NdrIngestionService {
             shipment.setCustomerPhoneHash(pii.hashPhone(payload.customerPhone()));
             shipment.setCustomerPhoneMasked(pii.maskPhone(payload.customerPhone()));
         }
-        shipment.setPreferredLanguage(normalizedLang);
+        shipment.setPreferredLanguage(preferredLang);
         shipment.setPaymentMode(payload.paymentMode() == null ? "COD" : payload.paymentMode().toUpperCase(Locale.ROOT));
         shipment.setCodAmount(payload.codAmount() == null ? BigDecimal.ZERO : payload.codAmount());
         shipment.setAttemptNo(attemptNo);
@@ -134,7 +131,7 @@ public class NdrIngestionService {
         conv.setShipmentId(shipment.getId());
         conv.setAwb(awb);
         conv.setAttemptNo(attemptNo);
-        conv.setLanguage(normalizedLang);
+        conv.setLanguage(preferredLang);
         conv.setStatus(ConversationStatus.CREATED);
         conv.setCreatedAt(Instant.now());
         conv.setUpdatedAt(conv.getCreatedAt());
@@ -168,7 +165,7 @@ public class NdrIngestionService {
             outcome.setAwb(awb);
             outcome.setBrandCode(shipment.getBrandCode());
             outcome.setReasonCode(shipment.getReasonCode());
-            outcome.setLanguage(normalizedLang);
+            outcome.setLanguage(preferredLang);
             outcome.setOutcome("RTO_AUTO_MAX_ATTEMPTS");
             outcome.setActionTaken("RTO");
             outcome.setIdempotencyKey(key);
@@ -201,7 +198,7 @@ public class NdrIngestionService {
         }
 
         String tplKey = templates.starterTemplateKey(shipment.getReasonCode(), shipment.getCourierRemark());
-        String starterText = templates.renderStarter(tplKey, shipment.getBrandName(), awb, normalizedLang);
+        String starterText = templates.renderStarter(tplKey, shipment.getBrandName(), awb, preferredLang);
         saveOutboundMessage(conv, tplKey, starterText);
         conv.setStatus(ConversationStatus.WAITING_FOR_CUSTOMER);
         conv.setLastOutboundAt(Instant.now());

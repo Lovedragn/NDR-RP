@@ -41,7 +41,7 @@ public class TemplateCatalogService {
 
     public String renderStarter(String templateKey, String brandName, String awb, String language) {
         String key = (templateKey == null ? "" : templateKey.trim());
-        String lang = normalizeLanguage(language);
+        String lang = language == null ? "en" : language;
         String brand = safeBrand(brandName);
         String orderId = safeAwb(awb);
         String body = switch (key) {
@@ -110,7 +110,7 @@ public class TemplateCatalogService {
     }
 
     public String stopFooter(String language) {
-        return switch (normalizeLanguage(language)) {
+        return switch (language == null ? "en" : language) {
             case "hi" -> "संदेश बंद करने के लिए STOP लिखकर भेजें।";
             case "ta" -> "செய்திகளை நிறுத்த STOP என பதிலளிக்கவும்.";
             case "hinglish" -> "Messages band karne ke liye STOP reply karein.";
@@ -119,7 +119,7 @@ public class TemplateCatalogService {
     }
 
     public String optOutClosing(String language) {
-        return switch (normalizeLanguage(language)) {
+        return switch (language == null ? "en" : language) {
             case "hi" -> "समझ गए। अब आपको इस शिपमेंट के बारे में कोई संदेश नहीं भेजा जाएगा।";
             case "ta" -> "புரிந்தது. இந்த பார்சலுக்கு இனி செய்திகள் அனுப்பப்படமாட்டாது.";
             case "hinglish" -> "Samajh gaye. Ab aapko is shipment ke liye koi message nahi aayega.";
@@ -128,7 +128,7 @@ public class TemplateCatalogService {
     }
 
     public String optOutDisambiguation(String language) {
-        return switch (normalizeLanguage(language)) {
+        return switch (language == null ? "en" : language) {
             case "hi" -> "पुष्टि के लिए — क्या आप केवल संदेश बंद करना चाहते हैं (STOP लिखें)?";
             case "ta" -> "உறுதிப்படுத்த — செய்திகளை மட்டும் நிறுத்த விரும்புகிறீர்களா (STOP என பதிலளிக்கவும்)?";
             case "hinglish" -> "Confirm karne ke liye — kya aap sirf messages band karna chahte hain (STOP reply karein)?";
@@ -137,7 +137,7 @@ public class TemplateCatalogService {
     }
 
     public String escalationClosing(String language) {
-        return switch (normalizeLanguage(language)) {
+        return switch (language == null ? "en" : language) {
             case "hi" -> "हम आपकी बातचीत अपनी सपोर्ट टीम को सौंप रहे हैं। वे इसे देखकर आपसे संपर्क करेंगे।";
             case "ta" -> "உங்கள் உரையாடலை எங்கள் ஆதரவு குழுவிற்கு மாற்றுகிறோம். அவர்கள் சரிபார்த்து தொடர்பு கொள்வார்கள்.";
             case "hinglish" -> "Hum aapki chat apni support team ko forward kar rahe hain. Ve review karke aapse sampark karenge.";
@@ -146,7 +146,7 @@ public class TemplateCatalogService {
     }
 
     public String slaReminder(String brandName, String awb, String language) {
-        String lang = normalizeLanguage(language);
+        String lang = language == null ? "en" : language;
         String brand = safeBrand(brandName);
         String orderId = safeAwb(awb);
         String body = switch (lang) {
@@ -164,7 +164,7 @@ public class TemplateCatalogService {
 
     public String unserviceablePincode(String pincode, String language) {
         String safePin = (pincode == null || pincode.isBlank()) ? "given" : pincode.trim();
-        return switch (normalizeLanguage(language)) {
+        return switch (language == null ? "en" : language) {
             case "hi" -> String.format("माफ़ करें, पिनकोड %s अभी डिलीवरी के लिए उपलब्ध नहीं है। क्या आप कोई दूसरा पिनकोड साझा कर सकते हैं?", safePin);
             case "ta" -> String.format("மன்னிக்கவும், பின்கோடு %s தற்போது சேவையில் இல்லை. வேறு ஒரு பின்கோடை பகிர முடியுமா?", safePin);
             case "hinglish" -> String.format("Maaf kijiye, pincode %s abhi delivery ke liye serviceable nahi hai. Kya aap koi alternate pincode share kar sakte hain?", safePin);
@@ -173,7 +173,7 @@ public class TemplateCatalogService {
     }
 
     public String clarificationFallback(String language) {
-        return switch (normalizeLanguage(language)) {
+        return switch (language == null ? "en" : language) {
             case "hi" -> "धन्यवाद! कृपया अपनी पसंदीदा डिलीवरी तारीख (आज से 3 दिन के भीतर, रविवार को छोड़कर) और स्लॉट (morning/afternoon/evening) बताएं, या अपना अपडेट किया हुआ पता और पिनकोड साझा करें।";
             case "ta" -> "நன்றி! தயவுசெய்து விருப்பமான தேதி (இன்று முதல் 3 நாட்களுக்குள், ஞாயிறு தவிர) மற்றும் நேரம் (morning/afternoon/evening), அல்லது புதிய முகவரி மற்றும் பின்கோடை பகிரவும்.";
             case "hinglish" -> "Shukriya! Kripya apni preferred delivery date (aaj se +3 din, Sunday chhodkar) aur slot (morning/afternoon/evening) batayein, ya updated address aur pincode share karein.";
@@ -183,7 +183,7 @@ public class TemplateCatalogService {
 
     public String prepaidConfirmedWithLink(String awb, String paymentUrl, String language) {
         String orderId = safeAwb(awb);
-        return switch (normalizeLanguage(language)) {
+        return switch (language == null ? "en" : language) {
             case "hi" -> String.format("पुष्टि हो गई! आपका शिपमेंट %s प्रीपेड मोड में बदल दिया गया है। ऑनलाइन भुगतान करने के लिए यहाँ क्लिक करें: %s", orderId, paymentUrl);
             case "ta" -> String.format("உறுதிப்படுத்தப்பட்டது! உங்கள் பார்சல் %s ப்ரீபெய்ட் முறைக்கு மாற்றப்பட்டது. ஆன்லைனில் செலுத்த: %s", orderId, paymentUrl);
             case "hinglish" -> String.format("Confirmed! Aapka shipment %s prepaid mode mein switch ho gaya hai. Online payment complete karne ke liye yeh link use karein: %s", orderId, paymentUrl);
@@ -193,29 +193,12 @@ public class TemplateCatalogService {
 
     public String prepaidConfirmedPendingLink(String awb, String language) {
         String orderId = safeAwb(awb);
-        return switch (normalizeLanguage(language)) {
+        return switch (language == null ? "en" : language) {
             case "hi" -> String.format("पुष्टि हो गई! आपका शिपमेंट %s प्रीपेड मोड में बदल दिया गया है। आपका ऑनलाइन भुगतान लिंक शीघ्र ही भेजा जाएगा।", orderId);
             case "ta" -> String.format("உறுதிப்படுத்தப்பட்டது! உங்கள் பார்சல் %s ப்ரீபெய்ட் முறைக்கு மாற்றப்பட்டது. உங்கள் ஆன்லைன் கட்டண இணைப்பு விரைவில் அனுப்பப்படும்.", orderId);
             case "hinglish" -> String.format("Confirmed! Aapka shipment %s prepaid mode mein switch ho gaya hai. Aapka payment link jald hi share kiya jayega.", orderId);
             default -> String.format("Confirmed! Shipment %s has been switched to prepaid payment mode. Your payment link will follow shortly.", orderId);
         };
-    }
-
-    private String normalizeLanguage(String language) {
-        if (language == null || language.isBlank()) {
-            return "en";
-        }
-        String norm = language.trim().toLowerCase(Locale.ROOT);
-        if (norm.equals("hinglish")) {
-            return "hinglish";
-        }
-        if (norm.startsWith("hi")) {
-            return "hi";
-        }
-        if (norm.startsWith("ta")) {
-            return "ta";
-        }
-        return "en";
     }
 
     private String safeBrand(String brandName) {
