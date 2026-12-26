@@ -37,10 +37,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -63,6 +63,10 @@ import java.util.regex.Pattern;
 public class InboundTurnOrchestrator {
 
     private static final Pattern ISO_DATE = Pattern.compile("(20\\d{2}-\\d{2}-\\d{2})");
+    private static final Pattern TOMORROW_WORD = Pattern.compile("\\b(tomorrow|kal)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TODAY_WORD = Pattern.compile("\\b(today|aaj)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern WEEKDAY_WORD = Pattern.compile(
+            "\\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b", Pattern.CASE_INSENSITIVE);
 
     private final ShipmentRepository shipmentRepo;
     private final ConversationRepository conversationRepo;
@@ -614,17 +618,21 @@ public class InboundTurnOrchestrator {
         eventRepo.save(ev);
     }
 
-    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
-
-    private static String extractDate(String text) {
+    private String extractDate(String text) {
         Matcher m = ISO_DATE.matcher(text);
         if (m.find()) return m.group(1);
-        String lower = text.toLowerCase(Locale.ROOT);
-        if (lower.matches(".*\\b(tomorrow|kal)\\b.*")) {
-            return LocalDate.now(IST).plusDays(1).toString();
+        LocalDate today = policyValidator.todayIst();
+        if (TOMORROW_WORD.matcher(text).find()) {
+            return today.plusDays(1).toString();
         }
-        if (lower.matches(".*\\b(today|aaj)\\b.*")) {
-            return LocalDate.now(IST).toString();
+        if (TODAY_WORD.matcher(text).find()) {
+            return today.toString();
+        }
+        Matcher weekdayMatcher = WEEKDAY_WORD.matcher(text);
+        if (weekdayMatcher.find()) {
+            DayOfWeek target = DayOfWeek.valueOf(weekdayMatcher.group(1).toUpperCase(Locale.ROOT));
+            int daysAhead = (target.getValue() - today.getDayOfWeek().getValue() + 7) % 7;
+            return today.plusDays(daysAhead).toString();
         }
         return null;
     }

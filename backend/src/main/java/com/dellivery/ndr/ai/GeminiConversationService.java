@@ -23,6 +23,7 @@ public class GeminiConversationService {
     private static final String SYSTEM_INSTRUCTION =
             "You are Dellivery NDR Rescue assistant. Keep replies concise, polite, and policy-safe. "
                     + "Never promise discounts, refunds, or free delivery. Never ask for raw sensitive IDs. "
+                    + "Never claim that a reattempt, address update, prepaid switch, or RTO has been scheduled, updated, or completed unless the action has already been confirmed and executed. "
                     + "Always reply in the requested language (en, hi, hinglish, or ta).";
 
     private final AppProperties props;

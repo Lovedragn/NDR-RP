@@ -639,4 +639,103 @@ class InboundTurnOrchestratorTest {
         assertEquals("Which slot works tomorrow?", resp.reply());
         assertEquals(2, resp.aiCalls());
     }
+
+    @Test
+    void parsesValidWeekdayAndSlotIntoWaitingForConfirmationWithoutSystemTwo() {
+        // 2026-12-26T06:00:00Z = Saturday 2026-12-26 11:30 IST
+        java.time.Clock saturdayIstClock = java.time.Clock.fixed(
+                Instant.parse("2026-12-26T06:00:00Z"),
+                ZoneId.of("Asia/Kolkata")
+        );
+        DeliveryPolicyValidator fixedValidator = new DeliveryPolicyValidator(saturdayIstClock);
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator orchestratorUnderTest = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, fixedValidator, templates,
+                mockedDecision, mockedGen, tmsClient, redis, objectMapper, props
+        );
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.90, 0.0, 0.0, 0.0, 0.85, 1.0, false, 100, 20, null));
+
+        TurnResponse resp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awb, "TEXT", "Monday afternoon is good or what?", null));
+
+        assertEquals("WAITING_FOR_CONFIRMATION", resp.status());
+        assertEquals("CONFIRM_REATTEMPT", resp.route());
+        assertTrue(resp.awaitingConfirmation());
+        assertEquals("REATTEMPT", resp.pendingAction());
+        assertTrue(resp.reply().contains("2026-12-28"), "Expected Monday 2026-12-28 in reply: " + resp.reply());
+        assertEquals(1, resp.aiCalls());
+        verify(mockedGen, never()).generateReply(any(), eq(awb), any(), any(), any(), any());
+    }
+
+    @Test
+    void rejectsSundayAndOutOfWindowWeekdaysViaPolicyValidatorWithoutSystemTwo() {
+        // 2026-12-26T06:00:00Z = Saturday 2026-12-26 11:30 IST (window: 2026-12-26 .. 2026-12-29)
+        java.time.Clock saturdayIstClock = java.time.Clock.fixed(
+                Instant.parse("2026-12-26T06:00:00Z"),
+                ZoneId.of("Asia/Kolkata")
+        );
+        DeliveryPolicyValidator fixedValidator = new DeliveryPolicyValidator(saturdayIstClock);
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator orchestratorUnderTest = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, fixedValidator, templates,
+                mockedDecision, mockedGen, tmsClient, redis, objectMapper, props
+        );
+
+        String awbSun = uniqueAwb();
+        ingest(awbSun, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awbSun), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.90, 0.0, 0.0, 0.0, 0.85, 1.0, false, 100, 20, null));
+        TurnResponse sunResp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awbSun, "TEXT", "sunday morning", null));
+        assertEquals("INVALID_DATE_OR_SLOT", sunResp.route());
+        assertEquals("COLLECTING_DETAILS", sunResp.status());
+        assertTrue(sunResp.reply().toLowerCase().contains("sunday"), sunResp.reply());
+        verify(mockedGen, never()).generateReply(any(), eq(awbSun), any(), any(), any(), any());
+
+        String awbWed = uniqueAwb();
+        ingest(awbWed, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awbWed), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.90, 0.0, 0.0, 0.0, 0.85, 1.0, false, 100, 20, null));
+        TurnResponse wedResp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awbWed, "TEXT", "WEDNESDAY evening", null));
+        assertEquals("INVALID_DATE_OR_SLOT", wedResp.route());
+        assertEquals("COLLECTING_DETAILS", wedResp.status());
+        verify(mockedGen, never()).generateReply(any(), eq(awbWed), any(), any(), any(), any());
+    }
+
+    @Test
+    void doesNotMatchPartialWeekdaySubstrings() {
+        java.time.Clock saturdayIstClock = java.time.Clock.fixed(
+                Instant.parse("2026-12-26T06:00:00Z"),
+                ZoneId.of("Asia/Kolkata")
+        );
+        DeliveryPolicyValidator fixedValidator = new DeliveryPolicyValidator(saturdayIstClock);
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator orchestratorUnderTest = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, fixedValidator, templates,
+                mockedDecision, mockedGen, tmsClient, redis, objectMapper, props
+        );
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.90, 0.0, 0.0, 0.0, 0.85, 1.0, false, 100, 20, null));
+        when(mockedGen.generateReply(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn("Which exact date works for you?");
+
+        TurnResponse resp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awb, "TEXT", "monsoon afternoon maybe", null));
+        assertEquals("REATTEMPT", resp.route());
+        assertFalse(resp.awaitingConfirmation());
+    }
 }

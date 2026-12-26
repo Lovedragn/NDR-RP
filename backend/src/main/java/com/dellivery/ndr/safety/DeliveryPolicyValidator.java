@@ -59,8 +59,12 @@ public class DeliveryPolicyValidator {
         return ValidationResult.ok();
     }
 
+    public LocalDate todayIst() {
+        return LocalDate.now(clock.withZone(IST));
+    }
+
     public LocalDate nextValidIstDate() {
-        LocalDate d = LocalDate.now(clock.withZone(IST)).plusDays(1);
+        LocalDate d = todayIst().plusDays(1);
         if (d.getDayOfWeek() == DayOfWeek.SUNDAY) {
             d = d.plusDays(1);
         }
