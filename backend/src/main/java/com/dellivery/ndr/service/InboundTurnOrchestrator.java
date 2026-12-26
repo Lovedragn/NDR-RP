@@ -63,6 +63,8 @@ import java.util.regex.Pattern;
 public class InboundTurnOrchestrator {
 
     private static final Pattern ISO_DATE = Pattern.compile("(20\\d{2}-\\d{2}-\\d{2})");
+    private static final Pattern PINCODE_INLINE = Pattern.compile("(?<!\\d)([1-9]\\d{5})(?!\\d)");
+    private static final Pattern PINCODE_ONLY = Pattern.compile("^\\s*([1-9]\\d{5})\\s*$");
     private static final Pattern TOMORROW_WORD = Pattern.compile("\\b(tomorrow|kal)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern TODAY_WORD = Pattern.compile("\\b(today|aaj)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern WEEKDAY_WORD = Pattern.compile(
@@ -208,6 +210,12 @@ public class InboundTurnOrchestrator {
         saveMessage(conv, "INBOUND", "CUSTOMER", "TEXT", redactedText, null, null, null);
         redis.cacheRecentRedactedTurns(shipment.getAwb(), redactedText);
 
+        // Fast path: customer replied with a bare 6-digit pincode during an address/pincode conversation
+        String barePincode = extractBarePincode(rawText);
+        if (barePincode != null && isAwaitingPincode(shipment, conv)) {
+            return handlePincodeOnlySubmission(shipment, conv, barePincode, replyLang, 0);
+        }
+
         // (6) Build shared context metadata ONCE per turn for both System One and System Two
         String pending = conv.getPendingAction() == null ? "NONE" : conv.getPendingAction();
         String sharedContext = "status=" + conv.getStatus().name()
@@ -326,8 +334,12 @@ public class InboundTurnOrchestrator {
                     prompt, "CONFIRM_PREPAID", aiCalls, replyLang, true, PendingAction.PREPAID_SWITCH.name());
         }
 
-        // Free-text address update intent -> guide customer to structured form so pincode is verified first
+        // Free-text address update intent -> if a 6-digit pincode is present, check serviceability and confirm immediately
         if (decision.intent() == Intent.ADDRESS_UPDATE) {
+            String inlinePincode = extractInlinePincode(rawText);
+            if (inlinePincode != null) {
+                return handlePincodeOnlySubmission(shipment, conv, inlinePincode, replyLang, aiCalls);
+            }
             conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
@@ -454,6 +466,83 @@ public class InboundTurnOrchestrator {
         saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_ADDRESS", null, null);
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                 prompt, "CONFIRM_ADDRESS", 0, lang, true, PendingAction.ADDRESS_UPDATE.name());
+    }
+
+    private TurnResponse handlePincodeOnlySubmission(
+            Shipment shipment, Conversation conv, String rawPincode, String lang, int aiCalls
+    ) {
+        String pincode = rawPincode.trim();
+        DeliveryPolicyValidator.ValidationResult pinCheck = policyValidator.validatePincodeFormat(pincode);
+        if (!pinCheck.valid()) {
+            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", pinCheck.reason(), "TPL_INVALID_PINCODE", null, null);
+            return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
+                    pinCheck.reason(), "INVALID_PINCODE", aiCalls, lang, false, null);
+        }
+
+        // Mandatory pincode serviceability check BEFORE any /address write!
+        PincodeServiceability serviceability = tmsClient.checkPincode(pincode);
+        if (!serviceability.serviceable()) {
+            String warm = templates.unserviceablePincode(pincode, lang);
+            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", warm, "TPL_UNSERVICEABLE_PINCODE", null, null);
+            recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "PINCODE_UNSERVICEABLE", "POLICY_GATE",
+                    "Blocked /address write for unserviceable pincode " + pincode);
+            conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
+            conv.setUpdatedAt(Instant.now());
+            conversationRepo.save(conv);
+            return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
+                    warm, "PINCODE_UNSERVICEABLE", aiCalls, lang, false, null);
+        }
+
+        String resolvedCity = (serviceability.city() != null && !serviceability.city().isBlank())
+                ? serviceability.city().trim()
+                : (shipment.getCity() == null ? "" : shipment.getCity());
+
+        conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
+        conv.setPendingAction(PendingAction.ADDRESS_UPDATE.name());
+        conv.setPendingActionPayload(writeJson(Map.of(
+                "line1", "",
+                "landmark", "",
+                "city", resolvedCity,
+                "pincode", pincode
+        )));
+        conv.setUpdatedAt(Instant.now());
+        conversationRepo.save(conv);
+
+        String cityLabel = resolvedCity.isBlank() ? "" : " (" + resolvedCity + ")";
+        String prompt = switch (lang) {
+            case "hi" -> "बढ़िया खबर! पिनकोड " + pincode + cityLabel + " पर डिलीवरी उपलब्ध है। शिपमेंट "
+                    + shipment.getAwb() + " का पिनकोड अपडेट करने की पुष्टि के लिए YES लिखें।";
+            case "ta" -> "நல்ல செய்தி! பின்கோடு " + pincode + cityLabel + " இல் டெலிவரி உள்ளது. பார்சல் "
+                    + shipment.getAwb() + " பின்கோடை புதுப்பிக்க YES என பதிலளிக்கவும்.";
+            case "hinglish" -> "Good news! Pincode " + pincode + cityLabel + " serviceable hai. Shipment "
+                    + shipment.getAwb() + " ka pincode update confirm karne ke liye YES reply karein.";
+            default -> "Good news! Pincode " + pincode + cityLabel
+                    + " is serviceable. Please reply YES to confirm updating the pincode for shipment "
+                    + shipment.getAwb() + ".";
+        };
+        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_ADDRESS", null, null);
+        return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
+                prompt, "CONFIRM_ADDRESS", aiCalls, lang, true, PendingAction.ADDRESS_UPDATE.name());
+    }
+
+    private boolean isAwaitingPincode(Shipment shipment, Conversation conv) {
+        if ("ADDRESS_ISSUE".equalsIgnoreCase(shipment.getReasonCode())) {
+            return true;
+        }
+        return messageRepo.findTop12ByConversationIdOrderByCreatedAtDesc(conv.getId()).stream()
+                .anyMatch(m -> "TPL_ADDRESS_PINCODE".equals(m.getTemplateKey()));
+    }
+
+    private static String extractBarePincode(String text) {
+        if (text == null) return null;
+        Matcher m = PINCODE_ONLY.matcher(text);
+        return m.matches() ? m.group(1) : null;
+    }
+
+    private static String extractInlinePincode(String text) {
+        if (text == null) return null;
+        Matcher m = PINCODE_INLINE.matcher(text);
+        return m.find() ? m.group(1) : null;
     }
 
     private TurnResponse executeOptOut(Shipment shipment, Conversation conv, String sourceReason) {
