@@ -36,6 +36,17 @@ public class GeminiConversationService {
     }
 
     public String generateReply(Long conversationId, String awb, String language, String redactedUserMessage, String contextSummary) {
+        return generateReply(conversationId, awb, language, redactedUserMessage, contextSummary, "");
+    }
+
+    public String generateReply(
+            Long conversationId,
+            String awb,
+            String language,
+            String redactedUserMessage,
+            String contextSummary,
+            String recentHistory
+    ) {
         long start = System.currentTimeMillis();
         String apiKey = props.getAi().getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
@@ -47,6 +58,9 @@ public class GeminiConversationService {
 
         try {
             String model = props.getAi().getGenerativeModel();
+            String historySection = (recentHistory == null || recentHistory.isBlank())
+                    ? ""
+                    : "\nRecent conversation (redacted):\n" + recentHistory.trim();
             // Explicitly omit temperature, topK, topP; always end on a user turn.
             Map<String, Object> body = Map.of(
                     "system_instruction", Map.of("parts", List.of(Map.of("text", SYSTEM_INSTRUCTION))),
@@ -55,8 +69,9 @@ public class GeminiConversationService {
                             "parts", List.of(Map.of(
                                     "text", "Language: " + language
                                             + "\nContext: " + contextSummary
+                                            + historySection
                                             + "\nCustomer (redacted): " + redactedUserMessage
-                                            + "\nWrite one helpful WhatsApp reply."
+                                            + "\nWrite one complete, helpful WhatsApp reply."
                             ))
                     ))
             );
@@ -73,6 +88,7 @@ public class GeminiConversationService {
             int outputTokens = 0;
             int thoughtTokens = 0;
             String replyText = null;
+            String finishReason = "";
 
             if (resp != null) {
                 JsonNode meta = resp.path("usageMetadata");
@@ -80,10 +96,21 @@ public class GeminiConversationService {
                 cachedTokens = meta.path("cachedContentTokenCount").asInt(0);
                 outputTokens = meta.path("candidatesTokenCount").asInt(0);
                 thoughtTokens = meta.path("thoughtsTokenCount").asInt(0);
-                replyText = resp.path("candidates").path(0).path("content").path("parts").path(0).path("text").asText(null);
+                JsonNode candidate = resp.path("candidates").path(0);
+                finishReason = candidate.path("finishReason").asText("");
+                replyText = candidate.path("content").path("parts").path(0).path("text").asText(null);
             }
 
             int latency = (int) (System.currentTimeMillis() - start);
+            boolean incomplete = !finishReason.isBlank() && !"STOP".equalsIgnoreCase(finishReason);
+            if (incomplete) {
+                log.warn("Live Generative API reply incomplete (finishReason={}) for awb={}, falling back deterministically.",
+                        finishReason, awb);
+                costLedger.recordGenerativeUsage(conversationId, awb, "GENERATE_REPLY_TRUNCATED_FALLBACK",
+                        promptTokens, cachedTokens, outputTokens, thoughtTokens, false, latency);
+                return deterministicReply(language, contextSummary);
+            }
+
             costLedger.recordGenerativeUsage(conversationId, awb, "GENERATE_REPLY",
                     promptTokens, cachedTokens, outputTokens, thoughtTokens, false, latency);
             return (replyText == null || replyText.isBlank()) ? deterministicReply(language, contextSummary) : replyText.trim();
@@ -96,6 +123,16 @@ public class GeminiConversationService {
     }
 
     private String deterministicReply(String language, String contextSummary) {
+        String ctx = contextSummary == null ? "" : contextSummary.toUpperCase();
+        if (ctx.contains("ADDRESS_ISSUE") || ctx.contains("INCORRECT_ADDRESS")
+                || ctx.contains("WRONG_ADDRESS") || ctx.contains("ADDRESS_UPDATE")) {
+            return switch (language) {
+                case "hi" -> "धन्यवाद! पता अपडेट करने के लिए कृपया घर/फ्लैट नंबर, गली, लैंडमार्क, शहर और 6-अंकों का पिनकोड साझा करें (या नीचे 'Update Address' फॉर्म का उपयोग करें) ताकि हम सेवा उपलब्धता जांच कर दोबारा डिलीवरी कर सकें।";
+                case "ta" -> "நன்றி! முகவரியை புதுப்பிக்க வீடு/பிளாட் எண், தெரு, அடையாளம், நகரம் மற்றும் 6 இலக்க பின்கோடை பகிரவும் (அல்லது கீழே உள்ள 'Update Address' படிவத்தைப் பயன்படுத்தவும்).";
+                case "hinglish" -> "Shukriya! Address update karne ke liye kripya house/flat number, street, landmark, city aur 6-digit pincode share karein (ya neeche 'Update Address' form use karein) taaki hum serviceability check karke reattempt kar sakein.";
+                default -> "Thank you! To update your delivery address, please share your house/flat number, street, nearby landmark, city, and 6-digit pincode (or use the Update Address form below) so we can verify serviceability before reattempting.";
+            };
+        }
         return switch (language) {
             case "hi" -> "धन्यवाद! कृपया अपनी पसंदीदा डिलीवरी तारीख (आज से 3 दिन के भीतर, रविवार को छोड़कर) और स्लॉट (morning/afternoon/evening) बताएं, या अपना अपडेट किया हुआ पता और पिनकोड साझा करें।";
             case "ta" -> "நன்றி! தயவுசெய்து விருப்பமான தேதி (இன்று முதல் 3 நாட்களுக்குள், ஞாயிறு தவிர) மற்றும் நேரம் (morning/afternoon/evening), அல்லது புதிய முகவரி மற்றும் பின்கோடை பகிரவும்.";
