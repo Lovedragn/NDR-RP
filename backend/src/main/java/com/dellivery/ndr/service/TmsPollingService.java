@@ -59,6 +59,7 @@ public class TmsPollingService {
     }
 
     private static final int DEFAULT_PER_PAGE = 50;
+    private static final int MAX_ENQUEUED_PER_SYNC = 50;
     private static final int MAX_PAGES_PER_SYNC = 20;
 
     public SyncResult syncFromTms(String source) {
@@ -68,14 +69,17 @@ public class TmsPollingService {
         Integer page = 1;
         int pagesRead = 0;
 
-        while (page != null && pagesRead < MAX_PAGES_PER_SYNC) {
+        while (page != null && pagesRead < MAX_PAGES_PER_SYNC && enqueued < MAX_ENQUEUED_PER_SYNC) {
             String raw = tmsClient.listNdr("open", page, DEFAULT_PER_PAGE);
             ParsedPage parsedPage = parseNdrPage(raw);
-            fetched += parsedPage.items().size();
             for (ParsedNdr item : parsedPage.items()) {
+                fetched++;
                 EnqueueResult r = queueService.enqueue(item.payload(), source, item.ndrId());
                 if (r.queued()) {
                     enqueued++;
+                    if (enqueued >= MAX_ENQUEUED_PER_SYNC) {
+                        break;
+                    }
                 } else {
                     duplicates++;
                 }

@@ -331,4 +331,28 @@ class NdrQueueIntegrationTest {
         assertNotNull(body);
         assertTrue(String.valueOf(body.get("error")).contains("TMS_API_KEY"));
     }
+
+    @Test
+    void manualSyncStopsAfterFiftyNewlyEnqueuedNdrs() {
+        StringBuilder p1 = new StringBuilder("{\"items\":[");
+        for (int i = 1; i <= 50; i++) {
+            if (i > 1) p1.append(',');
+            p1.append("{\"ndr_id\":\"cap-").append(i)
+                    .append("\",\"awb\":\"AWB-CAP-").append(i)
+                    .append("\",\"attempt_no\":1,\"reason_code\":\"CUSTOMER_UNAVAILABLE\"}");
+        }
+        p1.append("],\"next_page\":2}");
+
+        when(tmsClient.listNdr("open", 1, 50)).thenReturn(p1.toString());
+        when(tmsClient.listNdr("open", 2, 50)).thenReturn("""
+                {"items":[{"ndr_id":"cap-51","awb":"AWB-CAP-51","attempt_no":1,"reason_code":"CUSTOMER_UNAVAILABLE"}],"next_page":null}
+                """);
+
+        ResponseEntity<?> resp = opsQueueController.manualSync(authHeader);
+        assertEquals(200, resp.getStatusCode().value());
+        SyncResult res = (SyncResult) resp.getBody();
+        assertEquals(50, res.enqueued());
+        assertEquals(50, res.fetched());
+        verify(tmsClient, times(0)).listNdr("open", 2, 50);
+    }
 }
