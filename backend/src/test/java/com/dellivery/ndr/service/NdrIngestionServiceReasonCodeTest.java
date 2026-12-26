@@ -21,6 +21,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 
@@ -144,9 +145,11 @@ class NdrIngestionServiceReasonCodeTest {
         assertTrue(summary.contains("raw_reason=" + raw), "Expected raw_reason=" + raw + " in: " + summary);
     }
 
-    @Test
-    void mapsNullAndBlankReasonCodesToOthersReasonAndAuditsMissing() {
-        service.ingestNdrCreated(payload(null));
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void mapsNullAndBlankReasonCodesToOthersReasonAndAuditsMissing(String raw) {
+        service.ingestNdrCreated(payload(raw));
 
         ArgumentCaptor<Shipment> shipmentCaptor = ArgumentCaptor.forClass(Shipment.class);
         verify(shipmentRepo).save(shipmentCaptor.capture());

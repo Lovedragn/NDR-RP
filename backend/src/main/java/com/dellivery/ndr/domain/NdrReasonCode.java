@@ -19,10 +19,10 @@ public enum NdrReasonCode {
      * Any missing, blank, or non-canonical value maps to {@link #OTHERS_REASON}.
      */
     public static NdrReasonCode fromRaw(String raw) {
-        if (raw == null || raw.isBlank()) {
+        String normalized = normalizeToken(raw);
+        if (normalized == null) {
             return OTHERS_REASON;
         }
-        String normalized = raw.trim().toUpperCase(Locale.ROOT);
         for (NdrReasonCode code : values()) {
             if (code.name().equals(normalized)) {
                 return code;
@@ -36,11 +36,11 @@ public enum NdrReasonCode {
      * missing, blank, or not one of the 6 canonical values (i.e. raw value must be audited).
      */
     public static boolean needsRawAudit(String raw) {
-        if (raw == null || raw.isBlank()) {
+        String normalized = normalizeToken(raw);
+        if (normalized == null) {
             return true;
         }
-        String normalized = raw.trim().toUpperCase(Locale.ROOT);
-        return fromRaw(raw) == OTHERS_REASON && !OTHERS_REASON.name().equals(normalized);
+        return !OTHERS_REASON.name().equals(normalized) && fromRaw(normalized) == OTHERS_REASON;
     }
 
     /**
@@ -48,5 +48,12 @@ public enum NdrReasonCode {
      */
     public static String normalize(String raw) {
         return fromRaw(raw).name();
+    }
+
+    private static String normalizeToken(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return raw.trim().toUpperCase(Locale.ROOT);
     }
 }
