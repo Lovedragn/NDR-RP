@@ -300,7 +300,7 @@ public class OpsController {
                 "COD",
                 req.codAmount() == null ? new BigDecimal("1499.00") : req.codAmount(),
                 attempt,
-                reason,
+                req.reasonCode(),
                 req.courierRemark() == null ? "Customer did not answer call" : req.courierRemark(),
                 req.pincode() == null ? "560034" : req.pincode(),
                 req.city() == null ? "Bengaluru" : req.city(),

@@ -20,7 +20,9 @@ import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.service.NdrIngestionService;
 import com.dellivery.ndr.service.SlaReminderScheduler;
 import com.dellivery.ndr.tms.TmsClient;
+import com.dellivery.ndr.tms.TmsModels.SandboxNdrRequest;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.ResponseEntity;
 
 import java.math.BigDecimal;
@@ -31,7 +33,10 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class OpsControllerTest {
@@ -245,7 +250,7 @@ class OpsControllerTest {
     }
 
     @Test
-    void triggerDemoSandboxNdrCanonicalizesReasonCodeToOthersReason() {
+    void triggerDemoSandboxNdrSendsCanonicalReasonToTmsAndPreservesRawReasonForIngestionAudit() {
         AdminAuthService authService = mock(AdminAuthService.class);
         ShipmentRepository shipmentRepo = mock(ShipmentRepository.class);
         ConversationRepository conversationRepo = mock(ConversationRepository.class);
@@ -266,7 +271,7 @@ class OpsControllerTest {
                 slaScheduler, tmsClient, pii
         );
         when(authService.isValidToken("Bearer ok")).thenReturn(true);
-        when(ingestionService.ingestNdrCreated(org.mockito.ArgumentMatchers.any()))
+        when(ingestionService.ingestNdrCreated(any()))
                 .thenReturn(new NdrIngestionService.IngestionResult(false, "AWB-DEMO-1", 1L, "WAITING_FOR_CUSTOMER", "ok"));
 
         controller.triggerDemoSandboxNdr("Bearer ok", new OpsController.DemoNdrRequest(
@@ -274,9 +279,13 @@ class OpsControllerTest {
                 new BigDecimal("999.00"), 1, "DOOR_LOCKED", "Door locked", "560034", "Bengaluru", "Karnataka"
         ));
 
-        org.mockito.ArgumentCaptor<NdrIngestionService.NdrWebhookPayload> captor =
-                org.mockito.ArgumentCaptor.forClass(NdrIngestionService.NdrWebhookPayload.class);
-        org.mockito.Mockito.verify(ingestionService).ingestNdrCreated(captor.capture());
-        assertEquals("OTHERS_REASON", captor.getValue().reasonCode());
+        ArgumentCaptor<SandboxNdrRequest> tmsCaptor = ArgumentCaptor.forClass(SandboxNdrRequest.class);
+        verify(tmsClient).triggerSandboxNdr(tmsCaptor.capture(), eq("SANDBOX-AWB-DEMO-1-A1"));
+        assertEquals("OTHERS_REASON", tmsCaptor.getValue().reasonCode());
+
+        ArgumentCaptor<NdrIngestionService.NdrWebhookPayload> captor =
+                ArgumentCaptor.forClass(NdrIngestionService.NdrWebhookPayload.class);
+        verify(ingestionService).ingestNdrCreated(captor.capture());
+        assertEquals("DOOR_LOCKED", captor.getValue().reasonCode());
     }
 }
