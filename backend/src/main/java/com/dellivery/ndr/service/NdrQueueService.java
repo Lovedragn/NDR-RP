@@ -1,6 +1,7 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
+import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.NdrQueueEntry;
 import com.dellivery.ndr.domain.entity.QueueControl;
 import com.dellivery.ndr.repository.NdrQueueRepository;
@@ -68,18 +69,14 @@ public class NdrQueueService {
         }
         String awb = payload.awb() == null ? "" : payload.awb().trim();
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
-        String reason = (payload.reasonCode() == null || payload.reasonCode().isBlank())
-                ? "CUSTOMER_UNAVAILABLE"
-                : payload.reasonCode().trim().toUpperCase(Locale.ROOT);
+        String reason = NdrReasonCode.normalize(payload.reasonCode());
         return awb + ":" + attemptNo + ":" + reason;
     }
 
     public EnqueueResult enqueue(NdrWebhookPayload payload, String source, String ndrId) {
         String awb = payload.awb().trim();
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
-        String reasonCode = (payload.reasonCode() == null || payload.reasonCode().isBlank())
-                ? "CUSTOMER_UNAVAILABLE"
-                : payload.reasonCode().trim().toUpperCase(Locale.ROOT);
+        String reasonCode = NdrReasonCode.normalize(payload.reasonCode());
         String brandCode = (payload.brandCode() == null || payload.brandCode().isBlank())
                 ? "DEFAULT"
                 : payload.brandCode().trim().toUpperCase(Locale.ROOT);

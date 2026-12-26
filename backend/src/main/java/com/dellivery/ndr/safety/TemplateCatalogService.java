@@ -1,5 +1,6 @@
 package com.dellivery.ndr.safety;
 
+import com.dellivery.ndr.domain.NdrReasonCode;
 import org.springframework.stereotype.Service;
 
 import java.util.Locale;
@@ -18,25 +19,23 @@ public class TemplateCatalogService {
     private static final String DEFAULT_AWB = "N/A";
 
     public String starterTemplateKey(String reasonCode, String courierRemark) {
-        String rc = (reasonCode == null ? "GENERAL" : reasonCode.trim().toUpperCase(Locale.ROOT));
+        NdrReasonCode rc = NdrReasonCode.fromRaw(reasonCode);
         String rem = (courierRemark == null ? "" : courierRemark.toLowerCase(Locale.ROOT));
         return switch (rc) {
-            case "ADDRESS_ISSUE", "INCORRECT_ADDRESS", "WRONG_ADDRESS" -> {
+            case ADDRESS_ISSUE -> {
                 if (rem.contains("landmark")) yield "TPL_ADDRESS_LANDMARK";
                 if (rem.contains("incomplete") || rem.contains("missing") || rem.contains("house") || rem.contains("flat")) {
                     yield "TPL_ADDRESS_INCOMPLETE";
                 }
                 yield "TPL_ADDRESS_PINCODE";
             }
-            case "COD_NOT_READY", "CASH_NOT_READY" ->
+            case COD_NOT_READY ->
                     rem.contains("upi") || rem.contains("online") ? "TPL_COD_PREPAID_SWITCH" : "TPL_COD_CASH_REATTEMPT";
-            case "DOOR_LOCKED" -> "TPL_DOOR_LOCKED";
-            case "CUSTOMER_UNAVAILABLE", "NO_ANSWER" ->
+            case CUSTOMER_NOT_REACHABLE ->
                     rem.contains("locked") ? "TPL_DOOR_LOCKED" : "TPL_CUSTOMER_UNAVAILABLE";
-            case "FUTURE_DELIVERY_REQUESTED" -> "TPL_FUTURE_DELIVERY";
-            case "NOT_ORDERED", "FAKE_ORDER" -> "TPL_NOT_ORDERED_CHECK";
-            case "CUSTOMER_REFUSED", "REFUSED" -> "TPL_REFUSAL_CONFIRM";
-            default -> "TPL_CUSTOMER_UNAVAILABLE";
+            case FUTURE_DELIVERY_REQUESTED -> "TPL_FUTURE_DELIVERY";
+            case CUSTOMER_REFUSED -> "TPL_REFUSAL_CONFIRM";
+            case OTHERS_REASON -> "TPL_CUSTOMER_UNAVAILABLE";
         };
     }
 

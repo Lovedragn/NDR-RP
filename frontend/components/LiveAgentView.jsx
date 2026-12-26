@@ -350,7 +350,7 @@ export default function LiveAgentView({
                       </StatusPill>
                     </div>
                     <p className="mt-1 text-xs text-zinc-500">
-                      {item.reasonCode || "CUSTOMER_UNAVAILABLE"} · Attempt {item.attemptNo}
+                      {item.reasonCode || "OTHERS_REASON"} · Attempt {item.attemptNo}
                     </p>
                   </div>
 

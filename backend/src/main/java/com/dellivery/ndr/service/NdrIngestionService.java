@@ -3,6 +3,7 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.BrandConfig;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
@@ -116,7 +117,9 @@ public class NdrIngestionService {
         shipment.setPaymentMode(payload.paymentMode() == null ? "COD" : payload.paymentMode().toUpperCase(Locale.ROOT));
         shipment.setCodAmount(payload.codAmount() == null ? BigDecimal.ZERO : payload.codAmount());
         shipment.setAttemptNo(attemptNo);
-        shipment.setReasonCode(payload.reasonCode() == null ? "CUSTOMER_UNAVAILABLE" : payload.reasonCode().toUpperCase(Locale.ROOT));
+        String rawReason = payload.reasonCode();
+        NdrReasonCode canonicalReason = NdrReasonCode.fromRaw(rawReason);
+        shipment.setReasonCode(canonicalReason.name());
         shipment.setCourierRemark(payload.courierRemark());
         shipment.setPincode(payload.pincode());
         shipment.setCity(payload.city());
@@ -137,8 +140,13 @@ public class NdrIngestionService {
         conv.setUpdatedAt(conv.getCreatedAt());
         conv = conversationRepo.save(conv);
 
-        recordEvent(shipment.getId(), conv.getId(), awb, "NDR_CREATED", "WEBHOOK",
-                "NDR received (attempt " + attemptNo + ", reason=" + shipment.getReasonCode() + ")");
+        String ndrSummary = "NDR received (attempt " + attemptNo + ", reason=" + shipment.getReasonCode();
+        if (NdrReasonCode.needsRawAudit(rawReason)) {
+            String rawLabel = (rawReason == null || rawReason.isBlank()) ? "<missing>" : rawReason.trim();
+            ndrSummary += ", raw_reason=" + rawLabel;
+        }
+        ndrSummary += ")";
+        recordEvent(shipment.getId(), conv.getId(), awb, "NDR_CREATED", "WEBHOOK", ndrSummary);
 
         // Deterministic max-attempts auto-RTO (attempt_no > 5, 0 AI calls)
         if (attemptNo > props.getNdr().getMaxAttempts()) {

@@ -236,5 +236,47 @@ class OpsControllerTest {
         assertEquals(100L, gen.get("thinkingTokens"));
         assertEquals(new BigDecimal("0.00146500"), gen.get("costUsd"));
         assertEquals(new BigDecimal("0.1245"), gen.get("costInr"));
+
+        Map<String, Long> byReason = (Map<String, Long>) body.get("byReason");
+        assertEquals(1L, byReason.get("OTHERS_REASON"));
+        assertEquals(1L, byReason.get("ADDRESS_ISSUE"));
+        assertEquals(1L, byReason.get("COD_NOT_READY"));
+        assertFalse(byReason.containsKey("CUSTOMER_UNAVAILABLE"));
+    }
+
+    @Test
+    void triggerDemoSandboxNdrCanonicalizesReasonCodeToOthersReason() {
+        AdminAuthService authService = mock(AdminAuthService.class);
+        ShipmentRepository shipmentRepo = mock(ShipmentRepository.class);
+        ConversationRepository conversationRepo = mock(ConversationRepository.class);
+        MessageRepository messageRepo = mock(MessageRepository.class);
+        ShipmentEventRepository eventRepo = mock(ShipmentEventRepository.class);
+        RescueOutcomeRepository outcomeRepo = mock(RescueOutcomeRepository.class);
+        AiUsageLogRepository aiUsageRepo = mock(AiUsageLogRepository.class);
+        BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
+        AiCostLedgerService costLedger = mock(AiCostLedgerService.class);
+        NdrIngestionService ingestionService = mock(NdrIngestionService.class);
+        SlaReminderScheduler slaScheduler = mock(SlaReminderScheduler.class);
+        TmsClient tmsClient = mock(TmsClient.class);
+        PiiProtectionService pii = new PiiProtectionService();
+
+        OpsController controller = new OpsController(
+                authService, shipmentRepo, conversationRepo, messageRepo, eventRepo,
+                outcomeRepo, aiUsageRepo, brandRepo, costLedger, ingestionService,
+                slaScheduler, tmsClient, pii
+        );
+        when(authService.isValidToken("Bearer ok")).thenReturn(true);
+        when(ingestionService.ingestNdrCreated(org.mockito.ArgumentMatchers.any()))
+                .thenReturn(new NdrIngestionService.IngestionResult(false, "AWB-DEMO-1", 1L, "WAITING_FOR_CUSTOMER", "ok"));
+
+        controller.triggerDemoSandboxNdr("Bearer ok", new OpsController.DemoNdrRequest(
+                "AWB-DEMO-1", "WAKEFIT", "Wakefit", "Dev", "9876543210", "en",
+                new BigDecimal("999.00"), 1, "DOOR_LOCKED", "Door locked", "560034", "Bengaluru", "Karnataka"
+        ));
+
+        org.mockito.ArgumentCaptor<NdrIngestionService.NdrWebhookPayload> captor =
+                org.mockito.ArgumentCaptor.forClass(NdrIngestionService.NdrWebhookPayload.class);
+        org.mockito.Mockito.verify(ingestionService).ingestNdrCreated(captor.capture());
+        assertEquals("OTHERS_REASON", captor.getValue().reasonCode());
     }
 }
