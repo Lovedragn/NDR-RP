@@ -546,6 +546,18 @@ class InboundTurnOrchestratorTest {
         assertEquals("en", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awbNull).orElseThrow().getLanguage());
     }
 
+    private InboundTurnOrchestrator customOrchestrator(
+            GeminiDecisionService mockedDecision,
+            GeminiConversationService mockedGen,
+            AppProperties customProps
+    ) {
+        return new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, policyValidator, templates,
+                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
+        );
+    }
+
     @Test
     void suppressesClosingAcknowledgmentOnResolvedConversationWithNoReplyTurn() {
         AppProperties customProps = new AppProperties();
@@ -553,11 +565,7 @@ class InboundTurnOrchestratorTest {
 
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
-        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
-                stopDetector, pii, policyValidator, templates,
-                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
-        );
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen, customProps);
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -569,7 +577,7 @@ class InboundTurnOrchestratorTest {
         when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
                 .thenReturn(new DecisionResult(Intent.UNKNOWN, 0.90, 0.01, 0.01, 0.01, 0.80, 0.12, false, 100, 25, null));
 
-        TurnResponse resp = customOrchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "thanks!", null));
+        TurnResponse resp = orchestratorUnderTest.handleCustomerTurn(new TurnRequest(awb, "TEXT", "thanks!", null));
 
         assertEquals("NO_REPLY_TURN", resp.route());
         assertNull(resp.reply());
@@ -595,11 +603,7 @@ class InboundTurnOrchestratorTest {
 
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
-        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
-                stopDetector, pii, policyValidator, templates,
-                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
-        );
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen, customProps);
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -607,8 +611,32 @@ class InboundTurnOrchestratorTest {
         when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
                 .thenReturn(new DecisionResult(Intent.REFUSE_DELIVERY, 0.92, 0.0, 0.95, 0.0, 0.0, 0.05, false, 100, 20, null));
 
-        TurnResponse resp = customOrchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "cancel my order", null));
+        TurnResponse resp = orchestratorUnderTest.handleCustomerTurn(new TurnRequest(awb, "TEXT", "cancel my order", null));
         assertEquals("WAITING_FOR_CONFIRMATION", resp.status());
         assertEquals("CONFIRM_RTO", resp.route());
+    }
+
+    @Test
+    void incompleteReattemptIsNotSuppressedByLowReplyRequiredProbability() {
+        AppProperties customProps = new AppProperties();
+        customProps.getAi().setReplyRequiredThreshold(0.50);
+        customProps.getAi().setGenerativeReplyThreshold(0.50);
+
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen, customProps);
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.85, 0.0, 0.0, 0.0, 0.80, 0.10, false, 100, 20, null));
+        when(mockedGen.generateReply(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn("Which slot works tomorrow?");
+
+        TurnResponse resp = orchestratorUnderTest.handleCustomerTurn(new TurnRequest(awb, "TEXT", "tomorrow", null));
+        assertEquals("REATTEMPT", resp.route());
+        assertEquals("Which slot works tomorrow?", resp.reply());
+        assertEquals(2, resp.aiCalls());
     }
 }
