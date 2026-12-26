@@ -10,7 +10,7 @@ import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
 
-import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
@@ -34,6 +34,17 @@ public class GeminiDecisionService {
     }
 
     public DecisionResult classify(Long conversationId, String awb, String redactedText, String currentStatus) {
+        return classify(conversationId, awb, redactedText, currentStatus, "", "");
+    }
+
+    public DecisionResult classify(
+            Long conversationId,
+            String awb,
+            String redactedText,
+            String currentStatus,
+            String contextSummary,
+            String recentHistory
+    ) {
         long start = System.currentTimeMillis();
         String apiKey = props.getAi().getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
@@ -45,22 +56,61 @@ public class GeminiDecisionService {
 
         try {
             String model = props.getAi().getDecisionModel();
-            Map<String, Object> body = Map.of(
-                    "contents", List.of(Map.of(
-                            "role", "user",
-                            "parts", List.of(Map.of(
-                                    "text", "Classify this redacted NDR customer message (status=" + currentStatus + "): " + redactedText
-                            ))
-                    )),
-                    "questions", List.of(
-                            Map.of("id", "intent", "type", "choice", "options",
-                                    List.of("OPT_OUT_REQUEST", "REFUSE_DELIVERY", "ABUSIVE_OR_ANGRY",
-                                            "REQUEST_HUMAN", "NOT_ORDERED", "CONFIRM_YES", "CONFIRM_NO",
-                                            "PREPAID_SWITCH", "ADDRESS_UPDATE", "REATTEMPT", "UNKNOWN"))
+            Map<String, String> intentCriteria = new LinkedHashMap<>();
+            intentCriteria.put("OPT_OUT_REQUEST", "Customer wants to stop receiving messages/notifications (opt out).");
+            intentCriteria.put("REFUSE_DELIVERY", "Customer wants to cancel the order, refuse delivery, or return to origin.");
+            intentCriteria.put("ABUSIVE_OR_ANGRY", "Customer is angry, abusive, insulting, or threatening legal/police action.");
+            intentCriteria.put("REQUEST_HUMAN", "Customer explicitly asks to talk to a human agent, manager, or receive a phone call.");
+            intentCriteria.put("NOT_ORDERED", "Customer says they never placed this order or it is a fake order.");
+            intentCriteria.put("CONFIRM_YES", "Customer confirms yes/proceed to the pending action.");
+            intentCriteria.put("CONFIRM_NO", "Customer declines/says no to the pending confirmation prompt.");
+            intentCriteria.put("PREPAID_SWITCH", "Customer wants to pay online / switch from COD to prepaid (UPI, card, etc.).");
+            intentCriteria.put("ADDRESS_UPDATE", "Customer wants to update or correct their delivery address, landmark, or pincode.");
+            intentCriteria.put("REATTEMPT", "Customer wants to reschedule or reattempt delivery (date/time slot).");
+            intentCriteria.put("UNKNOWN", "Message is unclear or does not match any other intent.");
+
+            Map<String, Object> questions = Map.of(
+                    "intent", Map.of(
+                            "type", "choice",
+                            "instructions", "Classify the redacted Indian D2C COD NDR customer message into the single best intent.",
+                            "criteria", intentCriteria
+                    ),
+                    "opt_out", Map.of(
+                            "type", "noul",
+                            "instructions", "Is the customer asking to stop receiving messages or opt out of notifications?"
+                    ),
+                    "refusal", Map.of(
+                            "type", "noul",
+                            "instructions", "Is the customer refusing delivery or asking to cancel/return the order?"
+                    ),
+                    "escalation", Map.of(
+                            "type", "noul",
+                            "instructions", "Does this message require human escalation (angry, abusive, threatening, or requesting a human agent)?"
+                    ),
+                    "needs_generative_reply", Map.of(
+                            "type", "noul",
+                            "instructions", "If no fixed safety gate or confirmation template handles this turn, does replying helpfully require a free-form generative response?"
                     )
             );
+
+            StringBuilder inputBuilder = new StringBuilder();
+            inputBuilder.append("Current conversation status: ").append(currentStatus);
+            if (contextSummary != null && !contextSummary.isBlank()) {
+                inputBuilder.append("\nContext: ").append(contextSummary.trim());
+            }
+            if (recentHistory != null && !recentHistory.isBlank()) {
+                inputBuilder.append("\nRecent conversation (redacted):\n").append(recentHistory.trim());
+            }
+            inputBuilder.append("\nRedacted customer message: ").append(redactedText);
+
+            Map<String, Object> body = Map.of(
+                    "model", model,
+                    "input", inputBuilder.toString(),
+                    "questions", questions
+            );
+
             JsonNode resp = restClient.post()
-                    .uri("/v1beta/models/{model}:generateContent", model)
+                    .uri("/v1beta/decisions")
                     .header("x-goog-api-key", apiKey)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(body)
@@ -70,7 +120,12 @@ public class GeminiDecisionService {
             int sharedInput = 0;
             int questionTokens = 0;
             if (resp != null) {
-                if (resp.has("total_input_tokens")) {
+                JsonNode usage = resp.path("usage");
+                if (usage.has("totalInputTokens")) {
+                    sharedInput = usage.get("totalInputTokens").asInt(0);
+                } else if (usage.has("total_input_tokens")) {
+                    sharedInput = usage.get("total_input_tokens").asInt(0);
+                } else if (resp.has("total_input_tokens")) {
                     sharedInput = resp.get("total_input_tokens").asInt(0);
                 } else if (resp.has("initial_input_tokens")) {
                     sharedInput = resp.get("initial_input_tokens").asInt(0);
@@ -88,6 +143,7 @@ public class GeminiDecisionService {
                     parsed.optOutProbability(),
                     parsed.refusalProbability(),
                     parsed.escalationProbability(),
+                    parsed.generativeReplyProbability(),
                     false,
                     sharedInput,
                     questionTokens
@@ -154,10 +210,10 @@ public class GeminiDecisionService {
 
         // Reattempt / schedule
         if (containsAny(text, "tomorrow", "today", "morning", "afternoon", "evening", "reattempt", "reschedule", "deliver", "kal", "aaj", "subah", "shaam", "dopahar", "2026-", "2027-")) {
-            return new DecisionResult(Intent.REATTEMPT, 0.84, 0.0, 0.0, 0.0, true, 0, 0);
+            return new DecisionResult(Intent.REATTEMPT, 0.84, 0.0, 0.0, 0.0, 0.65, true, 0, 0);
         }
 
-        return new DecisionResult(Intent.UNKNOWN, 0.45, 0.05, 0.05, 0.05, true, 0, 0);
+        return new DecisionResult(Intent.UNKNOWN, 0.45, 0.05, 0.05, 0.05, 0.75, true, 0, 0);
     }
 
     private DecisionResult parseLiveDecisionResponse(JsonNode resp, String redactedText, String currentStatus) {
@@ -165,20 +221,46 @@ public class GeminiDecisionService {
             return deterministicClassify(redactedText, currentStatus);
         }
         try {
-            // Support structured Decisions API response ({ answers: [...] }) or JSON text inside candidates
+            // Support Gemini Decisions API response ({ answers: { intent: {...}, opt_out: {...}, ... }, usage: {...} })
             JsonNode answers = resp.path("answers");
+            if (answers.isObject() && !answers.isEmpty()) {
+                JsonNode intentAns = answers.path("intent");
+                String choice = intentAns.path("choice").asText(intentAns.path("value").asText(""));
+                if (!choice.isBlank()) {
+                    Intent intent = Intent.valueOf(choice.trim().toUpperCase(Locale.ROOT));
+                    double conf = clamp01(intentAns.path("confidence").asDouble(
+                            intentAns.path("probabilities").path(choice).asDouble(0.85)));
+                    double optOut = extractNoulProb(answers.path("opt_out"),
+                            intent == Intent.OPT_OUT_REQUEST ? conf : 0.0);
+                    double refusal = extractNoulProb(answers.path("refusal"),
+                            intent == Intent.REFUSE_DELIVERY ? conf : 0.0);
+                    double escalation = extractNoulProb(answers.path("escalation"),
+                            (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? conf : 0.0);
+                    double genReply = extractNoulProb(answers.path("needs_generative_reply"),
+                            intent == Intent.UNKNOWN ? 0.75 : 0.0);
+                    return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, false, 0, 0);
+                }
+            }
+            // Support array-shaped Decisions API responses ({ answers: [...] }) or JSON text inside candidates
             if (answers.isArray() && !answers.isEmpty()) {
                 JsonNode first = answers.get(0);
                 String choice = first.path("choice").asText(first.path("value").asText(""));
                 double conf = first.path("probability").asDouble(first.path("confidence").asDouble(0.0));
                 if (!choice.isBlank()) {
                     Intent intent = Intent.valueOf(choice.trim().toUpperCase(Locale.ROOT));
+                    double genReply = intent == Intent.UNKNOWN ? 0.75 : 0.0;
+                    for (JsonNode ans : answers) {
+                        if ("needs_generative_reply".equalsIgnoreCase(ans.path("id").asText(""))) {
+                            genReply = extractNoulProb(ans, genReply);
+                        }
+                    }
                     return new DecisionResult(
                             intent,
                             conf > 0 ? conf : 0.85,
                             intent == Intent.OPT_OUT_REQUEST ? (conf > 0 ? conf : 0.85) : 0.0,
                             intent == Intent.REFUSE_DELIVERY ? (conf > 0 ? conf : 0.85) : 0.0,
                             (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? (conf > 0 ? conf : 0.85) : 0.0,
+                            genReply,
                             false,
                             0,
                             0
@@ -187,6 +269,26 @@ public class GeminiDecisionService {
             }
             String text = resp.path("candidates").path(0).path("content").path("parts").path(0).path("text").asText("");
             if (!text.isBlank()) {
+                // First try parsing strict JSON produced by responseSchema
+                int braceStart = text.indexOf('{');
+                int braceEnd = text.lastIndexOf('}');
+                if (braceStart >= 0 && braceEnd > braceStart) {
+                    JsonNode json = new com.fasterxml.jackson.databind.ObjectMapper()
+                            .readTree(text.substring(braceStart, braceEnd + 1));
+                    String rawIntent = json.path("intent").asText("");
+                    if (!rawIntent.isBlank()) {
+                        Intent intent = Intent.valueOf(rawIntent.trim().toUpperCase(Locale.ROOT));
+                        double conf = clamp01(json.path("confidence").asDouble(0.85));
+                        double optOut = clamp01(json.path("optOutProbability").asDouble(intent == Intent.OPT_OUT_REQUEST ? conf : 0.0));
+                        double refusal = clamp01(json.path("refusalProbability").asDouble(intent == Intent.REFUSE_DELIVERY ? conf : 0.0));
+                        double escalation = clamp01(json.path("escalationProbability").asDouble(
+                                (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? conf : 0.0));
+                        double genReply = json.has("generativeReplyProbability")
+                                ? clamp01(json.path("generativeReplyProbability").asDouble(0.0))
+                                : (intent == Intent.UNKNOWN ? 0.75 : 0.0);
+                        return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, false, 0, 0);
+                    }
+                }
                 String normalized = text.trim().toUpperCase(Locale.ROOT);
                 for (Intent candidate : Intent.values()) {
                     if (normalized.contains(candidate.name())) {
@@ -209,6 +311,22 @@ public class GeminiDecisionService {
         return deterministicClassify(redactedText, currentStatus);
     }
 
+    private static double extractNoulProb(JsonNode node, double fallback) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return clamp01(fallback);
+        }
+        if (node.has("noul")) {
+            return clamp01(node.get("noul").asDouble(fallback));
+        }
+        if (node.has("nolar")) {
+            return clamp01(node.get("nolar").asDouble(fallback));
+        }
+        if (node.has("probability")) {
+            return clamp01(node.get("probability").asDouble(fallback));
+        }
+        return clamp01(fallback);
+    }
+
     private static int sumQuestionTokens(JsonNode resp) {
         JsonNode answers = resp.path("answers");
         if (answers.isArray() && !answers.isEmpty()) {
@@ -228,6 +346,11 @@ public class GeminiDecisionService {
             }
         }
         return resp.path("question_tokens").asInt(0);
+    }
+
+    private static double clamp01(double v) {
+        if (Double.isNaN(v) || Double.isInfinite(v)) return 0.0;
+        return Math.max(0.0, Math.min(1.0, v));
     }
 
     private static boolean containsAny(String text, String... needles) {

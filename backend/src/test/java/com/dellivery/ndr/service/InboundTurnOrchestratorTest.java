@@ -202,6 +202,28 @@ class InboundTurnOrchestratorTest {
     }
 
     @Test
+    void escalatingOneShipmentDoesNotEscalateOtherActiveShipments() {
+        String escalatedAwb = uniqueAwb();
+        String untouchedAwb = uniqueAwb();
+        ingest(escalatedAwb, "en", 1, "CUSTOMER_UNAVAILABLE");
+        ingest(untouchedAwb, "en", 1, "ADDRESS_ISSUE");
+
+        TurnResponse resp = orchestrator.handleCustomerTurn(
+                new TurnRequest(escalatedAwb, "TEXT", "you guys are scam fraud idiots", null));
+        assertEquals("ESCALATED", resp.status());
+
+        Shipment escalatedShipment = shipmentRepo.findByAwb(escalatedAwb).orElseThrow();
+        Conversation escalatedConv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(escalatedAwb).orElseThrow();
+        Shipment untouchedShipment = shipmentRepo.findByAwb(untouchedAwb).orElseThrow();
+        Conversation untouchedConv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(untouchedAwb).orElseThrow();
+
+        assertEquals("ESCALATED", escalatedShipment.getStatus());
+        assertEquals(ConversationStatus.ESCALATED, escalatedConv.getStatus());
+        assertEquals("NDR_OPEN", untouchedShipment.getStatus());
+        assertEquals(ConversationStatus.WAITING_FOR_CUSTOMER, untouchedConv.getStatus());
+    }
+
+    @Test
     void attemptGreaterThan5AutoRtosWithZeroAiAndSilentWhenOptedOut() {
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -328,7 +350,7 @@ class InboundTurnOrchestratorTest {
 
         String awb80 = uniqueAwb();
         ingest(awb80, "en", 1, "CUSTOMER_UNAVAILABLE");
-        when(mockedDecision.classify(any(), eq(awb80), any(), any()))
+        when(mockedDecision.classify(any(), eq(awb80), any(), any(), any(), any()))
                 .thenReturn(new DecisionResult(Intent.OPT_OUT_REQUEST, 0.80, 0.80, 0.0, 0.0, false, 100, 20));
 
         TurnResponse disambig = customOrchestrator.handleCustomerTurn(
@@ -339,12 +361,138 @@ class InboundTurnOrchestratorTest {
 
         String awb85 = uniqueAwb();
         ingest(awb85, "en", 1, "CUSTOMER_UNAVAILABLE");
-        when(mockedDecision.classify(any(), eq(awb85), any(), any()))
+        when(mockedDecision.classify(any(), eq(awb85), any(), any(), any(), any()))
                 .thenReturn(new DecisionResult(Intent.OPT_OUT_REQUEST, 0.85, 0.85, 0.0, 0.0, false, 100, 20));
 
         TurnResponse optedOut = customOrchestrator.handleCustomerTurn(
                 new TurnRequest(awb85, "TEXT", "please stop contacting me forever", null));
         assertEquals("OPTED_OUT", optedOut.status());
         verify(tmsClient).optOut(eq(awb85), any(), eq("OPT-OUT-" + awb85));
+    }
+
+    @Test
+    void passesIdenticalRedactedHistoryToDecisionAndGenerativeModelsAndGatesSystemTwo() {
+        AppProperties customProps = new AppProperties();
+        customProps.getAi().setGenerativeReplyThreshold(0.50);
+
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, languageResolver, policyValidator, templates,
+                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
+        );
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+
+        // Below threshold -> System Two skipped (1 AI call total)
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.UNKNOWN, 0.55, 0.0, 0.0, 0.0, 0.25, false, 100, 20));
+        TurnResponse skipped = customOrchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "not sure", null));
+        assertEquals(1, skipped.aiCalls());
+        verify(mockedGen, never()).generateReply(any(), eq(awb), any(), any(), any(), any());
+
+        // At/above threshold -> System Two called with EXACT SAME redacted history window (2 AI calls total)
+        org.mockito.ArgumentCaptor<String> decisionHist = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.ArgumentCaptor<String> genHist = org.mockito.ArgumentCaptor.forClass(String.class);
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), decisionHist.capture()))
+                .thenReturn(new DecisionResult(Intent.UNKNOWN, 0.55, 0.0, 0.0, 0.0, 0.80, false, 120, 25));
+        when(mockedGen.generateReply(any(), eq(awb), any(), any(), any(), genHist.capture()))
+                .thenReturn("Could you share a date and slot?");
+
+        TurnResponse invoked = customOrchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "tomorrow maybe", null));
+        assertEquals(2, invoked.aiCalls());
+        assertEquals("Could you share a date and slot?", invoked.reply());
+        assertEquals(decisionHist.getValue(), genHist.getValue());
+        assertTrue(decisionHist.getValue().contains("not sure"));
+    }
+
+    @Test
+    void hardSafetyGateNeverCallsGenerativeModelEvenWhenProbabilityIsHigh() {
+        AppProperties customProps = new AppProperties();
+        customProps.getAi().setGenerativeReplyThreshold(0.50);
+
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, languageResolver, policyValidator, templates,
+                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
+        );
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REFUSE_DELIVERY, 0.92, 0.0, 0.95, 0.0, 1.0, false, 100, 20));
+        TurnResponse resp = customOrchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "cancel it", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", resp.status());
+        assertEquals(1, resp.aiCalls());
+        verify(mockedGen, never()).generateReply(any(), eq(awb), any(), any(), any(), any());
+    }
+
+    @Test
+    void confirmedPrepaidSwitchIncludesImmediateOrPolledPaymentUrlAndHandlesTimeout() {
+        AppProperties customProps = new AppProperties();
+        customProps.getTms().setPaymentUrlWaitTimeoutMs(120);
+        customProps.getTms().setPaymentUrlPollIntervalMs(25);
+
+        GeminiDecisionService realDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, languageResolver, policyValidator, templates,
+                realDecision, conversationService, tmsClient, redis, objectMapper, customProps
+        );
+
+        // Case 1: Immediate payment URL returned in POST response
+        String awbImmediate = uniqueAwb();
+        ingest(awbImmediate, "en", 1, "COD_NOT_READY");
+        when(realDecision.classify(any(), eq(awbImmediate), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.PREPAID_SWITCH, 0.90, 0.0, 0.0, 0.0, 0.0, true, 0, 0))
+                .thenReturn(new DecisionResult(Intent.CONFIRM_YES, 0.95, 0.0, 0.0, 0.0, 0.0, true, 0, 0));
+        when(tmsClient.changePaymentMode(eq(awbImmediate), any(), any()))
+                .thenReturn(new TmsActionResult(true, 200, "K1", "{\"payment_url\":\"https://pay.test/immediate\"}", false, null));
+
+        customOrchestrator.handleCustomerTurn(new TurnRequest(awbImmediate, "TEXT", "pay online", null));
+        TurnResponse resp1 = customOrchestrator.handleCustomerTurn(new TurnRequest(awbImmediate, "TEXT", "YES", null));
+        assertEquals("RESCUED_PREPAID_SWITCH", resp1.route());
+        assertTrue(resp1.reply().contains("https://pay.test/immediate"), resp1.reply());
+
+        // Case 2: URL absent initially, appears after polling GET /v1/shipments/{awb}
+        String awbPolled = uniqueAwb();
+        ingest(awbPolled, "en", 1, "COD_NOT_READY");
+        when(realDecision.classify(any(), eq(awbPolled), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.PREPAID_SWITCH, 0.90, 0.0, 0.0, 0.0, 0.0, true, 0, 0))
+                .thenReturn(new DecisionResult(Intent.CONFIRM_YES, 0.95, 0.0, 0.0, 0.0, 0.0, true, 0, 0));
+        when(tmsClient.changePaymentMode(eq(awbPolled), any(), any()))
+                .thenReturn(new TmsActionResult(true, 200, "K2", "{\"status\":\"pending\"}", false, null));
+        com.dellivery.ndr.tms.TmsModels.TmsShipment readyShip = new com.dellivery.ndr.tms.TmsModels.TmsShipment(
+                awbPolled, "WAKEFIT", "Wakefit", "User", "999", "en", "PREPAID",
+                BigDecimal.TEN, 1, "COD_NOT_READY", "", "560034", "Bengaluru", "KA", "PREPAID", "https://pay.test/polled");
+        when(tmsClient.getShipment(awbPolled))
+                .thenReturn(java.util.Optional.empty())
+                .thenReturn(java.util.Optional.of(readyShip));
+
+        customOrchestrator.handleCustomerTurn(new TurnRequest(awbPolled, "TEXT", "upi please", null));
+        TurnResponse resp2 = customOrchestrator.handleCustomerTurn(new TurnRequest(awbPolled, "TEXT", "YES", null));
+        assertTrue(resp2.reply().contains("https://pay.test/polled"), resp2.reply());
+
+        // Case 3: URL still unavailable after wait budget -> graceful confirmation + audit log
+        String awbTimeout = uniqueAwb();
+        ingest(awbTimeout, "en", 1, "COD_NOT_READY");
+        when(realDecision.classify(any(), eq(awbTimeout), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.PREPAID_SWITCH, 0.90, 0.0, 0.0, 0.0, 0.0, true, 0, 0))
+                .thenReturn(new DecisionResult(Intent.CONFIRM_YES, 0.95, 0.0, 0.0, 0.0, 0.0, true, 0, 0));
+        when(tmsClient.changePaymentMode(eq(awbTimeout), any(), any()))
+                .thenReturn(new TmsActionResult(true, 200, "K3", "{}", false, null));
+        when(tmsClient.getShipment(awbTimeout)).thenReturn(java.util.Optional.empty());
+
+        customOrchestrator.handleCustomerTurn(new TurnRequest(awbTimeout, "TEXT", "prepaid", null));
+        TurnResponse resp3 = customOrchestrator.handleCustomerTurn(new TurnRequest(awbTimeout, "TEXT", "YES", null));
+        assertEquals("RESCUED_PREPAID_SWITCH", resp3.route());
+        assertTrue(resp3.reply().toLowerCase().contains("confirmed"));
+        List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awbTimeout);
+        assertTrue(events.stream().anyMatch(e -> e.getSummary().contains("paymentUrlTimedOut=true")));
     }
 }

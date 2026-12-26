@@ -4,6 +4,7 @@ import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.entity.IdempotencyRecord;
 import com.dellivery.ndr.repository.IdempotencyRecordRepository;
+import com.dellivery.ndr.tms.TmsModels.PaymentModeRequest;
 import com.dellivery.ndr.tms.TmsModels.ReattemptRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -119,7 +120,7 @@ class TmsClientTest {
     void honors429RetryAfterCooldownAnd30PerMinLimit() {
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.RETRY_AFTER, "5");
-        mockServer.expect(requestTo("https://tms.test/v1/ndr"))
+        mockServer.expect(requestTo("https://tms.test/v1/ndr?status=open&page=1&per_page=50"))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).headers(headers));
 
         assertThrows(Exception.class, () -> tmsClient.listNdr());
@@ -131,7 +132,7 @@ class TmsClientTest {
     void failsFastOnActiveCooldownDuringIdempotentPostWithoutRetrying() {
         HttpHeaders headers = new HttpHeaders();
         headers.set(HttpHeaders.RETRY_AFTER, "5");
-        mockServer.expect(requestTo("https://tms.test/v1/ndr"))
+        mockServer.expect(requestTo("https://tms.test/v1/ndr?status=open&page=1&per_page=50"))
                 .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).headers(headers));
         assertThrows(Exception.class, () -> tmsClient.listNdr());
 
@@ -144,5 +145,30 @@ class TmsClientTest {
         assertTrue(res.errorMessage().contains("cooldown"));
         assertTrue(elapsed < 500, "Expected fail-fast without retry backoff, took " + elapsed + "ms");
         mockServer.verify();
+    }
+
+    @Test
+    void paymentModeRequestSerializesModeFieldInsteadOfPaymentMode() {
+        mockServer.expect(requestTo("https://tms.test/v1/shipments/AWB77/payment-mode"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer secret-bearer-token"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.content()
+                        .json("{\"mode\":\"prepaid\"}", true))
+                .andRespond(withSuccess("{\"data\":{\"payment_url\":\"https://pay.test/AWB77\"}}", MediaType.APPLICATION_JSON));
+
+        TmsActionResult res = tmsClient.changePaymentMode("AWB77", new PaymentModeRequest("prepaid"), "KEY-PREPAID-77");
+        assertTrue(res.success());
+        assertEquals("https://pay.test/AWB77", tmsClient.extractPaymentUrl(res.body()));
+        mockServer.verify();
+    }
+
+    @Test
+    void extractsPaymentUrlFromSupportedResponseShapes() {
+        assertEquals("https://pay.test/1", tmsClient.extractPaymentUrl("{\"payment_url\":\"https://pay.test/1\"}"));
+        assertEquals("https://pay.test/2", tmsClient.extractPaymentUrl("{\"paymentUrl\":\"https://pay.test/2\"}"));
+        assertEquals("https://pay.test/3", tmsClient.extractPaymentUrl("{\"url\":\"https://pay.test/3\"}"));
+        assertEquals("https://pay.test/4", tmsClient.extractPaymentUrl("{\"payment_link\":\"https://pay.test/4\"}"));
+        assertEquals("https://pay.test/5", tmsClient.extractPaymentUrl("{\"data\":{\"payment_url\":\"https://pay.test/5\"}}"));
+        assertEquals(null, tmsClient.extractPaymentUrl("{\"status\":\"ok\"}"));
     }
 }

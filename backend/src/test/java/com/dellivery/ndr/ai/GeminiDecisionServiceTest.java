@@ -52,7 +52,7 @@ class GeminiDecisionServiceTest {
                 }
                 """;
 
-        mockServer.expect(requestTo("https://gemini.test/v1beta/models/gemini-decision-2:generateContent"))
+        mockServer.expect(requestTo("https://gemini.test/v1beta/decisions"))
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header("x-goog-api-key", "test-gemini-key"))
                 .andRespond(withSuccess(responseJson, MediaType.APPLICATION_JSON));
@@ -65,5 +65,61 @@ class GeminiDecisionServiceTest {
         assertEquals(30, res.questionTokens());
         verify(costLedger).recordDecisionUsage(eq(42L), eq("AWB1"), eq("CLASSIFY_TURN"), eq(120), eq(30), eq(false), org.mockito.ArgumentMatchers.anyInt());
         mockServer.verify();
+    }
+
+    @Test
+    void parsesNeedsGenerativeReplyAndSendsSharedContextToDecisionsApi() {
+        String responseJson = """
+                {
+                  "usage": { "totalInputTokens": 210 },
+                  "question_tokens": 40,
+                  "answers": {
+                    "intent": { "choice": "REATTEMPT", "confidence": 0.82 },
+                    "opt_out": { "noul": 0.02 },
+                    "refusal": { "noul": 0.05 },
+                    "escalation": { "noul": 0.01 },
+                    "needs_generative_reply": { "noul": 0.78 }
+                  }
+                }
+                """;
+
+        mockServer.expect(requestTo("https://gemini.test/v1beta/decisions"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header("x-goog-api-key", "test-gemini-key"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.questions.needs_generative_reply.type").value("noul"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.input").value(org.hamcrest.Matchers.containsString("BOT: Which slot works?")))
+                .andRespond(withSuccess(responseJson, MediaType.APPLICATION_JSON));
+
+        DecisionResult res = service.classify(
+                99L, "AWB2", "morning", "COLLECTING_DETAILS",
+                "status=COLLECTING_DETAILS, reason=CUSTOMER_UNAVAILABLE",
+                "BOT: Which slot works?\nCUSTOMER: tomorrow"
+        );
+
+        assertFalse(res.fallbackMode());
+        assertEquals(Intent.REATTEMPT, res.intent());
+        assertEquals(0.78, res.generativeReplyProbability(), 1e-6);
+        assertEquals(210, res.sharedInputTokens());
+        assertEquals(40, res.questionTokens());
+        mockServer.verify();
+    }
+
+    @Test
+    void deterministicFallbackSetsGenerativeReplyProbability() {
+        DecisionResult unknown = service.deterministicClassify("hmm maybe later idk", "WAITING_FOR_CUSTOMER");
+        assertEquals(Intent.UNKNOWN, unknown.intent());
+        assertEquals(0.75, unknown.generativeReplyProbability(), 1e-6);
+
+        DecisionResult reattempt = service.deterministicClassify("tomorrow", "WAITING_FOR_CUSTOMER");
+        assertEquals(Intent.REATTEMPT, reattempt.intent());
+        assertEquals(0.65, reattempt.generativeReplyProbability(), 1e-6);
+
+        DecisionResult refusal = service.deterministicClassify("cancel my order", "WAITING_FOR_CUSTOMER");
+        assertEquals(Intent.REFUSE_DELIVERY, refusal.intent());
+        assertEquals(0.0, refusal.generativeReplyProbability(), 1e-6);
+
+        DecisionResult optOut = service.deterministicClassify("stop texting", "WAITING_FOR_CUSTOMER");
+        assertEquals(Intent.OPT_OUT_REQUEST, optOut.intent());
+        assertEquals(0.0, optOut.generativeReplyProbability(), 1e-6);
     }
 }

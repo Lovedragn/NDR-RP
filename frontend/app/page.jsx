@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { ArrowUpRight, RefreshCw } from "lucide-react";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_PASSWORD,
@@ -13,8 +14,37 @@ import AnalyticsView from "../components/AnalyticsView";
 import ConversationView from "../components/ConversationView";
 import CustomerSimulator from "../components/CustomerSimulator";
 import DashboardView from "../components/DashboardView";
-import HeaderNav from "../components/HeaderNav";
+import LiveAgentView from "../components/LiveAgentView";
+import OpsShell from "../components/OpsShell";
 import ShipmentsTable from "../components/ShipmentsTable";
+import { Button } from "../components/ui";
+
+const VIEW_META = {
+  dashboard: {
+    title: "Operations Overview",
+    subtitle: "COD rescue performance, active escalations, and language reach."
+  },
+  live: {
+    title: "Live Agent",
+    subtitle: "Monitor the PostgreSQL NDR queue, pause automated intake, or sync manually from TMS."
+  },
+  shipments: {
+    title: "Shipments queue",
+    subtitle: "Filter failed COD shipments by brand, NDR reason, conversation state, or language."
+  },
+  analytics: {
+    title: "Analytics & unit economics",
+    subtitle: "Brand-level RTO trends, NDR reason distribution, language reach, and exact AI token spend."
+  },
+  simulator: {
+    title: "Customer Chat Simulator",
+    subtitle: "Dual Gemini routing & Java policy gates with text-only privacy mode."
+  },
+  demo: {
+    title: "Admin Demo Panel",
+    subtitle: "Create live sandbox NDR Shipments for end-to-end evaluation."
+  }
+};
 
 export default function HomePage() {
   const [token, setToken] = useState("");
@@ -26,6 +56,7 @@ export default function HomePage() {
 
   const [analytics, setAnalytics] = useState(null);
   const [shipments, setShipments] = useState([]);
+  const [queueSnapshot, setQueueSnapshot] = useState(null);
   const [filters, setFilters] = useState({
     brand: "",
     reason: "",
@@ -34,6 +65,7 @@ export default function HomePage() {
     date: ""
   });
   const [selectedAwb, setSelectedAwb] = useState("");
+  const [showDetailView, setShowDetailView] = useState(false);
   const [detail, setDetail] = useState(null);
   const [manualReply, setManualReply] = useState("");
   const [toast, setToast] = useState("");
@@ -74,6 +106,19 @@ export default function HomePage() {
     }
   }, [token]);
 
+  // Lightweight 5s queue refresh on Overview tab
+  useEffect(() => {
+    if (!token || activeTab !== "dashboard") return;
+    const interval = setInterval(() => {
+      apiFetch("/v1/ops/queue", { headers: getAuthHeaders(token) })
+        .then((q) => {
+          if (q) setQueueSnapshot(q);
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [token, activeTab]);
+
   function notify(msg) {
     setToast(msg);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -111,14 +156,18 @@ export default function HomePage() {
       Object.entries(currentFilters).forEach(([k, v]) => {
         if (v) qs.set(k, v);
       });
-      const [a, s] = await Promise.all([
+      const [a, s, q] = await Promise.all([
         apiFetch("/v1/ops/analytics", { headers: getAuthHeaders(token) }),
         apiFetch(`/v1/ops/shipments?${qs.toString()}`, {
           headers: getAuthHeaders(token)
-        })
+        }),
+        apiFetch("/v1/ops/queue", { headers: getAuthHeaders(token) }).catch(
+          () => null
+        )
       ]);
       setAnalytics(a);
       setShipments(s || []);
+      if (q) setQueueSnapshot(q);
       if (!simAwb && s?.length) {
         setSimAwb(s[0].awb);
       }
@@ -134,9 +183,13 @@ export default function HomePage() {
     }
   }
 
-  async function openShipment(awb) {
+  async function openShipment(awb, switchToDetail = false) {
     setSelectedAwb(awb);
     setSimAwb(awb);
+    if (switchToDetail) {
+      setActiveTab("shipments");
+      setShowDetailView(true);
+    }
     try {
       const d = await apiFetch(`/v1/ops/shipments/${awb}`, {
         headers: getAuthHeaders(token)
@@ -157,7 +210,7 @@ export default function HomePage() {
       await openShipment(conv.awb);
       notify(
         !conv.humanTakeover
-          ? "Human takeover enabled (bot paused)"
+          ? "Human Takeover enabled (bot paused)"
           : "Bot resumed"
       );
     } catch (err) {
@@ -189,7 +242,7 @@ export default function HomePage() {
       });
       await openShipment(conv.awb);
       await refreshOps();
-      notify("SLA timer stepped");
+      notify("SLA reminder stepped");
     } catch (err) {
       notify(err.message);
     }
@@ -246,9 +299,18 @@ export default function HomePage() {
 
   function handleSelectTab(tabId) {
     setActiveTab(tabId);
+    if (tabId !== "shipments") {
+      setShowDetailView(false);
+    }
     if (tabId === "simulator" && simAwb) {
       loadSimChat(simAwb);
     }
+  }
+
+  function handleOpenInSimulator(awb) {
+    setSimAwb(awb);
+    setActiveTab("simulator");
+    loadSimChat(awb);
   }
 
   if (!token) {
@@ -265,110 +327,126 @@ export default function HomePage() {
     );
   }
 
-  return (
-    <div className="min-h-screen bg-slate-50">
-      <HeaderNav
-        activeTab={activeTab}
-        onSelectTab={handleSelectTab}
-        onLogout={logout}
-      />
+  if (activeTab === "simulator") {
+    return (
+      <>
+        {toast && (
+          <div
+            role="status"
+            className="fixed bottom-4 right-4 z-50 rounded-lg border border-zinc-200 bg-zinc-950 px-4 py-2.5 text-xs font-medium text-white"
+          >
+            {toast}
+          </div>
+        )}
+        <CustomerSimulator
+          awb={simAwb}
+          shipments={shipments}
+          simState={simState}
+          simInput={simInput}
+          showAddrForm={showAddrForm}
+          addrForm={addrForm}
+          onAwbChange={setSimAwb}
+          onLoadChat={loadSimChat}
+          onSimInputChange={setSimInput}
+          onToggleAddrForm={setShowAddrForm}
+          onAddrFormChange={setAddrForm}
+          onSendTurn={sendSimTurn}
+          onBackToOps={() => handleSelectTab("dashboard")}
+          onInspectInOps={(awb) => openShipment(awb, true)}
+        />
+      </>
+    );
+  }
 
+  const meta = VIEW_META[activeTab] || VIEW_META.dashboard;
+
+  return (
+    <OpsShell
+      activeTab={activeTab}
+      onSelectTab={handleSelectTab}
+      onLogout={logout}
+      title={meta.title}
+      subtitle={meta.subtitle}
+      actions={
+        <>
+          <Button variant="secondary" size="sm" onClick={() => refreshOps()}>
+            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+            Refresh
+          </Button>
+          {activeTab === "dashboard" && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => handleSelectTab("simulator")}
+            >
+              Launch Simulator
+              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          )}
+        </>
+      }
+    >
       {toast && (
         <div
           role="status"
-          className="fixed bottom-4 right-4 z-50 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-elevated"
+          className="fixed bottom-4 right-4 z-50 rounded-lg border border-zinc-200 bg-zinc-950 px-4 py-2.5 text-xs font-medium text-white"
         >
           {toast}
         </div>
       )}
 
-      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
-        {activeTab === "dashboard" && (
-          <DashboardView analytics={analytics} onNavigate={handleSelectTab} />
-        )}
+      {activeTab === "dashboard" && (
+        <DashboardView
+          analytics={analytics}
+          shipments={shipments}
+          queueSnapshot={queueSnapshot}
+          onNavigate={handleSelectTab}
+          onOpenShipment={(awb) => openShipment(awb, true)}
+        />
+      )}
 
-        {activeTab === "analytics" && <AnalyticsView analytics={analytics} />}
+      {activeTab === "live" && (
+        <LiveAgentView
+          token={token}
+          initialSnapshot={queueSnapshot}
+          onSnapshotUpdate={setQueueSnapshot}
+          onNotify={notify}
+        />
+      )}
 
-        {activeTab === "shipments" && (
-          <div className="space-y-4">
-            <div>
-              <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-                Shipments &amp; Conversations
-              </h1>
-              <p className="mt-1 text-sm text-slate-600">
-                Filter active NDR shipments and inspect masked messages, AI decisions, token spend, and Human Takeover.
-              </p>
-            </div>
-            <div className="grid gap-5 lg:grid-cols-12">
-              <div className="lg:col-span-7">
-                <ShipmentsTable
-                  shipments={shipments}
-                  filters={filters}
-                  selectedAwb={selectedAwb}
-                  onFiltersChange={setFilters}
-                  onApplyFilters={refreshOps}
-                  onSelectShipment={openShipment}
-                  onOpenDemo={() => handleSelectTab("demo")}
-                />
-              </div>
-              <div className="lg:col-span-5">
-                <ConversationView
-                  detail={detail}
-                  manualReply={manualReply}
-                  onManualReplyChange={setManualReply}
-                  onSendOperatorReply={sendOperatorReply}
-                  onToggleTakeover={toggleTakeover}
-                  onStepSla={stepSla}
-                />
-              </div>
-            </div>
-          </div>
-        )}
+      {activeTab === "analytics" && <AnalyticsView analytics={analytics} />}
 
-        {activeTab === "simulator" && (
-          <div className="space-y-4">
-            <div className="mx-auto max-w-lg">
-              <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-                Customer Chat Simulator
-              </h1>
-              <p className="mt-1 text-sm text-slate-600">
-                Light-mode text-only WhatsApp simulator with pincode verification and zero &ldquo;Talk to human&rdquo; button.
-              </p>
-            </div>
-            <CustomerSimulator
-              awb={simAwb}
-              simState={simState}
-              simInput={simInput}
-              showAddrForm={showAddrForm}
-              addrForm={addrForm}
-              onAwbChange={setSimAwb}
-              onLoadChat={loadSimChat}
-              onSimInputChange={setSimInput}
-              onToggleAddrForm={setShowAddrForm}
-              onAddrFormChange={setAddrForm}
-              onSendTurn={sendSimTurn}
-            />
-          </div>
-        )}
+      {activeTab === "shipments" &&
+        (showDetailView ? (
+          <ConversationView
+            detail={detail}
+            manualReply={manualReply}
+            onManualReplyChange={setManualReply}
+            onSendOperatorReply={sendOperatorReply}
+            onToggleTakeover={toggleTakeover}
+            onStepSla={stepSla}
+            onBack={() => setShowDetailView(false)}
+            onOpenInSimulator={handleOpenInSimulator}
+          />
+        ) : (
+          <ShipmentsTable
+            shipments={shipments}
+            filters={filters}
+            selectedAwb={selectedAwb}
+            onFiltersChange={setFilters}
+            onApplyFilters={refreshOps}
+            onSelectShipment={(awb) => openShipment(awb, true)}
+            onOpenDemo={() => handleSelectTab("demo")}
+          />
+        ))}
 
-        {activeTab === "demo" && (
-          <div className="space-y-4">
-            <div className="mx-auto max-w-xl">
-              <h1 className="text-xl font-semibold tracking-tight text-slate-900">
-                Admin Demo Panel
-              </h1>
-              <p className="mt-1 text-sm text-slate-600">
-                Create live sandbox NDR shipments for end-to-end hackathon evaluation.
-              </p>
-            </div>
-            <AdminDemoPanel
-              demoForm={demoForm}
-              onChange={setDemoForm}
-              onSubmit={triggerDemoNdr}
-            />
-          </div>
-        )}
-      </main>
-    </div>
+      {activeTab === "demo" && (
+        <AdminDemoPanel
+          demoForm={demoForm}
+          onChange={setDemoForm}
+          onSubmit={triggerDemoNdr}
+        />
+      )}
+    </OpsShell>
   );
 }

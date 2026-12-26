@@ -203,14 +203,23 @@ public class InboundTurnOrchestrator {
             return handleAddressFormSubmission(shipment, conv, request.addressForm(), replyLang);
         }
 
-        // (5) PII redaction before persistence & AI
+        // (5) PII redaction; build bounded redacted history BEFORE persisting current turn so prompts never duplicate it
         String redactedText = pii.redactForAiAndLogs(rawText);
+        String recentHistory = buildRecentRedactedHistory(conv.getId());
         saveMessage(conv, "INBOUND", "CUSTOMER", "TEXT", redactedText, null, null, null);
         redis.cacheRecentRedactedTurns(shipment.getAwb(), redactedText);
 
-        // (6) System One classification on redacted text
+        // (6) Build shared context metadata ONCE per turn for both System One and System Two
+        String pending = conv.getPendingAction() == null ? "NONE" : conv.getPendingAction();
+        String sharedContext = "status=" + conv.getStatus().name()
+                + ", pending_action=" + pending
+                + ", reason=" + shipment.getReasonCode()
+                + ", attempt=" + shipment.getAttemptNo();
+
+        // System One classification on redacted text + shared bounded history
         int aiCalls = 0;
-        DecisionResult decision = decisionService.classify(conv.getId(), shipment.getAwb(), redactedText, conv.getStatus().name());
+        DecisionResult decision = decisionService.classify(
+                conv.getId(), shipment.getAwb(), redactedText, conv.getStatus().name(), sharedContext, recentHistory);
         aiCalls++;
         conv.setLastAiClassification(decision.intent().name());
         conv.setLastAiConfidence(BigDecimal.valueOf(decision.confidence()));
@@ -303,7 +312,7 @@ public class InboundTurnOrchestrator {
         if (decision.intent() == Intent.PREPAID_SWITCH) {
             conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
             conv.setPendingAction(PendingAction.PREPAID_SWITCH.name());
-            conv.setPendingActionPayload(writeJson(Map.of("payment_mode", "prepaid")));
+            conv.setPendingActionPayload(writeJson(Map.of("mode", "prepaid")));
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
             String prompt = "Please confirm: switch shipment " + shipment.getAwb() + " from COD to prepaid payment mode? Reply YES to confirm.";
@@ -311,6 +320,23 @@ public class InboundTurnOrchestrator {
                     props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "CONFIRM_PREPAID", aiCalls, replyLang, true, PendingAction.PREPAID_SWITCH.name());
+        }
+
+        // Free-text address update intent -> guide customer to structured form so pincode is verified first
+        if (decision.intent() == Intent.ADDRESS_UPDATE) {
+            conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
+            conv.setUpdatedAt(Instant.now());
+            conversationRepo.save(conv);
+            String prompt = switch (replyLang) {
+                case "hi" -> "धन्यवाद! पता अपडेट करने के लिए कृपया 'Update Address' फॉर्म में घर/फ्लैट नंबर, लैंडमार्क, शहर और 6-अंकों का पिनकोड भरें ताकि हम पहले सेवा उपलब्धता जांच सकें।";
+                case "ta" -> "நன்றி! முகவரியை புதுப்பிக்க 'Update Address' படிவத்தில் வீடு/பிளாட் எண், அடையாளம், நகரம் மற்றும் 6 இலக்க பின்கோடை உள்ளிடவும்; முதலில் சேவையைச் சரிபார்ப்போம்.";
+                case "hinglish" -> "Shukriya! Address update karne ke liye kripya 'Update Address' form mein house/flat number, landmark, city aur 6-digit pincode submit karein taaki hum pehle serviceability check kar sakein.";
+                default -> "Thank you! To update your address safely, please submit your house/flat number, landmark, city, and 6-digit pincode using the Update Address form so we can check pincode serviceability first.";
+            };
+            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_ADDRESS_DETAILS_PROMPT",
+                    props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
+            return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
+                    prompt, "ADDRESS_UPDATE_DETAILS", aiCalls, replyLang, false, null);
         }
 
         // Reattempt intent -> validate IST date (today..+3d, no Sunday) and slot before asking confirmation
@@ -341,18 +367,29 @@ public class InboundTurnOrchestrator {
             }
         }
 
-        // (9) System Two reply when templates do not suffice (strictly on redacted text!)
+        // (9) Gate System Two behind System One needs_generative_reply probability
         conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
         conv.setUpdatedAt(Instant.now());
         conversationRepo.save(conv);
-        String aiReply = conversationService.generateReply(
-                conv.getId(), shipment.getAwb(), replyLang, redactedText,
-                "reason=" + shipment.getReasonCode() + ", attempt=" + shipment.getAttemptNo());
-        aiCalls++;
-        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", aiReply, null,
-                props.getAi().getGenerativeModel(), BigDecimal.valueOf(decision.confidence()));
+
+        String fallbackOrAiReply;
+        String tplKey = null;
+        String modelUsed = props.getAi().getDecisionModel();
+        if (decision.shouldInvokeGenerativeReply(props.getAi().getGenerativeReplyThreshold())) {
+            fallbackOrAiReply = conversationService.generateReply(
+                    conv.getId(), shipment.getAwb(), replyLang, redactedText,
+                    sharedContext + ", intent=" + decision.intent().name(),
+                    recentHistory);
+            aiCalls++;
+            modelUsed = props.getAi().getGenerativeModel();
+        } else {
+            fallbackOrAiReply = templates.clarificationFallback(replyLang);
+            tplKey = "TPL_CLARIFICATION_FALLBACK";
+        }
+        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", fallbackOrAiReply, tplKey,
+                modelUsed, BigDecimal.valueOf(decision.confidence()));
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
-                aiReply, decision.intent().name(), aiCalls, replyLang, false, null);
+                fallbackOrAiReply, decision.intent().name(), aiCalls, replyLang, false, null);
     }
 
     private TurnResponse handleAddressFormSubmission(Shipment shipment, Conversation conv, AddressForm form, String lang) {
@@ -435,6 +472,7 @@ public class InboundTurnOrchestrator {
         TmsActionResult result;
         String outcomeLabel;
         String confirmMsg;
+        String extraAuditNote = "";
 
         switch (action) {
             case REATTEMPT -> {
@@ -452,11 +490,22 @@ public class InboundTurnOrchestrator {
             }
             case PREPAID_SWITCH -> {
                 result = tmsClient.changePaymentMode(shipment.getAwb(), new PaymentModeRequest("prepaid"), key);
+                outcomeLabel = "RESCUED_PREPAID_SWITCH";
                 if (result.success()) {
                     shipment.setPaymentMode("PREPAID");
+                    String paymentUrl = TmsClient.extractPaymentUrl(result.body());
+                    boolean timedOut = false;
+                    if (paymentUrl == null) {
+                        paymentUrl = waitForPaymentUrl(shipment.getAwb());
+                        timedOut = (paymentUrl == null);
+                    }
+                    confirmMsg = (paymentUrl != null)
+                            ? templates.prepaidConfirmedWithLink(shipment.getAwb(), paymentUrl, lang)
+                            : templates.prepaidConfirmedPendingLink(shipment.getAwb(), lang);
+                    extraAuditNote = " paymentUrlObtained=" + (paymentUrl != null) + " paymentUrlTimedOut=" + timedOut;
+                } else {
+                    confirmMsg = "";
                 }
-                outcomeLabel = "RESCUED_PREPAID_SWITCH";
-                confirmMsg = "Confirmed! Shipment " + shipment.getAwb() + " has been switched to prepaid payment mode.";
             }
             case RTO -> {
                 result = tmsClient.triggerRto(shipment.getAwb(), new RtoRequest(data.getOrDefault("reason", "CUSTOMER_REFUSED"), "Customer confirmed"), key);
@@ -492,7 +541,7 @@ public class InboundTurnOrchestrator {
         String route = result.success() ? outcomeLabel : "ACTION_FAILED";
         String tplKey = result.success() ? "TPL_ACTION_DONE" : "TPL_ACTION_FAILED";
         recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "TMS_ACTION_" + action.name(), "TMS_CLIENT",
-                "Action " + action.name() + " key=" + key + " success=" + result.success() + " status=" + result.statusCode());
+                "Action " + action.name() + " key=" + key + " success=" + result.success() + " status=" + result.statusCode() + extraAuditNote);
         saveMessage(conv, "OUTBOUND", "BOT", "TEXT", replyMsg, tplKey, null, null);
 
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
@@ -580,6 +629,55 @@ public class InboundTurnOrchestrator {
             case "hinglish" -> "Please confirm: kya aap is shipment ko return (RTO) karna chahte hain? Confirm karne ke liye YES reply karein.";
             default -> enDefault + " Reply YES to confirm.";
         };
+    }
+
+    private String buildRecentRedactedHistory(Long conversationId) {
+        List<Message> recentDesc = messageRepo.findTop12ByConversationIdOrderByCreatedAtDesc(conversationId);
+        if (recentDesc == null || recentDesc.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = recentDesc.size() - 1; i >= 0; i--) {
+            Message m = recentDesc.get(i);
+            String body = m.getBodyMasked() == null ? "" : m.getBodyMasked().replace('\n', ' ').trim();
+            if (!body.isBlank()) {
+                sb.append(m.getSenderType()).append(": ").append(body).append('\n');
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    private String waitForPaymentUrl(String awb) {
+        long timeoutMs = Math.max(0L, props.getTms().getPaymentUrlWaitTimeoutMs());
+        if (timeoutMs == 0L) {
+            return null;
+        }
+        long intervalMs = Math.max(25L, props.getTms().getPaymentUrlPollIntervalMs());
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline && !Thread.currentThread().isInterrupted()) {
+            try {
+                var shipOpt = tmsClient.getShipment(awb);
+                if (shipOpt.isPresent()) {
+                    String url = shipOpt.get().paymentUrl();
+                    if (url != null && !url.isBlank()) {
+                        return url.trim();
+                    }
+                }
+            } catch (Exception ignored) {
+                // Keep polling until wait budget expires
+            }
+            long remaining = deadline - System.currentTimeMillis();
+            if (remaining <= 0) {
+                break;
+            }
+            try {
+                Thread.sleep(Math.min(intervalMs, remaining));
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }
+        return null;
     }
 
     private String writeJson(Map<String, String> map) {

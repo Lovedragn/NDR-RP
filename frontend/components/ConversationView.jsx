@@ -1,7 +1,21 @@
 "use client";
 
-import { Clock, UserCheck } from "lucide-react";
+import {
+  ArrowLeft,
+  Clock,
+  MessageSquareText,
+  Send,
+  UserCheck
+} from "lucide-react";
 import StatusBadge from "./StatusBadge";
+import { Button, StatusPill } from "./ui";
+
+const LANG_LABELS = {
+  en: "English",
+  hi: "हिन्दी",
+  hinglish: "Hinglish",
+  ta: "தமிழ்"
+};
 
 export default function ConversationView({
   detail,
@@ -9,178 +23,319 @@ export default function ConversationView({
   onManualReplyChange,
   onSendOperatorReply,
   onToggleTakeover,
-  onStepSla
+  onStepSla,
+  onBack,
+  onOpenInSimulator
 }) {
   if (!detail) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center text-xs text-slate-500">
-        Select a shipment to inspect masked messages, AI classification, pending action, token costs, timeline, and Human Takeover controls.
+      <div className="space-y-4">
+        {onBack && (
+          <Button size="sm" variant="secondary" onClick={onBack}>
+            <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            Back to Shipments
+          </Button>
+        )}
+        <div className="rounded-md border border-dashed border-zinc-200 bg-white px-6 py-14 text-center text-xs text-zinc-600">
+          Select a Shipment to inspect masked messages, AI classification, pending action, token costs, timeline, and Human Takeover controls.
+        </div>
       </div>
     );
   }
 
   const conv = detail.activeConversation;
+  const shipment = detail.shipment;
+  const langLabel =
+    LANG_LABELS[shipment.preferredLanguage] ||
+    (shipment.preferredLanguage || "—").toUpperCase();
 
   return (
-    <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h3 className="tabular font-mono text-sm font-semibold text-slate-900">
-              {detail.shipment.awb}
-            </h3>
-            <StatusBadge status={detail.shipment.status} />
-          </div>
-          <p className="tabular mt-1 text-xs text-slate-500">
-            {detail.shipment.brandName} · {detail.shipment.customerPhoneMasked} · Cost:{" "}
-            <span className="font-mono font-medium text-slate-700">
-              ${Number(detail.totalAiCostUsd || 0).toFixed(6)}
-            </span>
-          </p>
-        </div>
-
-        {conv && (
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onStepSla(conv)}
-              className="focus-ring inline-flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 transition hover:bg-amber-100"
+    <div className="space-y-6">
+      {/* Detail header bar matching /ops/conversations/[id] */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 bg-white px-5 py-4">
+        <div className="flex min-w-0 items-center gap-3">
+          {onBack && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={onBack}
+              className="shrink-0"
             >
-              <Clock className="h-3 w-3" />
-              Step SLA
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleTakeover(conv)}
-              className={`focus-ring inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
-                conv.humanTakeover
-                  ? "bg-amber-600 text-white hover:bg-amber-700"
-                  : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+              Back
+            </Button>
+          )}
+          <div className="min-w-0">
+            <h2 className="font-mono-data truncate text-base font-semibold tracking-tight text-zinc-950">
+              {shipment.awb}{" "}
+              <span className="font-sans font-normal text-zinc-400">·</span>{" "}
+              <span className="font-sans">{shipment.brandName}</span>
+            </h2>
+            <p className="truncate text-xs text-zinc-500">
+              {shipment.reasonCode} · Attempt {shipment.attemptNo} ·{" "}
+              {shipment.customerPhoneMasked}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenInSimulator && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => onOpenInSimulator(shipment.awb)}
             >
-              <UserCheck className="h-3 w-3" />
-              {conv.humanTakeover ? "Takeover ON" : "Human Takeover"}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* AI classification badge & state */}
-      {conv?.lastAiClassification && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-medium text-indigo-800">
-            AI: {conv.lastAiClassification}
-          </span>
-          <span className="text-slate-500">State: {conv.status}</span>
-        </div>
-      )}
-
-      {/* Masked messages */}
-      <div className="max-h-64 space-y-2 overflow-y-auto rounded-lg border border-slate-100 bg-slate-50 p-3">
-        {(detail.messages || []).map((m) => (
-          <div
-            key={m.id}
-            className={`rounded-lg px-3 py-2 text-xs ${
-              m.direction === "INBOUND"
-                ? "mr-6 border border-slate-200 bg-white text-slate-900"
-                : m.senderType === "OPERATOR"
-                ? "ml-6 border border-amber-200 bg-amber-50 text-amber-950"
-                : "ml-6 border border-emerald-200 bg-emerald-50 text-emerald-950"
-            }`}
-          >
-            <div className="mb-0.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-              {m.senderType}
-            </div>
-            <div className="whitespace-pre-wrap leading-relaxed">{m.bodyMasked}</div>
-          </div>
-        ))}
-        {(detail.messages || []).length === 0 && (
-          <div className="py-6 text-center text-xs text-slate-500">
-            No messages logged yet.
-          </div>
-        )}
-      </div>
-
-      {/* Operator reply */}
-      {conv && !detail.shipment.optedOut && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            onSendOperatorReply(conv);
-          }}
-          className="flex gap-2"
-        >
-          <input
-            aria-label="Manual operator reply"
-            placeholder="Manual operator reply..."
-            value={manualReply}
-            onChange={(e) => onManualReplyChange(e.target.value)}
-            className="focus-ring flex-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400"
-          />
-          <button
-            type="submit"
-            className="focus-ring rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-amber-700"
-          >
-            Send
-          </button>
-        </form>
-      )}
-
-      {/* Pending action */}
-      {conv?.pendingAction && (
-        <div className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900">
-          <span className="font-semibold">Pending Action:</span>{" "}
-          <span className="font-mono text-[11px]">{conv.pendingAction}</span>
-        </div>
-      )}
-
-      {/* Per-call AI token cost breakdown */}
-      {detail.aiUsage?.length > 0 && (
-        <div>
-          <h4 className="mb-1.5 text-[11px] font-semibold text-slate-600">
-            AI Token Calls
-          </h4>
-          <div className="max-h-28 space-y-1 overflow-y-auto text-[11px]">
-            {detail.aiUsage.map((u) => (
-              <div
-                key={u.id}
-                className="tabular flex items-center justify-between gap-2 rounded-md border border-slate-100 bg-slate-50 px-2.5 py-1.5 font-mono text-slate-700"
+              <MessageSquareText className="h-3.5 w-3.5" aria-hidden="true" />
+              Open in simulator
+            </Button>
+          )}
+          {conv && (
+            <>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => onStepSla(conv)}
               >
-                <span className="truncate">
-                  {u.modelName} ({u.totalTokens} tok{u.fallbackMode ? ", offline" : ""})
-                </span>
-                <span className="shrink-0 font-medium text-slate-900">
-                  ${Number(u.costUsd || 0).toFixed(8)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Timeline */}
-      <div>
-        <h4 className="mb-1.5 text-[11px] font-semibold text-slate-600">
-          Timeline
-        </h4>
-        <div className="max-h-40 space-y-1.5 overflow-y-auto text-[11px]">
-          {(detail.events || []).map((ev) => (
-            <div
-              key={ev.id}
-              className="rounded-md border border-slate-100 bg-slate-50 px-2.5 py-1.5 text-slate-700"
-            >
-              <span className="font-mono font-semibold text-slate-900">
-                {ev.eventType}
-              </span>{" "}
-              <span className="text-slate-400">·</span> {ev.summary}
-            </div>
-          ))}
-          {(detail.events || []).length === 0 && (
-            <div className="text-slate-500">No timeline events recorded.</div>
+                <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                Step SLA
+              </Button>
+              <Button
+                size="sm"
+                variant={conv.humanTakeover ? "primary" : "danger"}
+                onClick={() => onToggleTakeover(conv)}
+              >
+                <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                {conv.humanTakeover ? "Resume AI" : "Human Takeover"}
+              </Button>
+            </>
           )}
         </div>
       </div>
+
+      {/* 2-column layout (~2:1 split) */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left: Conversation Transcript */}
+        <section className="flex flex-col overflow-hidden rounded-md border border-zinc-200 bg-white lg:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-5 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge status={shipment.status} />
+              <StatusPill className="border-zinc-200 bg-white text-zinc-700">
+                {langLabel}
+              </StatusPill>
+              {conv?.humanTakeover && (
+                <StatusPill className="border-amber-300 bg-amber-50 text-amber-800">
+                  AI paused
+                </StatusPill>
+              )}
+            </div>
+            <span className="tabular-nums text-xs text-zinc-500">
+              Reminders sent: {conv?.slaReminderCount ?? 0}
+            </span>
+          </div>
+
+          <div className="min-h-[340px] max-h-[520px] flex-1 space-y-3 overflow-y-auto p-5">
+            {(detail.messages || []).map((m) => {
+              const isCustomer = m.direction === "INBOUND";
+              return (
+                <div
+                  key={m.id}
+                  className={`max-w-[82%] rounded-md border px-4 py-3 text-xs ${
+                    isCustomer
+                      ? "mr-auto border-zinc-200 bg-white text-zinc-950"
+                      : m.senderType === "OPERATOR"
+                      ? "ml-auto border-amber-300 bg-amber-50/40 text-zinc-950"
+                      : "ml-auto border-zinc-200 bg-zinc-50 text-zinc-950"
+                  }`}
+                >
+                  <div className="mb-1 text-[10px] font-medium uppercase tracking-wider text-zinc-500">
+                    {isCustomer
+                      ? "Customer"
+                      : m.senderType === "OPERATOR"
+                      ? "Operator"
+                      : "AI Agent"}
+                  </div>
+                  <div className="whitespace-pre-wrap leading-relaxed">
+                    {m.bodyMasked}
+                  </div>
+                </div>
+              );
+            })}
+            {(detail.messages || []).length === 0 && (
+              <div className="py-16 text-center text-xs text-zinc-500">
+                No messages logged yet.
+              </div>
+            )}
+          </div>
+
+          {conv && !shipment.optedOut && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSendOperatorReply(conv);
+              }}
+              className="flex items-center gap-2 border-t border-zinc-200 bg-white p-4"
+            >
+              <input
+                aria-label="Manual operator reply"
+                placeholder="Send manual ops agent reply..."
+                value={manualReply}
+                onChange={(e) => onManualReplyChange(e.target.value)}
+                className="h-9 flex-1 rounded-md border border-zinc-200 bg-white px-3 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
+              />
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                disabled={!manualReply.trim()}
+                className="h-9 px-4"
+              >
+                <Send className="h-3.5 w-3.5" aria-hidden="true" />
+                Send
+              </Button>
+            </form>
+          )}
+        </section>
+
+        {/* Right: 3 stacked cards */}
+        <div className="space-y-6 lg:col-span-4">
+          {/* Card 1: AI classification & cost */}
+          <section className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+            <div className="border-b border-zinc-200 px-5 py-3.5">
+              <h3 className="text-sm font-semibold text-zinc-950">
+                AI classification &amp; cost
+              </h3>
+            </div>
+            <div className="space-y-3 p-5 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                  <p className="text-[11px] text-zinc-500">Classification</p>
+                  <p className="mt-1 font-medium text-zinc-950">
+                    {conv?.lastAiClassification || "—"}
+                  </p>
+                </div>
+                <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                  <p className="text-[11px] text-zinc-500">Conversation state</p>
+                  <p className="mt-1 font-medium text-zinc-950">
+                    {conv?.status || "—"}
+                  </p>
+                </div>
+              </div>
+
+              {conv?.pendingAction && (
+                <div className="rounded-md border border-zinc-200 bg-white p-3">
+                  <p className="text-[11px] text-zinc-500">Pending action</p>
+                  <p className="mt-1 font-mono-data text-[11px] text-zinc-900">
+                    {conv.pendingAction}
+                  </p>
+                </div>
+              )}
+
+              {detail.aiUsage?.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                    AI token calls (ADR 0003)
+                  </p>
+                  <div className="max-h-32 divide-y divide-zinc-200 overflow-y-auto rounded-md border border-zinc-200 text-[11px]">
+                    {detail.aiUsage.map((u) => (
+                      <div
+                        key={u.id}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 tabular-nums text-zinc-800"
+                      >
+                        <span className="truncate">
+                          {u.modelName} ({u.totalTokens} tok
+                          {u.fallbackMode ? ", offline" : ""})
+                        </span>
+                        <span className="font-mono-data shrink-0 font-medium text-zinc-950">
+                          ${Number(u.costUsd || 0).toFixed(8)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* Card 2: Shipment details */}
+          <section className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+            <div className="border-b border-zinc-200 px-5 py-3.5">
+              <h3 className="text-sm font-semibold text-zinc-950">
+                Shipment details
+              </h3>
+            </div>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-3 p-5 text-xs">
+              <DetailItem label="AWB" value={shipment.awb} mono />
+              <DetailItem label="Brand" value={shipment.brandName} />
+              <DetailItem label="Reason" value={shipment.reasonCode} />
+              <DetailItem
+                label="Attempt"
+                value={String(shipment.attemptNo ?? "—")}
+                mono
+              />
+              <DetailItem
+                label="Phone (masked)"
+                value={shipment.customerPhoneMasked}
+                mono
+              />
+              <DetailItem label="Language" value={langLabel} />
+              <DetailItem label="Status" value={shipment.status} />
+              <DetailItem
+                label="Total AI Cost"
+                value={`$${Number(detail.totalAiCostUsd || 0).toFixed(6)}`}
+                mono
+              />
+            </dl>
+          </section>
+
+          {/* Card 3: Audit timeline */}
+          <section className="overflow-hidden rounded-md border border-zinc-200 bg-white">
+            <div className="border-b border-zinc-200 px-5 py-3.5">
+              <h3 className="text-sm font-semibold text-zinc-950">
+                Audit timeline
+              </h3>
+            </div>
+            <div className="max-h-56 overflow-y-auto p-5">
+              {(detail.events || []).length > 0 ? (
+                <ul className="space-y-3">
+                  {detail.events.map((ev) => (
+                    <li key={ev.id} className="flex items-start gap-2.5 text-xs">
+                      <span
+                        className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-400"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <p className="font-medium text-zinc-950">
+                          {ev.eventType}
+                        </p>
+                        <p className="mt-0.5 text-zinc-600">{ev.summary}</p>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-xs text-zinc-500">
+                  No timeline events recorded.
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DetailItem({ label, value, mono = false }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[11px] text-zinc-500">{label}</dt>
+      <dd
+        className={`mt-0.5 truncate font-medium text-zinc-950 ${
+          mono ? "font-mono-data" : ""
+        }`}
+      >
+        {value || "—"}
+      </dd>
     </div>
   );
 }

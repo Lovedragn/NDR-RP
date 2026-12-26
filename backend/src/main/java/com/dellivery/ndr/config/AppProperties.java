@@ -9,6 +9,7 @@ public class AppProperties {
 
     private RedisProps redis = new RedisProps();
     private TmsProps tms = new TmsProps();
+    private QueueProps queue = new QueueProps();
     private NdrProps ndr = new NdrProps();
     private AdminProps admin = new AdminProps();
     private AiProps ai = new AiProps();
@@ -18,6 +19,8 @@ public class AppProperties {
     public void setRedis(RedisProps redis) { this.redis = redis; }
     public TmsProps getTms() { return tms; }
     public void setTms(TmsProps tms) { this.tms = tms; }
+    public QueueProps getQueue() { return queue; }
+    public void setQueue(QueueProps queue) { this.queue = queue; }
     public NdrProps getNdr() { return ndr; }
     public void setNdr(NdrProps ndr) { this.ndr = ndr; }
     public AdminProps getAdmin() { return admin; }
@@ -49,6 +52,8 @@ public class AppProperties {
         private int rateLimitPerMinute = 30;
         private int max5xxRetries = 3;
         private long retryInitialBackoffMs = 100;
+        private long paymentUrlWaitTimeoutMs = 10000;
+        private long paymentUrlPollIntervalMs = 500;
         private PollingProps polling = new PollingProps();
 
         public String getBaseUrl() { return baseUrl; }
@@ -61,6 +66,10 @@ public class AppProperties {
         public void setMax5xxRetries(int v) { this.max5xxRetries = v; }
         public long getRetryInitialBackoffMs() { return retryInitialBackoffMs; }
         public void setRetryInitialBackoffMs(long v) { this.retryInitialBackoffMs = v; }
+        public long getPaymentUrlWaitTimeoutMs() { return paymentUrlWaitTimeoutMs; }
+        public void setPaymentUrlWaitTimeoutMs(long v) { this.paymentUrlWaitTimeoutMs = v; }
+        public long getPaymentUrlPollIntervalMs() { return paymentUrlPollIntervalMs; }
+        public void setPaymentUrlPollIntervalMs(long v) { this.paymentUrlPollIntervalMs = v; }
         public PollingProps getPolling() { return polling; }
         public void setPolling(PollingProps polling) { this.polling = polling; }
     }
@@ -73,6 +82,22 @@ public class AppProperties {
         public void setEnabled(boolean enabled) { this.enabled = enabled; }
         public long getIntervalMs() { return intervalMs; }
         public void setIntervalMs(long intervalMs) { this.intervalMs = intervalMs; }
+    }
+
+    public static class QueueProps {
+        private int workerThreads = 2;
+        private boolean workersEnabled = true;
+        private long pollIntervalMs = 500;
+        private int maxRetries = 3;
+
+        public int getWorkerThreads() { return workerThreads; }
+        public void setWorkerThreads(int workerThreads) { this.workerThreads = workerThreads; }
+        public boolean isWorkersEnabled() { return workersEnabled; }
+        public void setWorkersEnabled(boolean workersEnabled) { this.workersEnabled = workersEnabled; }
+        public long getPollIntervalMs() { return pollIntervalMs; }
+        public void setPollIntervalMs(long pollIntervalMs) { this.pollIntervalMs = pollIntervalMs; }
+        public int getMaxRetries() { return maxRetries; }
+        public void setMaxRetries(int maxRetries) { this.maxRetries = maxRetries; }
     }
 
     public static class NdrProps {
@@ -128,6 +153,7 @@ public class AppProperties {
         private double decisionConfidenceThreshold = 0.85;
         private double optOutUncertainThreshold = 0.45;
         private double escalationConfidenceThreshold = 0.70;
+        private double generativeReplyThreshold = 0.50;
 
         public String getApiKey() { return apiKey; }
         public void setApiKey(String apiKey) { this.apiKey = apiKey; }
@@ -143,6 +169,8 @@ public class AppProperties {
         public void setOptOutUncertainThreshold(double v) { this.optOutUncertainThreshold = v; }
         public double getEscalationConfidenceThreshold() { return escalationConfidenceThreshold; }
         public void setEscalationConfidenceThreshold(double v) { this.escalationConfidenceThreshold = v; }
+        public double getGenerativeReplyThreshold() { return generativeReplyThreshold; }
+        public void setGenerativeReplyThreshold(double v) { this.generativeReplyThreshold = v; }
     }
 
     public static class PricingProps {
