@@ -13,3 +13,12 @@ frontend/out/
 # Python caches
 __pycache__/
 *.pyc
+
+# Local editor and agent tool files
+.vscode/
+.agents/
+
+# Graphify cache and build state
+graphify-out/cache/
+graphify-out/.graphify_*
+graphify-out/manifest.json
