@@ -248,12 +248,19 @@ public class GeminiDecisionService {
                 double conf = first.path("probability").asDouble(first.path("confidence").asDouble(0.0));
                 if (!choice.isBlank()) {
                     Intent intent = Intent.valueOf(choice.trim().toUpperCase(Locale.ROOT));
+                    double genReply = intent == Intent.UNKNOWN ? 0.75 : 0.0;
+                    for (JsonNode ans : answers) {
+                        if ("needs_generative_reply".equalsIgnoreCase(ans.path("id").asText(""))) {
+                            genReply = extractNoulProb(ans, genReply);
+                        }
+                    }
                     return new DecisionResult(
                             intent,
                             conf > 0 ? conf : 0.85,
                             intent == Intent.OPT_OUT_REQUEST ? (conf > 0 ? conf : 0.85) : 0.0,
                             intent == Intent.REFUSE_DELIVERY ? (conf > 0 ? conf : 0.85) : 0.0,
                             (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? (conf > 0 ? conf : 0.85) : 0.0,
+                            genReply,
                             false,
                             0,
                             0

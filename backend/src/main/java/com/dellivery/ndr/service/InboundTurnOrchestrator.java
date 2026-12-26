@@ -203,13 +203,13 @@ public class InboundTurnOrchestrator {
             return handleAddressFormSubmission(shipment, conv, request.addressForm(), replyLang);
         }
 
-        // (5) PII redaction before persistence & AI
+        // (5) PII redaction; build bounded redacted history BEFORE persisting current turn so prompts never duplicate it
         String redactedText = pii.redactForAiAndLogs(rawText);
+        String recentHistory = buildRecentRedactedHistory(conv.getId());
         saveMessage(conv, "INBOUND", "CUSTOMER", "TEXT", redactedText, null, null, null);
         redis.cacheRecentRedactedTurns(shipment.getAwb(), redactedText);
 
-        // (6) Build shared redacted conversation window ONCE per turn for both System One and System Two
-        String recentHistory = buildRecentRedactedHistory(conv.getId());
+        // (6) Build shared context metadata ONCE per turn for both System One and System Two
         String pending = conv.getPendingAction() == null ? "NONE" : conv.getPendingAction();
         String sharedContext = "status=" + conv.getStatus().name()
                 + ", pending_action=" + pending
@@ -375,7 +375,7 @@ public class InboundTurnOrchestrator {
         String fallbackOrAiReply;
         String tplKey = null;
         String modelUsed = props.getAi().getDecisionModel();
-        if (decision.generativeReplyProbability() >= props.getAi().getGenerativeReplyThreshold()) {
+        if (decision.shouldInvokeGenerativeReply(props.getAi().getGenerativeReplyThreshold())) {
             fallbackOrAiReply = conversationService.generateReply(
                     conv.getId(), shipment.getAwb(), replyLang, redactedText,
                     sharedContext + ", intent=" + decision.intent().name(),
@@ -493,7 +493,7 @@ public class InboundTurnOrchestrator {
                 outcomeLabel = "RESCUED_PREPAID_SWITCH";
                 if (result.success()) {
                     shipment.setPaymentMode("PREPAID");
-                    String paymentUrl = extractPaymentUrl(result.body());
+                    String paymentUrl = TmsClient.extractPaymentUrl(result.body());
                     boolean timedOut = false;
                     if (paymentUrl == null) {
                         paymentUrl = waitForPaymentUrl(shipment.getAwb());
@@ -504,7 +504,7 @@ public class InboundTurnOrchestrator {
                             : templates.prepaidConfirmedPendingLink(shipment.getAwb(), lang);
                     extraAuditNote = " paymentUrlObtained=" + (paymentUrl != null) + " paymentUrlTimedOut=" + timedOut;
                 } else {
-                    confirmMsg = templates.prepaidConfirmedPendingLink(shipment.getAwb(), lang);
+                    confirmMsg = "";
                 }
             }
             case RTO -> {
@@ -645,34 +645,6 @@ public class InboundTurnOrchestrator {
             }
         }
         return sb.toString().trim();
-    }
-
-    private String extractPaymentUrl(String jsonBody) {
-        if (jsonBody == null || jsonBody.isBlank()) {
-            return null;
-        }
-        try {
-            var root = objectMapper.readTree(jsonBody);
-            String[] keys = {"payment_url", "paymentUrl", "url", "payment_link"};
-            for (String k : keys) {
-                var val = root.path(k);
-                if (val.isTextual() && !val.asText().isBlank()) {
-                    return val.asText().trim();
-                }
-            }
-            var data = root.path("data");
-            if (data.isObject()) {
-                for (String k : keys) {
-                    var val = data.path(k);
-                    if (val.isTextual() && !val.asText().isBlank()) {
-                        return val.asText().trim();
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-            // Fall through to polling
-        }
-        return null;
     }
 
     private String waitForPaymentUrl(String awb) {
