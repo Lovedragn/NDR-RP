@@ -24,8 +24,27 @@ public final class DecisionModels {
             double optOutProbability,
             double refusalProbability,
             double escalationProbability,
+            double generativeReplyProbability,
             boolean fallbackMode,
             int sharedInputTokens,
             int questionTokens
-    ) {}
+    ) {
+        public DecisionResult(
+                Intent intent,
+                double confidence,
+                double optOutProbability,
+                double refusalProbability,
+                double escalationProbability,
+                boolean fallbackMode,
+                int sharedInputTokens,
+                int questionTokens
+        ) {
+            this(intent, confidence, optOutProbability, refusalProbability, escalationProbability,
+                    intent == Intent.UNKNOWN ? 0.75 : 0.0, fallbackMode, sharedInputTokens, questionTokens);
+        }
+
+        public boolean shouldInvokeGenerativeReply(double threshold) {
+            return generativeReplyProbability >= threshold;
+        }
+    }
 }

@@ -165,6 +165,35 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_conv ON ai_usage_logs(conversation_
 CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_awb ON ai_usage_logs(awb);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_model ON ai_usage_logs(model_name);
 
+CREATE TABLE IF NOT EXISTS ndr_queue (
+    id             BIGSERIAL PRIMARY KEY,
+    dedup_key      VARCHAR(255) NOT NULL UNIQUE,
+    source         VARCHAR(24) NOT NULL,
+    awb            VARCHAR(64) NOT NULL,
+    attempt_no     INTEGER NOT NULL DEFAULT 1,
+    reason_code    VARCHAR(64),
+    brand_code     VARCHAR(64),
+    payload_json   TEXT NOT NULL,
+    status         VARCHAR(24) NOT NULL DEFAULT 'QUEUED',
+    retry_count    INTEGER NOT NULL DEFAULT 0,
+    last_error     TEXT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    processed_at   TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS idx_ndr_queue_status_created ON ndr_queue(status, created_at);
+
+CREATE TABLE IF NOT EXISTS queue_control (
+    id                   INTEGER PRIMARY KEY,
+    auto_dispatch_paused BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO queue_control (id, auto_dispatch_paused)
+VALUES (1, FALSE)
+ON CONFLICT (id) DO NOTHING;
+
 -- Seed 10 real Dellivery TMS brands + DEFAULT
 INSERT INTO brand_configs (brand_code, brand_name, default_language, support_label) VALUES
     ('WAKEFIT', 'Wakefit', 'en', 'Wakefit Delivery Support'),

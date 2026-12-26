@@ -1,6 +1,7 @@
 "use client";
 
-import { ShieldCheck } from "lucide-react";
+import { ArrowRight, ShieldCheck } from "lucide-react";
+import { Button, ErrorBanner } from "./ui";
 
 export default function AdminLogin({
   email,
@@ -12,45 +13,49 @@ export default function AdminLogin({
   onSubmit
 }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-12">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-elevated">
-        <div className="mb-7 flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white">
-            <ShieldCheck className="h-5 w-5" />
+    <div className="flex min-h-screen items-center justify-center bg-white px-4 py-10 text-zinc-950">
+      <div className="w-full max-w-md overflow-hidden rounded-lg border border-zinc-200 bg-white">
+        <div className="border-b border-zinc-200 px-8 py-6">
+          <div className="inline-flex items-center gap-2.5">
+            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-zinc-950 text-white">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <span className="text-sm font-semibold tracking-tight text-zinc-950">
+              NDR-RP (Rescue Operations)
+            </span>
           </div>
-          <div>
-            <h1 className="text-lg font-bold tracking-tight text-slate-900">
-              Dellivery NDR Rescue
-            </h1>
-            <p className="text-xs text-slate-500">
-              Ops Console &amp; Customer Simulator
-            </p>
-          </div>
+
+          <h1 className="mt-5 text-xl font-semibold tracking-[-0.02em] text-zinc-950">
+            Sign in to Operations
+          </h1>
+          <p className="mt-1 text-sm text-zinc-600">
+            Manage NDR shipments, dual Gemini AI decisions, token spend, and Human Takeover.
+          </p>
         </div>
 
-        <form onSubmit={onSubmit} className="space-y-4">
+        <form onSubmit={onSubmit} className="space-y-4 px-8 py-6">
           <div>
             <label
               htmlFor="admin-email"
-              className="mb-1.5 block text-xs font-medium text-slate-700"
+              className="block text-xs font-medium text-zinc-800"
             >
-              Admin Email
+              Admin email
             </label>
             <input
               id="admin-email"
               type="email"
               value={email}
               onChange={(e) => onEmailChange(e.target.value)}
-              className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition"
               autoComplete="username"
               required
+              className="mt-1.5 h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
             />
           </div>
 
           <div>
             <label
               htmlFor="admin-password"
-              className="mb-1.5 block text-xs font-medium text-slate-700"
+              className="block text-xs font-medium text-zinc-800"
             >
               Password
             </label>
@@ -59,33 +64,31 @@ export default function AdminLogin({
               type="password"
               value={password}
               onChange={(e) => onPasswordChange(e.target.value)}
-              className="focus-ring w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 transition"
               autoComplete="current-password"
               required
+              className="mt-1.5 h-10 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
             />
           </div>
 
-          {error && (
-            <div
-              role="alert"
-              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
-            >
-              {error}
-            </div>
-          )}
+          <ErrorBanner message={error} />
 
-          <button
+          <Button
             type="submit"
+            variant="dark"
+            size="lg"
             disabled={loading}
-            className="focus-ring w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700 active:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full"
           >
             {loading ? "Signing in..." : "Sign in to Ops Console"}
-          </button>
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Button>
         </form>
 
-        <p className="mt-5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2.5 text-xs text-emerald-900">
-          Hackathon demo admin credentials are prefilled for immediate evaluation.
-        </p>
+        <div className="border-t border-zinc-200 px-8 py-4">
+          <p className="text-xs text-zinc-600">
+            Hackathon demo admin credentials are prefilled for immediate evaluation.
+          </p>
+        </div>
       </div>
     </div>
   );
