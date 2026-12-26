@@ -18,7 +18,6 @@ import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.DeliveryPolicyValidator;
-import com.dellivery.ndr.safety.LanguageResolverService;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.safety.StopDetectionService;
 import com.dellivery.ndr.safety.TemplateCatalogService;
@@ -72,7 +71,6 @@ class InboundTurnOrchestratorTest {
     @Autowired private DeliveryPolicyValidator policyValidator;
     @Autowired private StopDetectionService stopDetector;
     @Autowired private PiiProtectionService pii;
-    @Autowired private LanguageResolverService languageResolver;
     @Autowired private TemplateCatalogService templates;
     @Autowired private GeminiConversationService conversationService;
     @Autowired private RedisScratchpadService redis;
@@ -344,7 +342,7 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
-                stopDetector, pii, languageResolver, policyValidator, templates,
+                stopDetector, pii, policyValidator, templates,
                 mockedDecision, conversationService, tmsClient, redis, objectMapper, defaultProps
         );
 
@@ -379,7 +377,7 @@ class InboundTurnOrchestratorTest {
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
-                stopDetector, pii, languageResolver, policyValidator, templates,
+                stopDetector, pii, policyValidator, templates,
                 mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
         );
 
@@ -417,7 +415,7 @@ class InboundTurnOrchestratorTest {
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
-                stopDetector, pii, languageResolver, policyValidator, templates,
+                stopDetector, pii, policyValidator, templates,
                 mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
         );
 
@@ -441,7 +439,7 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService realDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
-                stopDetector, pii, languageResolver, policyValidator, templates,
+                stopDetector, pii, policyValidator, templates,
                 realDecision, conversationService, tmsClient, redis, objectMapper, customProps
         );
 
@@ -494,5 +492,57 @@ class InboundTurnOrchestratorTest {
         assertTrue(resp3.reply().toLowerCase().contains("confirmed"));
         List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awbTimeout);
         assertTrue(events.stream().anyMatch(e -> e.getSummary().contains("paymentUrlTimedOut=true")));
+    }
+
+    @Test
+    void staysLockedToPreferredLanguageWithoutRegexDetectionAndSwitchesOnlyWhenModelRequests() {
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                stopDetector, pii, policyValidator, templates,
+                mockedDecision, conversationService, tmsClient, redis, objectMapper, props
+        );
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+
+        // Hinglish marker words in inbound text must NOT switch language when model keeps current language
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.UNKNOWN, 0.50, 0.0, 0.0, 0.0, 0.0, false, 80, 15, null));
+        TurnResponse stayed = customOrchestrator.handleCustomerTurn(
+                new TurnRequest(awb, "TEXT", "kal subah bhej do haan ji", null));
+        assertEquals("en", stayed.language());
+        assertEquals("en", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
+
+        // When model returns a switched language (e.g. hinglish), conversation updates and persists it
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.ADDRESS_UPDATE, 0.90, 0.0, 0.0, 0.0, 0.0, false, 90, 18, "hinglish"));
+        TurnResponse switched = customOrchestrator.handleCustomerTurn(
+                new TurnRequest(awb, "TEXT", "please reply in hinglish, I need to change address", null));
+        assertEquals("hinglish", switched.language());
+        assertTrue(switched.reply().contains("Shukriya!"), switched.reply());
+        assertEquals("hinglish", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
+
+        // Subsequent turn with no switch stays in hinglish
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.UNKNOWN, 0.50, 0.0, 0.0, 0.0, 0.0, false, 90, 18, null));
+        TurnResponse persisted = customOrchestrator.handleCustomerTurn(
+                new TurnRequest(awb, "TEXT", "ok got it", null));
+        assertEquals("hinglish", persisted.language());
+    }
+
+    @Test
+    void ingestionDefaultsNullPreferredLanguageToEnglishAndKeepsHiTaEnDirectly() {
+        for (String lang : List.of("en", "hi", "ta")) {
+            String awb = uniqueAwb();
+            ingest(awb, lang, 1, "CUSTOMER_UNAVAILABLE");
+            assertEquals(lang, shipmentRepo.findByAwb(awb).orElseThrow().getPreferredLanguage());
+            assertEquals(lang, conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
+        }
+
+        String awbNull = uniqueAwb();
+        ingest(awbNull, null, 1, "CUSTOMER_UNAVAILABLE");
+        assertEquals("en", shipmentRepo.findByAwb(awbNull).orElseThrow().getPreferredLanguage());
+        assertEquals("en", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awbNull).orElseThrow().getLanguage());
     }
 }

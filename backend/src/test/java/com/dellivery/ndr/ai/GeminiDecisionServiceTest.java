@@ -122,4 +122,49 @@ class GeminiDecisionServiceTest {
         assertEquals(Intent.OPT_OUT_REQUEST, optOut.intent());
         assertEquals(0.0, optOut.generativeReplyProbability(), 1e-6);
     }
+
+    @Test
+    void parsesModelDrivenLanguageSwitchAndKeepReturnsNull() {
+        String switchJson = """
+                {
+                  "usage": { "totalInputTokens": 150 },
+                  "question_tokens": 30,
+                  "answers": {
+                    "intent": { "choice": "ADDRESS_UPDATE", "confidence": 0.90 },
+                    "opt_out": { "noul": 0.01 },
+                    "refusal": { "noul": 0.01 },
+                    "escalation": { "noul": 0.01 },
+                    "needs_generative_reply": { "noul": 0.10 },
+                    "language": { "choice": "hinglish" }
+                  }
+                }
+                """;
+        mockServer.expect(requestTo("https://gemini.test/v1beta/decisions"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.questions.language.type").value("choice"))
+                .andRespond(withSuccess(switchJson, MediaType.APPLICATION_JSON));
+
+        DecisionResult switched = service.classify(1L, "AWB-LANG", "please reply in hinglish", "WAITING_FOR_CUSTOMER");
+        assertEquals("hinglish", switched.replyLanguage());
+        mockServer.verify();
+
+        mockServer.reset();
+        String keepJson = """
+                {
+                  "usage": { "totalInputTokens": 150 },
+                  "question_tokens": 30,
+                  "answers": {
+                    "intent": { "choice": "UNKNOWN", "confidence": 0.50 },
+                    "language": { "choice": "keep" }
+                  }
+                }
+                """;
+        mockServer.expect(requestTo("https://gemini.test/v1beta/decisions"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(keepJson, MediaType.APPLICATION_JSON));
+
+        DecisionResult kept = service.classify(1L, "AWB-LANG", "kal subah", "WAITING_FOR_CUSTOMER");
+        assertEquals(null, kept.replyLanguage());
+        mockServer.verify();
+    }
 }

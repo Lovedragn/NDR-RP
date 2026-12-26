@@ -12,7 +12,6 @@ import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
-import com.dellivery.ndr.safety.LanguageResolverService;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.safety.TemplateCatalogService;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
@@ -33,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -53,7 +53,6 @@ class NdrIngestionServiceReasonCodeTest {
         BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
         RedisScratchpadService redis = mock(RedisScratchpadService.class);
         PiiProtectionService pii = new PiiProtectionService();
-        LanguageResolverService languageResolver = new LanguageResolverService();
         TemplateCatalogService templates = new TemplateCatalogService();
         TmsClient tmsClient = mock(TmsClient.class);
         AppProperties props = new AppProperties();
@@ -76,7 +75,7 @@ class NdrIngestionServiceReasonCodeTest {
 
         service = new NdrIngestionService(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo,
-                brandRepo, redis, pii, languageResolver, templates, tmsClient, props
+                brandRepo, redis, pii, templates, tmsClient, props
         );
     }
 
@@ -162,10 +161,43 @@ class NdrIngestionServiceReasonCodeTest {
         assertTrue(summary.contains("raw_reason=<missing>"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"en", "hi", "ta"})
+    void storesPreferredLanguageDirectlyFromNdrPayload(String lang) {
+        service.ingestNdrCreated(payload("ADDRESS_ISSUE", lang));
+
+        ArgumentCaptor<Shipment> shipmentCaptor = ArgumentCaptor.forClass(Shipment.class);
+        verify(shipmentRepo).save(shipmentCaptor.capture());
+        assertEquals(lang, shipmentCaptor.getValue().getPreferredLanguage());
+
+        ArgumentCaptor<Conversation> convCaptor = ArgumentCaptor.forClass(Conversation.class);
+        verify(conversationRepo, times(2)).save(convCaptor.capture());
+        assertEquals(lang, convCaptor.getAllValues().getFirst().getLanguage());
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   "})
+    void defaultsNullOrBlankPreferredLanguageToEnglish(String lang) {
+        service.ingestNdrCreated(payload("ADDRESS_ISSUE", lang));
+
+        ArgumentCaptor<Shipment> shipmentCaptor = ArgumentCaptor.forClass(Shipment.class);
+        verify(shipmentRepo).save(shipmentCaptor.capture());
+        assertEquals("en", shipmentCaptor.getValue().getPreferredLanguage());
+
+        ArgumentCaptor<Conversation> convCaptor = ArgumentCaptor.forClass(Conversation.class);
+        verify(conversationRepo, times(2)).save(convCaptor.capture());
+        assertEquals("en", convCaptor.getAllValues().getFirst().getLanguage());
+    }
+
     private static NdrWebhookPayload payload(String reasonCode) {
+        return payload(reasonCode, "en");
+    }
+
+    private static NdrWebhookPayload payload(String reasonCode, String preferredLanguage) {
         return new NdrWebhookPayload(
                 "evt-rc-1", "AWB-RC-1", "WAKEFIT", "Wakefit", "Aarav", "9876543210",
-                "en", "COD", new BigDecimal("1000.00"), 1, reasonCode,
+                preferredLanguage, "COD", new BigDecimal("1000.00"), 1, reasonCode,
                 "Test remark", "560034", "Bengaluru", "Karnataka"
         );
     }
