@@ -42,6 +42,13 @@
       "source": "redis/agent-skills",
       "sourceType": "github"
     },
+    "migrate-radix-to-base": {
+      "commit": "7d685c2bd1f478c9227ccf762c5724d98d15bbcd",
+      "computedHash": "7644de21e9aa533904def58c30f809ae6574c3cabc6396ab8b03dee751e8ffbe",
+      "skillPath": "skills/migrate-radix-to-base/SKILL.md",
+      "source": "shadcn-ui/ui",
+      "sourceType": "github"
+    },
     "redis-clustering": {
       "commit": "74708dab4b3f81a9845803c3f642a4f7d443af69",
       "computedHash": "034c6b0b6a9f2790d28e9fc03b0cd43b957bacd1c1cdd7bd136049f4fbf716f6",
@@ -96,6 +103,13 @@
       "computedHash": "9aa621f9aeb417ce04b255b38332fff0cf626a229cafe39420bd8dcd68d42481",
       "skillPath": "skills/redis-semantic-cache/SKILL.md",
       "source": "redis/agent-skills",
+      "sourceType": "github"
+    },
+    "shadcn": {
+      "commit": "7d685c2bd1f478c9227ccf762c5724d98d15bbcd",
+      "computedHash": "837ecde5b9364a0fd9b8c422c00476e7b3e962d94d6380d6a203d5b6913463ed",
+      "skillPath": "skills/shadcn/SKILL.md",
+      "source": "shadcn-ui/ui",
       "sourceType": "github"
     },
     "supabase": {

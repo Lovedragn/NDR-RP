@@ -55,3 +55,11 @@ _Avoid_: Ping, welcome message, blast
 **NDR Intake Pause**:
 An operator state that pauses automatic **NDR** polling and automated **Starter Message** dispatch while incoming events stay queued for later processing.
 _Avoid_: Shutdown, mute, stop
+
+**Decision Model (System One)**:
+The classification step that interprets a customer's redacted message into a single recovery intent alongside safety probabilities for **Opt-Out**, **Refusal**, and escalation.
+_Avoid_: Router bot, reply generator
+
+**Generative Model (System Two)**:
+The reply-generation step used when templates cannot cover a customer turn, producing a concise, policy-safe response grounded in recent redacted conversation history.
+_Avoid_: Decision engine, classifier
