@@ -155,12 +155,14 @@ public class TmsClient {
         return executeIdempotentPost("/v1/shipments/" + awb + "/payment-mode", "PREPAID_SWITCH", awb, req, idempotencyKey);
     }
 
-    public String extractPaymentUrl(String jsonBody) {
+    private static final ObjectMapper PAYMENT_URL_MAPPER = new ObjectMapper();
+
+    public static String extractPaymentUrl(String jsonBody) {
         if (jsonBody == null || jsonBody.isBlank()) {
             return null;
         }
         try {
-            JsonNode root = objectMapper.readTree(jsonBody);
+            JsonNode root = PAYMENT_URL_MAPPER.readTree(jsonBody);
             String[] keys = {"payment_url", "paymentUrl", "url", "payment_link"};
             for (String k : keys) {
                 JsonNode val = root.path(k);
