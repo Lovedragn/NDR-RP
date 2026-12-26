@@ -3,6 +3,7 @@ package com.dellivery.ndr.api;
 import com.dellivery.ndr.ai.AiCostLedgerService;
 import com.dellivery.ndr.auth.AdminAuthService;
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
@@ -273,7 +274,7 @@ public class OpsController {
 
         String awb = blank(req.awb()) ? "DLV" + (100000 + Math.abs(UUID.randomUUID().hashCode() % 899999)) : req.awb().trim();
         String brandCode = blank(req.brandCode()) ? "WAKEFIT" : req.brandCode().trim();
-        String reason = blank(req.reasonCode()) ? "CUSTOMER_UNAVAILABLE" : req.reasonCode().trim();
+        String reason = NdrReasonCode.normalize(req.reasonCode());
         int attempt = req.attemptNo() == null ? 1 : req.attemptNo();
         String lang = blank(req.preferredLanguage()) ? "en" : req.preferredLanguage().trim();
 
@@ -355,7 +356,7 @@ public class OpsController {
         Map<String, String> awbToBrand = new HashMap<>();
         for (Shipment s : shipments) {
             byBrand.merge(s.getBrandName(), 1L, Long::sum);
-            byReason.merge(s.getReasonCode(), 1L, Long::sum);
+            byReason.merge(NdrReasonCode.normalize(s.getReasonCode()), 1L, Long::sum);
             byLanguage.merge(s.getPreferredLanguage(), 1L, Long::sum);
             awbToBrand.put(s.getAwb(), s.getBrandName());
         }
