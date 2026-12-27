@@ -4,7 +4,9 @@ import com.dellivery.ndr.api.OpsQueueController;
 import com.dellivery.ndr.api.WebhookController;
 import com.dellivery.ndr.auth.AdminAuthService;
 import com.dellivery.ndr.domain.entity.NdrQueueEntry;
+import com.dellivery.ndr.domain.entity.OpsUser;
 import com.dellivery.ndr.repository.NdrQueueRepository;
+import com.dellivery.ndr.repository.OpsUserRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.IngestionResult;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
@@ -63,6 +65,9 @@ class NdrQueueIntegrationTest {
     @Autowired
     private AdminAuthService authService;
 
+    @Autowired
+    private OpsUserRepository opsUserRepo;
+
     @MockitoBean
     private TmsClient tmsClient;
 
@@ -77,6 +82,9 @@ class NdrQueueIntegrationTest {
         controlRepo.deleteAll();
         queueService.setPaused(false);
         reset(tmsClient, ingestionService);
+        if (!opsUserRepo.existsById("admin@dellivery.demo")) {
+            opsUserRepo.save(new OpsUser("admin@dellivery.demo", "demo-admin-2026", "Demo Ops Admin", "ADMIN", true));
+        }
         authHeader = "Bearer " + authService.authenticate("admin@dellivery.demo", "demo-admin-2026")
                 .orElseThrow().token();
         when(ingestionService.ingestNdrCreated(any()))
