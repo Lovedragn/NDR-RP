@@ -48,11 +48,7 @@ services:
       - key: GEMINI_GENERATIVE_MODEL
         value: gemini-3.5-flash-lite
 
-      # Admin Auth & CORS (set CORS_ALLOWED_ORIGINS to your Vercel domain too)
-      - key: ADMIN_EMAIL
-        value: admin@dellivery.demo
-      - key: ADMIN_PASSWORD
-        sync: false
+      # Admin Token Signing & CORS (set CORS_ALLOWED_ORIGINS to your Vercel domain too)
       - key: ADMIN_TOKEN_SECRET
         generateValue: true
       - key: CORS_ALLOWED_ORIGINS
