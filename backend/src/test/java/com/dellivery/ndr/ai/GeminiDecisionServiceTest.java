@@ -122,4 +122,114 @@ class GeminiDecisionServiceTest {
         assertEquals(Intent.OPT_OUT_REQUEST, optOut.intent());
         assertEquals(0.0, optOut.generativeReplyProbability(), 1e-6);
     }
+
+    @Test
+    void parsesModelDrivenLanguageSwitchAndKeepReturnsNull() {
+        String switchJson = """
+                {
+                  "usage": { "totalInputTokens": 150 },
+                  "question_tokens": 30,
+                  "answers": {
+                    "intent": { "choice": "ADDRESS_UPDATE", "confidence": 0.90 },
+                    "opt_out": { "noul": 0.01 },
+                    "refusal": { "noul": 0.01 },
+                    "escalation": { "noul": 0.01 },
+                    "needs_generative_reply": { "noul": 0.10 },
+                    "language": { "choice": "hinglish" }
+                  }
+                }
+                """;
+        mockServer.expect(requestTo("https://gemini.test/v1beta/decisions"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.questions.language.type").value("choice"))
+                .andRespond(withSuccess(switchJson, MediaType.APPLICATION_JSON));
+
+        DecisionResult switched = service.classify(1L, "AWB-LANG", "please reply in hinglish", "WAITING_FOR_CUSTOMER");
+        assertEquals("hi", switched.replyLanguage());
+        mockServer.verify();
+
+        mockServer.reset();
+        String keepJson = """
+                {
+                  "usage": { "totalInputTokens": 150 },
+                  "question_tokens": 30,
+                  "answers": {
+                    "intent": { "choice": "UNKNOWN", "confidence": 0.50 },
+                    "language": { "choice": "keep" }
+                  }
+                }
+                """;
+        mockServer.expect(requestTo("https://gemini.test/v1beta/decisions"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(keepJson, MediaType.APPLICATION_JSON));
+
+        DecisionResult kept = service.classify(1L, "AWB-LANG", "kal subah", "WAITING_FOR_CUSTOMER");
+        assertEquals(null, kept.replyLanguage());
+        mockServer.verify();
+    }
+
+    @Test
+    void sendsReplyRequiredNoulQuestionAndDefaultsToOneWhenMissing() {
+        String ackJson = """
+                {
+                  "usage": { "totalInputTokens": 140 },
+                  "question_tokens": 35,
+                  "answers": {
+                    "intent": { "choice": "UNKNOWN", "confidence": 0.85 },
+                    "opt_out": { "noul": 0.01 },
+                    "refusal": { "noul": 0.01 },
+                    "escalation": { "noul": 0.01 },
+                    "needs_generative_reply": { "noul": 0.05 },
+                    "reply_required": { "noul": 0.08 },
+                    "language": { "choice": "keep" }
+                  }
+                }
+                """;
+        mockServer.expect(requestTo("https://gemini.test/v1beta/decisions"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.questions.reply_required.type").value("noul"))
+                .andRespond(withSuccess(ackJson, MediaType.APPLICATION_JSON));
+
+        DecisionResult ack = service.classify(10L, "AWB-ACK", "thanks!", "RESOLVED");
+        assertEquals(0.08, ack.replyRequiredProbability(), 1e-6);
+        assertEquals(true, ack.shouldSuppressReply(0.50));
+        mockServer.verify();
+
+        mockServer.reset();
+        String missingFieldJson = """
+                {
+                  "usage": { "totalInputTokens": 140 },
+                  "question_tokens": 35,
+                  "answers": {
+                    "intent": { "choice": "UNKNOWN", "confidence": 0.55 }
+                  }
+                }
+                """;
+        mockServer.expect(requestTo("https://gemini.test/v1beta/decisions"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(missingFieldJson, MediaType.APPLICATION_JSON));
+
+        DecisionResult omitted = service.classify(11L, "AWB-ACK-2", "where is my order?", "WAITING_FOR_CUSTOMER");
+        assertEquals(1.0, omitted.replyRequiredProbability(), 1e-6);
+        assertFalse(omitted.shouldSuppressReply(0.50));
+        mockServer.verify();
+    }
+
+    @Test
+    void deterministicFallbackMarksPureClosingAcknowledgmentsAsNoReplyTurn() {
+        for (String ack : new String[]{"ok", "okay!", "thanks", "Thank you.", "welcome", "hmm", "got it", "shukriya"}) {
+            DecisionResult res = service.deterministicClassify(ack, "RESOLVED");
+            assertEquals(true, res.shouldSuppressReply(0.50), "Expected No-Reply Turn for: " + ack);
+            assertEquals(0.0, res.generativeReplyProbability(), 1e-6);
+        }
+
+        // Non-closing message containing "ok" must still require a reply
+        DecisionResult substantive = service.deterministicClassify("ok when will it arrive?", "RESOLVED");
+        assertFalse(substantive.shouldSuppressReply(0.50));
+
+        // While awaiting confirmation, "ok" confirms YES rather than suppressing reply
+        DecisionResult confirmOk = service.deterministicClassify("ok", "WAITING_FOR_CONFIRMATION");
+        assertEquals(Intent.CONFIRM_YES, confirmOk.intent());
+        assertFalse(confirmOk.shouldSuppressReply(0.50));
+    }
 }

@@ -1,14 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_PASSWORD,
   apiFetch,
   getAuthHeaders
 } from "../lib/api";
-import AdminDemoPanel from "../components/AdminDemoPanel";
+import {
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  savePreferences
+} from "../lib/preferences";
 import AdminLogin from "../components/AdminLogin";
 import AnalyticsView from "../components/AnalyticsView";
 import ConversationView from "../components/ConversationView";
@@ -16,8 +20,16 @@ import CustomerSimulator from "../components/CustomerSimulator";
 import DashboardView from "../components/DashboardView";
 import LiveAgentView from "../components/LiveAgentView";
 import OpsShell from "../components/OpsShell";
+import SettingsView from "../components/SettingsView";
 import ShipmentsTable from "../components/ShipmentsTable";
 import { Button } from "../components/ui";
+
+const EMPTY_ADDR_FORM = {
+  line1: "",
+  landmark: "",
+  city: "",
+  pincode: ""
+};
 
 const VIEW_META = {
   dashboard: {
@@ -37,12 +49,12 @@ const VIEW_META = {
     subtitle: "Brand-level RTO trends, NDR reason distribution, language reach, and exact AI token spend."
   },
   simulator: {
-    title: "Customer Chat Simulator",
-    subtitle: "Dual Gemini routing & Java policy gates with text-only privacy mode."
+    title: "Chat Simulator",
+    subtitle: "Latest 10 Starter-Message-sent threads from PostgreSQL · Dual Gemini routing & Java policy gates."
   },
-  demo: {
-    title: "Admin Demo Panel",
-    subtitle: "Create live sandbox NDR Shipments for end-to-end evaluation."
+  settings: {
+    title: "Settings",
+    subtitle: "Manage NDR intake pause, Chat Simulator layout, region & currency, and your admin session."
   }
 };
 
@@ -56,13 +68,24 @@ export default function HomePage() {
 
   const [analytics, setAnalytics] = useState(null);
   const [shipments, setShipments] = useState([]);
+  const [filterOptions, setFilterOptions] = useState({
+    brands: [],
+    reasons: [],
+    statuses: [],
+    languages: []
+  });
   const [queueSnapshot, setQueueSnapshot] = useState(null);
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const [filters, setFilters] = useState({
+    q: "",
     brand: "",
     reason: "",
     status: "",
     language: "",
-    date: ""
+    date: "",
+    sortBy: "updatedAt",
+    sortDir: "desc"
   });
   const [selectedAwb, setSelectedAwb] = useState("");
   const [showDetailView, setShowDetailView] = useState(false);
@@ -71,39 +94,44 @@ export default function HomePage() {
   const [toast, setToast] = useState("");
   const toastTimerRef = useRef(null);
 
-  // Customer simulator state
+  // Chat simulator state (top 10 Starter-Message-sent threads from PostgreSQL)
+  const [simThreads, setSimThreads] = useState([]);
+  const [simThreadsLoading, setSimThreadsLoading] = useState(false);
   const [simAwb, setSimAwb] = useState("");
   const [simState, setSimState] = useState(null);
+  const [simChatLoading, setSimChatLoading] = useState(false);
+  const [simSending, setSimSending] = useState(false);
   const [simInput, setSimInput] = useState("");
   const [showAddrForm, setShowAddrForm] = useState(false);
-  const [addrForm, setAddrForm] = useState({
-    line1: "",
-    landmark: "",
-    city: "",
-    pincode: ""
-  });
-
-  // Admin Demo Panel state
-  const [demoForm, setDemoForm] = useState({
-    brandCode: "WAKEFIT",
-    reasonCode: "CUSTOMER_UNAVAILABLE",
-    courierRemark: "Customer did not answer call",
-    attemptNo: 1,
-    preferredLanguage: "en",
-    pincode: "560034",
-    customerName: "Aarav Sharma",
-    customerPhone: "9876543210"
-  });
+  const [addrForm, setAddrForm] = useState(EMPTY_ADDR_FORM);
+  const chatLoadSeqRef = useRef(0);
+  const threadsLoadSeqRef = useRef(0);
 
   useEffect(() => {
     const saved = window.localStorage.getItem("ndr_admin_token");
     if (saved) setToken(saved);
+    setPreferences(loadPreferences());
   }, []);
 
   useEffect(() => {
-    if (token) {
-      refreshOps();
-    }
+    if (!token) return;
+    refreshOps();
+    apiFetch("/v1/ops/preferences", { headers: getAuthHeaders(token) })
+      .then((remote) => {
+        if (remote && typeof remote === "object") {
+          const next = {
+            country: remote.country || DEFAULT_PREFERENCES.country,
+            currency: remote.currency || DEFAULT_PREFERENCES.currency,
+            showRoutingInspector:
+              typeof remote.showRoutingInspector === "boolean"
+                ? remote.showRoutingInspector
+                : DEFAULT_PREFERENCES.showRoutingInspector
+          };
+          setPreferences(next);
+          savePreferences(next);
+        }
+      })
+      .catch(() => {});
   }, [token]);
 
   // Lightweight 5s queue refresh on Overview tab
@@ -117,6 +145,30 @@ export default function HomePage() {
         .catch(() => {});
     }, 5000);
     return () => clearInterval(interval);
+  }, [token, activeTab]);
+
+  // Keep Analytics live when tab is opened and every 5s while viewing it
+  useEffect(() => {
+    if (!token || activeTab !== "analytics") return;
+    const fetchAnalytics = () => {
+      apiFetch("/v1/ops/analytics", { headers: getAuthHeaders(token) })
+        .then((a) => {
+          if (a) setAnalytics(a);
+        })
+        .catch((err) => {
+          if (err.status === 401) logout();
+        });
+    };
+    fetchAnalytics();
+    const interval = setInterval(fetchAnalytics, 5000);
+    return () => clearInterval(interval);
+  }, [token, activeTab]);
+
+  // Auto-load top 10 DB threads when entering Chat Simulator
+  useEffect(() => {
+    if (token && activeTab === "simulator") {
+      loadSimThreads({ autoLoadSelected: true });
+    }
   }, [token, activeTab]);
 
   function notify(msg) {
@@ -144,6 +196,63 @@ export default function HomePage() {
     }
   }
 
+  async function handleUpdatePreferences(nextPrefs) {
+    setPreferences(nextPrefs);
+    savePreferences(nextPrefs);
+    if (!token) return;
+    try {
+      const saved = await apiFetch("/v1/ops/preferences", {
+        method: "PUT",
+        headers: getAuthHeaders(token),
+        body: JSON.stringify({
+          country: nextPrefs.country,
+          currency: nextPrefs.currency,
+          showRoutingInspector: nextPrefs.showRoutingInspector
+        })
+      });
+      if (saved && typeof saved === "object") {
+        const synced = {
+          country: saved.country || nextPrefs.country,
+          currency: saved.currency || nextPrefs.currency,
+          showRoutingInspector:
+            typeof saved.showRoutingInspector === "boolean"
+              ? saved.showRoutingInspector
+              : nextPrefs.showRoutingInspector
+        };
+        setPreferences(synced);
+        savePreferences(synced);
+      }
+      notify("Preferences saved to database");
+    } catch (err) {
+      notify(err.message || "Failed to save preferences to database");
+    }
+  }
+
+  async function handleTogglePause() {
+    if (!token || pauseBusy) return;
+    setPauseBusy(true);
+    try {
+      const nextPaused = !queueSnapshot?.paused;
+      const res = await apiFetch("/v1/ops/queue/pause", {
+        method: "POST",
+        headers: getAuthHeaders(token),
+        body: JSON.stringify({ paused: nextPaused })
+      });
+      if (res?.snapshot) {
+        setQueueSnapshot(res.snapshot);
+      }
+      notify(
+        res?.paused
+          ? "NDR Intake Pause enabled (polling & workers paused)"
+          : "NDR Intake resumed"
+      );
+    } catch (err) {
+      notify(err.message || "Failed to toggle pause");
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
   function logout() {
     setToken("");
     window.localStorage.removeItem("ndr_admin_token");
@@ -156,21 +265,22 @@ export default function HomePage() {
       Object.entries(currentFilters).forEach(([k, v]) => {
         if (v) qs.set(k, v);
       });
-      const [a, s, q] = await Promise.all([
+      const [a, s, q, f] = await Promise.all([
         apiFetch("/v1/ops/analytics", { headers: getAuthHeaders(token) }),
         apiFetch(`/v1/ops/shipments?${qs.toString()}`, {
           headers: getAuthHeaders(token)
         }),
         apiFetch("/v1/ops/queue", { headers: getAuthHeaders(token) }).catch(
           () => null
-        )
+        ),
+        apiFetch("/v1/ops/shipments/filters", {
+          headers: getAuthHeaders(token)
+        }).catch(() => null)
       ]);
       setAnalytics(a);
       setShipments(s || []);
       if (q) setQueueSnapshot(q);
-      if (!simAwb && s?.length) {
-        setSimAwb(s[0].awb);
-      }
+      if (f) setFilterOptions(f);
       if (selectedAwb) {
         const d = await apiFetch(`/v1/ops/shipments/${selectedAwb}`, {
           headers: getAuthHeaders(token)
@@ -183,9 +293,64 @@ export default function HomePage() {
     }
   }
 
+  async function loadSimChat(awb = simAwb) {
+    const trimmed = (awb || "").trim();
+    if (!trimmed) return;
+    const seq = ++chatLoadSeqRef.current;
+    setSimChatLoading(true);
+    try {
+      const data = await apiFetch(`/v1/chat/${encodeURIComponent(trimmed)}`);
+      if (seq !== chatLoadSeqRef.current) return;
+      setSimState(data);
+    } catch (err) {
+      if (seq !== chatLoadSeqRef.current) return;
+      setSimState(null);
+      notify(err.message || "Failed to load conversation");
+    } finally {
+      if (seq === chatLoadSeqRef.current) {
+        setSimChatLoading(false);
+      }
+    }
+  }
+
+  async function loadSimThreads({ autoLoadSelected = false, showToast = false } = {}) {
+    const seq = ++threadsLoadSeqRef.current;
+    setSimThreadsLoading(true);
+    try {
+      const list = await apiFetch("/v1/chat/threads?limit=10&status=NDR_OPEN", {
+        cache: "no-store"
+      });
+      if (seq !== threadsLoadSeqRef.current) return;
+      const rows = Array.isArray(list) ? list : [];
+      setSimThreads(rows);
+
+      if (showToast) {
+        notify(`Loaded ${rows.length} fresh NDR_OPEN thread(s)`);
+      }
+
+      if (autoLoadSelected) {
+        const target = simAwb && rows.some((r) => r.awb === simAwb)
+          ? simAwb
+          : rows[0]?.awb || simAwb;
+        if (target) {
+          setSimAwb(target);
+          await loadSimChat(target);
+        } else {
+          setSimState(null);
+        }
+      }
+    } catch (err) {
+      if (seq !== threadsLoadSeqRef.current) return;
+      notify(err.message || "Failed to load threads from database");
+    } finally {
+      if (seq === threadsLoadSeqRef.current) {
+        setSimThreadsLoading(false);
+      }
+    }
+  }
+
   async function openShipment(awb, switchToDetail = false) {
     setSelectedAwb(awb);
-    setSimAwb(awb);
     if (switchToDetail) {
       setActiveTab("shipments");
       setShowDetailView(true);
@@ -248,52 +413,30 @@ export default function HomePage() {
     }
   }
 
-  async function triggerDemoNdr(e) {
-    e.preventDefault();
-    try {
-      const res = await apiFetch("/v1/ops/demo/sandbox-ndr", {
-        method: "POST",
-        headers: getAuthHeaders(token),
-        body: JSON.stringify({
-          ...demoForm,
-          attemptNo: Number(demoForm.attemptNo)
-        })
-      });
-      const newAwb = res.ingestion.awb;
-      notify(`Created NDR ${newAwb} (${res.ingestion.status})`);
-      setSimAwb(newAwb);
-      await refreshOps();
-      await loadSimChat(newAwb);
-      setActiveTab("simulator");
-    } catch (err) {
-      notify(err.message);
-    }
-  }
-
-  async function loadSimChat(awb = simAwb) {
-    if (!awb) return;
-    try {
-      const data = await apiFetch(`/v1/chat/${awb}`);
-      setSimState(data);
-    } catch (err) {
-      notify(err.message);
-    }
-  }
-
   async function sendSimTurn(payload) {
-    if (!simAwb) return;
+    const activeAwb = (simAwb || "").trim();
+    if (!activeAwb || simSending) return;
+    setSimSending(true);
     try {
       await apiFetch("/v1/chat/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ awb: simAwb, ...payload })
+        body: JSON.stringify({ awb: activeAwb, ...payload })
       });
       setSimInput("");
-      setShowAddrForm(false);
-      await loadSimChat(simAwb);
-      await refreshOps();
+      if (payload.contentType === "ADDRESS_FORM") {
+        setShowAddrForm(false);
+        setAddrForm(EMPTY_ADDR_FORM);
+      }
+      await Promise.all([
+        loadSimChat(activeAwb),
+        loadSimThreads(),
+        refreshOps()
+      ]);
     } catch (err) {
-      notify(err.message);
+      notify(err.message || "Failed to send message");
+    } finally {
+      setSimSending(false);
     }
   }
 
@@ -302,15 +445,13 @@ export default function HomePage() {
     if (tabId !== "shipments") {
       setShowDetailView(false);
     }
-    if (tabId === "simulator" && simAwb) {
-      loadSimChat(simAwb);
-    }
   }
 
   function handleOpenInSimulator(awb) {
     setSimAwb(awb);
+    setShowAddrForm(false);
+    setAddrForm(EMPTY_ADDR_FORM);
     setActiveTab("simulator");
-    loadSimChat(awb);
   }
 
   if (!token) {
@@ -327,62 +468,34 @@ export default function HomePage() {
     );
   }
 
-  if (activeTab === "simulator") {
-    return (
-      <>
-        {toast && (
-          <div
-            role="status"
-            className="fixed bottom-4 right-4 z-50 rounded-lg border border-zinc-200 bg-zinc-950 px-4 py-2.5 text-xs font-medium text-white"
-          >
-            {toast}
-          </div>
-        )}
-        <CustomerSimulator
-          awb={simAwb}
-          shipments={shipments}
-          simState={simState}
-          simInput={simInput}
-          showAddrForm={showAddrForm}
-          addrForm={addrForm}
-          onAwbChange={setSimAwb}
-          onLoadChat={loadSimChat}
-          onSimInputChange={setSimInput}
-          onToggleAddrForm={setShowAddrForm}
-          onAddrFormChange={setAddrForm}
-          onSendTurn={sendSimTurn}
-          onBackToOps={() => handleSelectTab("dashboard")}
-          onInspectInOps={(awb) => openShipment(awb, true)}
-        />
-      </>
-    );
-  }
-
   const meta = VIEW_META[activeTab] || VIEW_META.dashboard;
 
   return (
     <OpsShell
       activeTab={activeTab}
       onSelectTab={handleSelectTab}
-      onLogout={logout}
       title={meta.title}
       subtitle={meta.subtitle}
       actions={
         <>
-          <Button variant="secondary" size="sm" onClick={() => refreshOps()}>
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() =>
+              activeTab === "simulator"
+                ? loadSimThreads({ autoLoadSelected: true, showToast: true })
+                : refreshOps()
+            }
+            disabled={activeTab === "simulator" && simThreadsLoading}
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${
+                activeTab === "simulator" && simThreadsLoading ? "animate-spin" : ""
+              }`}
+              aria-hidden="true"
+            />
             Refresh
           </Button>
-          {activeTab === "dashboard" && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => handleSelectTab("simulator")}
-            >
-              Launch Simulator
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          )}
         </>
       }
     >
@@ -400,6 +513,7 @@ export default function HomePage() {
           analytics={analytics}
           shipments={shipments}
           queueSnapshot={queueSnapshot}
+          currency={preferences.currency}
           onNavigate={handleSelectTab}
           onOpenShipment={(awb) => openShipment(awb, true)}
         />
@@ -411,15 +525,19 @@ export default function HomePage() {
           initialSnapshot={queueSnapshot}
           onSnapshotUpdate={setQueueSnapshot}
           onNotify={notify}
+          onOpenSettings={() => handleSelectTab("settings")}
         />
       )}
 
-      {activeTab === "analytics" && <AnalyticsView analytics={analytics} />}
+      {activeTab === "analytics" && (
+        <AnalyticsView analytics={analytics} currency={preferences.currency} />
+      )}
 
       {activeTab === "shipments" &&
         (showDetailView ? (
           <ConversationView
             detail={detail}
+            currency={preferences.currency}
             manualReply={manualReply}
             onManualReplyChange={setManualReply}
             onSendOperatorReply={sendOperatorReply}
@@ -432,19 +550,49 @@ export default function HomePage() {
           <ShipmentsTable
             shipments={shipments}
             filters={filters}
+            filterOptions={filterOptions}
             selectedAwb={selectedAwb}
             onFiltersChange={setFilters}
             onApplyFilters={refreshOps}
             onSelectShipment={(awb) => openShipment(awb, true)}
-            onOpenDemo={() => handleSelectTab("demo")}
+            onOpenLiveAgent={() => handleSelectTab("live")}
           />
         ))}
 
-      {activeTab === "demo" && (
-        <AdminDemoPanel
-          demoForm={demoForm}
-          onChange={setDemoForm}
-          onSubmit={triggerDemoNdr}
+      {activeTab === "simulator" && (
+        <CustomerSimulator
+          awb={simAwb}
+          threads={simThreads}
+          threadsLoading={simThreadsLoading}
+          chatLoading={simChatLoading}
+          sending={simSending}
+          simState={simState}
+          simInput={simInput}
+          showAddrForm={showAddrForm}
+          addrForm={addrForm}
+          onAwbChange={setSimAwb}
+          onLoadChat={loadSimChat}
+          onRefreshThreads={() =>
+            loadSimThreads({ autoLoadSelected: true, showToast: true })
+          }
+          onSimInputChange={setSimInput}
+          onToggleAddrForm={setShowAddrForm}
+          onAddrFormChange={setAddrForm}
+          onSendTurn={sendSimTurn}
+          onInspectInOps={(awb) => openShipment(awb, true)}
+          showRoutingInspector={preferences.showRoutingInspector}
+        />
+      )}
+
+      {activeTab === "settings" && (
+        <SettingsView
+          adminEmail={adminEmail}
+          preferences={preferences}
+          onUpdatePreferences={handleUpdatePreferences}
+          queueSnapshot={queueSnapshot}
+          pauseBusy={pauseBusy}
+          onTogglePause={handleTogglePause}
+          onLogout={logout}
         />
       )}
     </OpsShell>

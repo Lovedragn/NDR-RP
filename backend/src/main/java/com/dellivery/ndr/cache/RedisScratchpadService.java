@@ -9,6 +9,9 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -24,13 +27,14 @@ public class RedisScratchpadService {
 
     private static final Logger log = LoggerFactory.getLogger(RedisScratchpadService.class);
     public static final String KEY_PREFIX = "ndr:";
+    public static final int CONVERSATION_HISTORY_LIMIT = 12;
 
     private final AppProperties props;
     private final StringRedisTemplate redisTemplate;
 
     // Fallback stores used only when Redis is disabled (tests) or transiently unreachable
     private final Map<String, LocalEntry> localLocks = new ConcurrentHashMap<>();
-    private final Map<String, String> localValues = new ConcurrentHashMap<>();
+    private final Map<String, LocalHistoryEntry> localConversations = new ConcurrentHashMap<>();
     private final AtomicInteger localRateCount = new AtomicInteger(0);
     private volatile long localRateWindowStart = System.currentTimeMillis();
     private volatile long localCooldownUntilMs = 0L;
@@ -57,30 +61,142 @@ public class RedisScratchpadService {
         return existing == null;
     }
 
-    public void cacheRecentRedactedTurns(String awb, String redactedJson) {
-        String key = KEY_PREFIX + "conv:" + awb;
-        Duration ttl = Duration.ofMinutes(Math.max(1, props.getRedis().getConversationTtlMinutes()));
-        if (redisTemplate != null) {
-            try {
-                redisTemplate.opsForValue().set(key, redactedJson, ttl);
-                return;
-            } catch (Exception ex) {
-                log.warn("Redis cache write failed for key={}: {}", key, ex.getMessage());
-            }
-        }
-        localValues.put(key, redactedJson);
+    public static String conversationKey(String awb, Long conversationId) {
+        String safeAwb = awb == null ? "unknown" : awb.trim();
+        String safeConvId = conversationId == null ? "latest" : String.valueOf(conversationId);
+        return KEY_PREFIX + "conv:" + safeAwb + ":" + safeConvId;
     }
 
-    public Optional<String> getRecentRedactedTurns(String awb) {
-        String key = KEY_PREFIX + "conv:" + awb;
+    public static String formatConversationTurn(String senderType, String bodyMasked) {
+        if (bodyMasked == null) {
+            return "";
+        }
+        String normalizedBody = bodyMasked.replace('\r', ' ').replace('\n', ' ').trim();
+        if (normalizedBody.isEmpty()) {
+            return "";
+        }
+        String sender = (senderType == null || senderType.isBlank()) ? "UNKNOWN" : senderType.trim();
+        return sender + ": " + normalizedBody;
+    }
+
+    public void appendConversationTurn(String awb, Long conversationId, String senderType, String bodyMasked) {
+        String formatted = formatConversationTurn(senderType, bodyMasked);
+        if (formatted.isEmpty()) {
+            return;
+        }
+        String key = conversationKey(awb, conversationId);
+        Duration ttl = conversationTtl();
         if (redisTemplate != null) {
             try {
-                return Optional.ofNullable(redisTemplate.opsForValue().get(key));
+                redisTemplate.opsForList().rightPush(key, formatted);
+                redisTemplate.opsForList().trim(key, -CONVERSATION_HISTORY_LIMIT, -1);
+                redisTemplate.expire(key, ttl);
+                return;
             } catch (Exception ex) {
-                log.warn("Redis cache read failed for key={}: {}", key, ex.getMessage());
+                log.warn("Redis conversation append failed for key={}: {}", key, ex.getMessage());
             }
         }
-        return Optional.ofNullable(localValues.get(key));
+        long now = System.currentTimeMillis();
+        evictExpiredLocalConversations(now);
+        localConversations.compute(key, (k, existing) -> {
+            Deque<String> turns = (existing == null || existing.expiresAtMs < now)
+                    ? new ArrayDeque<>()
+                    : new ArrayDeque<>(existing.turns);
+            turns.addLast(formatted);
+            while (turns.size() > CONVERSATION_HISTORY_LIMIT) {
+                turns.removeFirst();
+            }
+            return new LocalHistoryEntry(turns, now + ttl.toMillis());
+        });
+    }
+
+    public Optional<List<String>> getRecentConversationTurns(String awb, Long conversationId) {
+        String key = conversationKey(awb, conversationId);
+        if (redisTemplate != null) {
+            try {
+                List<String> items = redisTemplate.opsForList().range(key, 0, -1);
+                if (items != null && !items.isEmpty()) {
+                    return Optional.of(items);
+                }
+                return Optional.empty();
+            } catch (Exception ex) {
+                log.warn("Redis conversation read failed for key={}: {}", key, ex.getMessage());
+            }
+        }
+        long now = System.currentTimeMillis();
+        LocalHistoryEntry entry = localConversations.get(key);
+        if (entry == null) {
+            return Optional.empty();
+        }
+        if (entry.expiresAtMs < now) {
+            localConversations.remove(key);
+            return Optional.empty();
+        }
+        return entry.turns.isEmpty() ? Optional.empty() : Optional.of(new ArrayList<>(entry.turns));
+    }
+
+    public void replaceConversationTurns(String awb, Long conversationId, List<String> turns) {
+        String key = conversationKey(awb, conversationId);
+        Duration ttl = conversationTtl();
+        List<String> bounded = boundTurns(turns);
+        if (redisTemplate != null) {
+            try {
+                redisTemplate.delete(key);
+                if (!bounded.isEmpty()) {
+                    redisTemplate.opsForList().rightPushAll(key, bounded);
+                    redisTemplate.expire(key, ttl);
+                }
+                return;
+            } catch (Exception ex) {
+                log.warn("Redis conversation hydrate failed for key={}: {}", key, ex.getMessage());
+            }
+        }
+        long now = System.currentTimeMillis();
+        evictExpiredLocalConversations(now);
+        if (bounded.isEmpty()) {
+            localConversations.remove(key);
+        } else {
+            localConversations.put(key, new LocalHistoryEntry(new ArrayDeque<>(bounded), now + ttl.toMillis()));
+        }
+    }
+
+    /** @deprecated Use {@link #appendConversationTurn(String, Long, String, String)} for isolated list-backed memory. */
+    @Deprecated
+    public void cacheRecentRedactedTurns(String awb, String redactedJson) {
+        appendConversationTurn(awb, null, "CUSTOMER", redactedJson);
+    }
+
+    /** @deprecated Use {@link #getRecentConversationTurns(String, Long)} for isolated list-backed memory. */
+    @Deprecated
+    public Optional<String> getRecentRedactedTurns(String awb) {
+        return getRecentConversationTurns(awb, null).map(items -> String.join("\n", items));
+    }
+
+    private Duration conversationTtl() {
+        return Duration.ofMinutes(Math.max(1, props.getRedis().getConversationTtlMinutes()));
+    }
+
+    private static List<String> boundTurns(List<String> turns) {
+        if (turns == null || turns.isEmpty()) {
+            return List.of();
+        }
+        List<String> cleaned = new ArrayList<>();
+        for (String turn : turns) {
+            if (turn != null) {
+                String trimmed = turn.trim();
+                if (!trimmed.isEmpty()) {
+                    cleaned.add(trimmed);
+                }
+            }
+        }
+        if (cleaned.size() <= CONVERSATION_HISTORY_LIMIT) {
+            return cleaned;
+        }
+        return new ArrayList<>(cleaned.subList(cleaned.size() - CONVERSATION_HISTORY_LIMIT, cleaned.size()));
+    }
+
+    private void evictExpiredLocalConversations(long now) {
+        localConversations.entrySet().removeIf(e -> e.getValue().expiresAtMs < now);
     }
 
     public boolean tryConsumeTmsRateLimit(int limitPerMinute) {
@@ -158,8 +274,9 @@ public class RedisScratchpadService {
     }
 
     public List<String> activeKeysHint() {
-        return List.of("ndr:lock:<awb>:<eventId>", "ndr:conv:<awb>", "ndr:rl:tms:<bucket>", "ndr:cooldown:tms");
+        return List.of("ndr:lock:<awb>:<eventId>", "ndr:conv:<awb>:<conversationId>", "ndr:rl:tms:<bucket>", "ndr:cooldown:tms");
     }
 
     private record LocalEntry(String value, long expiresAtMs) {}
+    private record LocalHistoryEntry(Deque<String> turns, long expiresAtMs) {}
 }

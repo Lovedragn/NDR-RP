@@ -20,7 +20,12 @@ import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.service.NdrIngestionService;
 import com.dellivery.ndr.service.SlaReminderScheduler;
 import com.dellivery.ndr.tms.TmsClient;
+import com.dellivery.ndr.tms.TmsModels.SandboxNdrRequest;
+import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import com.dellivery.ndr.tms.TmsModels.TmsWebhookRegisterRequest;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.core.env.Environment;
 import org.springframework.http.ResponseEntity;
 
 import java.math.BigDecimal;
@@ -31,7 +36,10 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class OpsControllerTest {
@@ -138,10 +146,17 @@ class OpsControllerTest {
         s3.setBrandCode("BOAT");
         s3.setBrandName("boAt");
         s3.setReasonCode("COD_NOT_READY");
-        s3.setPreferredLanguage("hinglish");
+        s3.setPreferredLanguage("ta");
         s3.setOptedOut(true);
 
-        when(shipmentRepo.findAll()).thenReturn(List.of(s1, s2, s3));
+        Shipment s4 = new Shipment();
+        s4.setAwb("AWB-4");
+        s4.setBrandCode("NEW_BRAND");
+        s4.setBrandName("Custom Dynamic Brand");
+        s4.setReasonCode("ADDRESS_ISSUE");
+        s4.setPreferredLanguage("en");
+
+        when(shipmentRepo.findAll()).thenReturn(List.of(s1, s2, s3, s4));
 
         Message m1 = new Message();
         m1.setAwb("AWB-1");
@@ -198,7 +213,7 @@ class OpsControllerTest {
         assertEquals(200, resp.getStatusCode().value());
 
         Map<String, Object> body = (Map<String, Object>) resp.getBody();
-        assertEquals(3L, body.get("totalNdrs"));
+        assertEquals(4L, body.get("totalNdrs"));
         assertEquals(2L, body.get("reached"));
         assertEquals(2L, body.get("contacted"));
         assertEquals(2L, body.get("rescuedCount"));
@@ -218,6 +233,16 @@ class OpsControllerTest {
         assertEquals(0L, rtoByBrand.get("boAt").get("rtoCount"));
         assertEquals(0.0, ((Number) rtoByBrand.get("boAt").get("rtoRatePercent")).doubleValue(), 1e-6);
 
+        List<Map<String, Object>> brandPerf = (List<Map<String, Object>>) body.get("brandPerformance");
+        Map<String, Object> dynamicBrand = brandPerf.stream()
+                .filter(row -> "Custom Dynamic Brand".equals(row.get("brand")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(1L, dynamicBrand.get("totalNdr"));
+        assertEquals(0L, dynamicBrand.get("rescued"));
+        assertEquals(0L, dynamicBrand.get("rtoConfirmed"));
+        assertEquals(0, dynamicBrand.get("rescueRate"));
+
         Map<String, Map<String, Object>> byModel = (Map<String, Map<String, Object>>) body.get("byModel");
         Map<String, Object> decision = byModel.get("gemini-decision-2");
         assertEquals(1L, decision.get("calls"));
@@ -236,5 +261,123 @@ class OpsControllerTest {
         assertEquals(100L, gen.get("thinkingTokens"));
         assertEquals(new BigDecimal("0.00146500"), gen.get("costUsd"));
         assertEquals(new BigDecimal("0.1245"), gen.get("costInr"));
+
+        Map<String, Long> byReason = (Map<String, Long>) body.get("byReason");
+        assertEquals(1L, byReason.get("OTHERS_REASON"));
+        assertEquals(2L, byReason.get("ADDRESS_ISSUE"));
+        assertEquals(1L, byReason.get("COD_NOT_READY"));
+        assertFalse(byReason.containsKey("CUSTOMER_UNAVAILABLE"));
+    }
+
+    @Test
+    void triggerDemoSandboxNdrSendsCanonicalReasonToTmsAndPreservesRawReasonForIngestionAudit() {
+        AdminAuthService authService = mock(AdminAuthService.class);
+        ShipmentRepository shipmentRepo = mock(ShipmentRepository.class);
+        ConversationRepository conversationRepo = mock(ConversationRepository.class);
+        MessageRepository messageRepo = mock(MessageRepository.class);
+        ShipmentEventRepository eventRepo = mock(ShipmentEventRepository.class);
+        RescueOutcomeRepository outcomeRepo = mock(RescueOutcomeRepository.class);
+        AiUsageLogRepository aiUsageRepo = mock(AiUsageLogRepository.class);
+        BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
+        AiCostLedgerService costLedger = mock(AiCostLedgerService.class);
+        NdrIngestionService ingestionService = mock(NdrIngestionService.class);
+        SlaReminderScheduler slaScheduler = mock(SlaReminderScheduler.class);
+        TmsClient tmsClient = mock(TmsClient.class);
+        PiiProtectionService pii = new PiiProtectionService();
+
+        OpsController controller = new OpsController(
+                authService, shipmentRepo, conversationRepo, messageRepo, eventRepo,
+                outcomeRepo, aiUsageRepo, brandRepo, costLedger, ingestionService,
+                slaScheduler, tmsClient, pii
+        );
+        when(authService.isValidToken("Bearer ok")).thenReturn(true);
+        when(ingestionService.ingestNdrCreated(any()))
+                .thenReturn(new NdrIngestionService.IngestionResult(false, "AWB-DEMO-1", 1L, "WAITING_FOR_CUSTOMER", "ok"));
+
+        controller.triggerDemoSandboxNdr("Bearer ok", new OpsController.DemoNdrRequest(
+                "AWB-DEMO-1", "WAKEFIT", "Wakefit", "Dev", "9876543210", "en",
+                new BigDecimal("999.00"), 1, "DOOR_LOCKED", "Door locked", "560034", "Bengaluru", "Karnataka"
+        ));
+
+        ArgumentCaptor<SandboxNdrRequest> tmsCaptor = ArgumentCaptor.forClass(SandboxNdrRequest.class);
+        verify(tmsClient).triggerSandboxNdr(tmsCaptor.capture(), eq("SANDBOX-AWB-DEMO-1-A1"));
+        assertEquals("OTHERS_REASON", tmsCaptor.getValue().reasonCode());
+
+        ArgumentCaptor<NdrIngestionService.NdrWebhookPayload> captor =
+                ArgumentCaptor.forClass(NdrIngestionService.NdrWebhookPayload.class);
+        verify(ingestionService).ingestNdrCreated(captor.capture());
+        assertEquals("DOOR_LOCKED", captor.getValue().reasonCode());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void registerWebhookNormalizesBareHostAndFullUrlAndUsesDeterministicIdempotencyKey() {
+        AdminAuthService authService = mock(AdminAuthService.class);
+        TmsClient tmsClient = mock(TmsClient.class);
+        AppProperties props = new AppProperties();
+        props.getTms().setWebhookPublicUrl("https://my-app.onrender.com/");
+        Environment env = mock(Environment.class);
+        when(env.getActiveProfiles()).thenReturn(new String[]{"prod"});
+        when(authService.isValidToken("Bearer ok")).thenReturn(true);
+        when(tmsClient.registerWebhook(any(), any()))
+                .thenReturn(new TmsActionResult(true, 200, "WEBHOOK-REGISTER-test", "{\"ok\":true}", false, null));
+
+        OpsController controller = new OpsController(
+                authService, mock(ShipmentRepository.class), mock(ConversationRepository.class),
+                mock(MessageRepository.class), mock(ShipmentEventRepository.class),
+                mock(RescueOutcomeRepository.class), mock(AiUsageLogRepository.class),
+                mock(BrandConfigRepository.class), mock(AiCostLedgerService.class),
+                mock(NdrIngestionService.class), mock(SlaReminderScheduler.class),
+                tmsClient, new PiiProtectionService(), props, env
+        );
+
+        // Bare host from env fallback appends /v1/webhooks/ndr
+        ResponseEntity<?> r1 = controller.registerWebhook("Bearer ok", null);
+        assertEquals(200, r1.getStatusCode().value());
+        Map<String, Object> body1 = (Map<String, Object>) r1.getBody();
+        assertEquals("https://my-app.onrender.com/v1/webhooks/ndr", body1.get("callbackUrl"));
+        assertEquals(true, body1.get("success"));
+
+        // Full callback URL is NOT double-appended and produces identical idempotency key
+        ResponseEntity<?> r2 = controller.registerWebhook("Bearer ok",
+                new OpsController.WebhookRegisterRequest("https://my-app.onrender.com/v1/webhooks/ndr/", null, null));
+        assertEquals(200, r2.getStatusCode().value());
+        Map<String, Object> body2 = (Map<String, Object>) r2.getBody();
+        assertEquals("https://my-app.onrender.com/v1/webhooks/ndr", body2.get("callbackUrl"));
+
+        ArgumentCaptor<TmsWebhookRegisterRequest> reqCaptor = ArgumentCaptor.forClass(TmsWebhookRegisterRequest.class);
+        ArgumentCaptor<String> keyCaptor = ArgumentCaptor.forClass(String.class);
+        verify(tmsClient, org.mockito.Mockito.times(2)).registerWebhook(reqCaptor.capture(), keyCaptor.capture());
+        assertEquals("https://my-app.onrender.com/v1/webhooks/ndr", reqCaptor.getAllValues().get(0).url());
+        assertEquals("https://my-app.onrender.com/v1/webhooks/ndr", reqCaptor.getAllValues().get(1).url());
+        assertEquals(keyCaptor.getAllValues().get(0), keyCaptor.getAllValues().get(1));
+    }
+
+    @Test
+    void registerWebhookRejectsUnauthenticatedAndNonHttpsInProd() {
+        AdminAuthService authService = mock(AdminAuthService.class);
+        TmsClient tmsClient = mock(TmsClient.class);
+        AppProperties props = new AppProperties();
+        Environment env = mock(Environment.class);
+        when(env.getActiveProfiles()).thenReturn(new String[]{"prod"});
+        when(authService.isValidToken("Bearer bad")).thenReturn(false);
+        when(authService.isValidToken("Bearer ok")).thenReturn(true);
+
+        OpsController controller = new OpsController(
+                authService, mock(ShipmentRepository.class), mock(ConversationRepository.class),
+                mock(MessageRepository.class), mock(ShipmentEventRepository.class),
+                mock(RescueOutcomeRepository.class), mock(AiUsageLogRepository.class),
+                mock(BrandConfigRepository.class), mock(AiCostLedgerService.class),
+                mock(NdrIngestionService.class), mock(SlaReminderScheduler.class),
+                tmsClient, new PiiProtectionService(), props, env
+        );
+
+        ResponseEntity<?> unauth = controller.registerWebhook("Bearer bad",
+                new OpsController.WebhookRegisterRequest("https://my-app.onrender.com", null, null));
+        assertEquals(401, unauth.getStatusCode().value());
+
+        ResponseEntity<?> httpInProd = controller.registerWebhook("Bearer ok",
+                new OpsController.WebhookRegisterRequest("http://localhost:8080", null, null));
+        assertEquals(400, httpInProd.getStatusCode().value());
     }
 }

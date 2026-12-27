@@ -143,6 +143,17 @@ class NdrQueueIntegrationTest {
         EnqueueResult attempt2Res = queueService.enqueue(attempt2, "WEBHOOK", null);
         assertTrue(attempt2Res.queued());
         assertEquals("AWB-101:2:ADDRESS_ISSUE", attempt2Res.dedupKey());
+
+        // Missing or legacy reason_code normalizes to OTHERS_REASON in dedup key and stored queue row
+        NdrWebhookPayload legacyReason = new NdrWebhookPayload(
+                null, "AWB-102", "BOAT", "boAt", "Riya", "9876543211",
+                "en", "COD", new BigDecimal("500.00"), 1, "CUSTOMER_UNAVAILABLE",
+                "Legacy alias", "560034", "Bengaluru", "Karnataka"
+        );
+        EnqueueResult legacyRes = queueService.enqueue(legacyReason, "WEBHOOK", null);
+        assertTrue(legacyRes.queued());
+        assertEquals("AWB-102:1:OTHERS_REASON", legacyRes.dedupKey());
+        assertEquals("OTHERS_REASON", queueRepo.findByDedupKey("AWB-102:1:OTHERS_REASON").orElseThrow().getReasonCode());
     }
 
     @Test

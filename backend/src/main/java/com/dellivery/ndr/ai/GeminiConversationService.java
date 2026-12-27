@@ -23,7 +23,9 @@ public class GeminiConversationService {
     private static final String SYSTEM_INSTRUCTION =
             "You are Dellivery NDR Rescue assistant. Keep replies concise, polite, and policy-safe. "
                     + "Never promise discounts, refunds, or free delivery. Never ask for raw sensitive IDs. "
-                    + "Always reply in the requested language (en, hi, hinglish, or ta).";
+                    + "Delivery reattempt policy: valid IST dates are today through +3 days excluding Sundays; valid slots are morning, afternoon, and evening only (no night deliveries). "
+                    + "Never claim that a reattempt, address update, prepaid switch, or RTO has been scheduled, updated, or completed unless the action has already been confirmed and executed. "
+                    + "Always reply in the requested language (en, hi, or ta).";
 
     private final AppProperties props;
     private final RestClient restClient;
@@ -50,6 +52,8 @@ public class GeminiConversationService {
         long start = System.currentTimeMillis();
         String apiKey = props.getAi().getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
+            log.info("[AI_GEN] Triggered deterministic reply fallback (no GEMINI_API_KEY) awb={} convId={} lang={}",
+                    awb, conversationId, language);
             String fallback = deterministicReply(language, contextSummary);
             int latency = (int) (System.currentTimeMillis() - start);
             costLedger.recordGenerativeUsage(conversationId, awb, "GENERATE_REPLY", 0, 0, 0, 0, true, latency);
@@ -58,6 +62,7 @@ public class GeminiConversationService {
 
         try {
             String model = props.getAi().getGenerativeModel();
+            log.info("[AI_GEN] Calling live model={} awb={} convId={} lang={}", model, awb, conversationId, language);
             String historySection = (recentHistory == null || recentHistory.isBlank())
                     ? ""
                     : "\nRecent conversation (redacted):\n" + recentHistory.trim();
@@ -113,6 +118,8 @@ public class GeminiConversationService {
 
             costLedger.recordGenerativeUsage(conversationId, awb, "GENERATE_REPLY",
                     promptTokens, cachedTokens, outputTokens, thoughtTokens, false, latency);
+            log.info("[AI_GEN] Live reply complete awb={} convId={} finishReason={} latencyMs={} inTok={} outTok={}",
+                    awb, conversationId, finishReason, latency, promptTokens, outputTokens);
             return (replyText == null || replyText.isBlank()) ? deterministicReply(language, contextSummary) : replyText.trim();
         } catch (Exception ex) {
             log.warn("Live Generative API call failed, falling back deterministically: {}", ex.getMessage());
@@ -129,14 +136,12 @@ public class GeminiConversationService {
             return switch (language) {
                 case "hi" -> "धन्यवाद! पता अपडेट करने के लिए कृपया घर/फ्लैट नंबर, गली, लैंडमार्क, शहर और 6-अंकों का पिनकोड साझा करें (या नीचे 'Update Address' फॉर्म का उपयोग करें) ताकि हम सेवा उपलब्धता जांच कर दोबारा डिलीवरी कर सकें।";
                 case "ta" -> "நன்றி! முகவரியை புதுப்பிக்க வீடு/பிளாட் எண், தெரு, அடையாளம், நகரம் மற்றும் 6 இலக்க பின்கோடை பகிரவும் (அல்லது கீழே உள்ள 'Update Address' படிவத்தைப் பயன்படுத்தவும்).";
-                case "hinglish" -> "Shukriya! Address update karne ke liye kripya house/flat number, street, landmark, city aur 6-digit pincode share karein (ya neeche 'Update Address' form use karein) taaki hum serviceability check karke reattempt kar sakein.";
                 default -> "Thank you! To update your delivery address, please share your house/flat number, street, nearby landmark, city, and 6-digit pincode (or use the Update Address form below) so we can verify serviceability before reattempting.";
             };
         }
         return switch (language) {
             case "hi" -> "धन्यवाद! कृपया अपनी पसंदीदा डिलीवरी तारीख (आज से 3 दिन के भीतर, रविवार को छोड़कर) और स्लॉट (morning/afternoon/evening) बताएं, या अपना अपडेट किया हुआ पता और पिनकोड साझा करें।";
             case "ta" -> "நன்றி! தயவுசெய்து விருப்பமான தேதி (இன்று முதல் 3 நாட்களுக்குள், ஞாயிறு தவிர) மற்றும் நேரம் (morning/afternoon/evening), அல்லது புதிய முகவரி மற்றும் பின்கோடை பகிரவும்.";
-            case "hinglish" -> "Shukriya! Kripya apni preferred delivery date (aaj se +3 din, Sunday chhodkar) aur slot (morning/afternoon/evening) batayein, ya updated address aur pincode share karein.";
             default -> "Thank you! Please share your preferred IST delivery date (today through +3 days, excluding Sundays) and slot (morning/afternoon/evening), or submit your updated address with pincode.";
         };
     }

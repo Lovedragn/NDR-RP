@@ -36,6 +36,10 @@ _Avoid_: Opt-out, unsubscribe
 A customer's explicit `STOP` instruction permanently blocking all outbound messages for that **Shipment**, distinct from a **Refusal**.
 _Avoid_: Refusal, mute, cancel
 
+**No-Reply Turn**:
+An inbound customer message (such as a closing acknowledgment like *"ok"*, *"thanks"*, or *"welcome"*) that requires no outbound reply from the assistant, distinct from an **Opt-Out** or **Human Takeover**.
+_Avoid_: Mute, silent skip, ignored message
+
 **Escalated**:
 A conversation handed over to a human operator because the customer asked for a person/call, crossed a safety threshold, or timed out after the **SLA Reminder**.
 _Avoid_: Support ticket, fallback
@@ -55,3 +59,11 @@ _Avoid_: Ping, welcome message, blast
 **NDR Intake Pause**:
 An operator state that pauses automatic **NDR** polling and automated **Starter Message** dispatch while incoming events stay queued for later processing.
 _Avoid_: Shutdown, mute, stop
+
+**Decision Model (System One)**:
+The classification step that interprets a customer's redacted message into a single recovery intent alongside safety probabilities for **Opt-Out**, **Refusal**, and escalation.
+_Avoid_: Router bot, reply generator
+
+**Generative Model (System Two)**:
+The reply-generation step used when templates cannot cover a customer turn, producing a concise, policy-safe response grounded in recent redacted conversation history.
+_Avoid_: Decision engine, classifier

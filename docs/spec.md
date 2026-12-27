@@ -8,7 +8,7 @@ Indian D2C **Brands** shipping Cash-on-Delivery **Shipments** lose significant r
 
 ## Solution
 
-Build **Dellivery NDR Rescue**: a modular-monolith rescue system where dual Gemini AI models understand and recommend, deterministic Java validates and executes every policy gate and write, and Dellivery TMS performs the actual **Shipment** operation on the existing AWB. Customers interact in a text-only WhatsApp-style multilingual chat (`en`, `hi`, `hinglish`, `ta`) with explicit opt-out hints and confirmations, while operators monitor rescues, real token-based AI costs, and **Human Takeover** from a Next.js Ops Console with a built-in Admin Demo Panel.
+Build **Dellivery NDR Rescue**: a modular-monolith rescue system where dual Gemini AI models understand and recommend, deterministic Java validates and executes every policy gate and write, and Dellivery TMS performs the actual **Shipment** operation on the existing AWB. Customers interact in a text-only WhatsApp-style multilingual chat (`en`, `hi`, `ta`) with explicit opt-out hints and confirmations, while operators monitor rescues, real token-based AI costs, and **Human Takeover** from a Next.js Ops Console with a built-in Admin Demo Panel.
 
 ## User Stories
 
@@ -16,7 +16,7 @@ Build **Dellivery NDR Rescue**: a modular-monolith rescue system where dual Gemi
 2. As a production operator deploying to Render, I want production ingestion to run strictly webhook-only (with background polling disabled), so that the backend never burns the 30 req/min TMS rate budget on idle polling.
 3. As a hackathon judge or operator, I want to log into the Ops Console using a login screen with prefilled test admin credentials, so that I can test the console immediately without manual credential lookup.
 4. As an operator in the Admin Demo Panel, I want to create and trigger sandbox **NDR** events via the TMS sandbox API, so that I can demonstrate end-to-end rescue flows live without requiring an external webhook tunnel.
-5. As a customer receiving a first **NDR** message, I want the message written in my preferred language (`en`, `hi`, `ta`, falling back to `en` when blank or unknown, and supporting Roman-script Hinglish in replies), so that I can resolve my delivery effortlessly.
+5. As a customer receiving a first **NDR** message, I want the message written in my preferred language (`en`, `hi`, `ta`, falling back to `en` when blank or unknown), so that I can resolve my delivery effortlessly.
 6. As a customer receiving any starter outreach message, I want a clear localized `"Reply STOP to stop messages"` footer, so that I always know how to **Opt-Out**.
 7. As a customer, I want to reply `STOP` (or equivalent explicit opt-out keyword) at any time—even during **Human Takeover**—and immediately trigger **Opt-Out** with zero AI calls and permanent outbound blocking, so that I never receive unwanted messages again.
 8. As a frustrated customer writing *"can you please stop it"* or *"stop texting me"*, I want the decision model to recognize my opt-out request so that high-confidence requests immediately trigger **Opt-Out** with one calm closing acknowledgment (or one clear disambiguation prompt when uncertain).

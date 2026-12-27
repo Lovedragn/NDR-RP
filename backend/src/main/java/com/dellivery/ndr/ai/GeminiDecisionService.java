@@ -13,6 +13,7 @@ import org.springframework.web.client.RestClient;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * System One classifier (gemini-decision-2). Returns calibrated probabilities with 0 output tokens.
@@ -22,6 +23,17 @@ import java.util.Map;
 public class GeminiDecisionService {
 
     private static final Logger log = LoggerFactory.getLogger(GeminiDecisionService.class);
+
+    private static final Set<String> CLOSING_ACKNOWLEDGMENTS = Set.of(
+            "ok", "okay", "k", "kk", "okey", "okie",
+            "thanks", "thank you", "thankyou", "thx", "ty", "thanks a lot", "thank you so much",
+            "ok thanks", "okay thanks", "ok thank you", "okay thank you", "no thanks",
+            "welcome", "you are welcome", "youre welcome", "ur welcome",
+            "hmm", "hm", "hmmm", "noted", "got it", "understood",
+            "alright", "all right", "fine", "cool", "great", "good", "nice", "done", "sure", "yep", "yup",
+            "shukriya", "dhanyawad", "dhanyavaad", "nandri", "theek hai", "thik hai", "achha", "accha",
+            "👍", "🙏", "👌"
+    );
 
     private final AppProperties props;
     private final RestClient restClient;
@@ -48,6 +60,8 @@ public class GeminiDecisionService {
         long start = System.currentTimeMillis();
         String apiKey = props.getAi().getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
+            log.info("[AI_DECISION] Triggered deterministic fallback (no GEMINI_API_KEY) awb={} convId={} status={}",
+                    awb, conversationId, currentStatus);
             DecisionResult res = deterministicClassify(redactedText, currentStatus);
             int latency = (int) (System.currentTimeMillis() - start);
             costLedger.recordDecisionUsage(conversationId, awb, "CLASSIFY_TURN", 0, 0, true, latency);
@@ -56,6 +70,7 @@ public class GeminiDecisionService {
 
         try {
             String model = props.getAi().getDecisionModel();
+            log.info("[AI_DECISION] Calling live model={} awb={} convId={} status={}", model, awb, conversationId, currentStatus);
             Map<String, String> intentCriteria = new LinkedHashMap<>();
             intentCriteria.put("OPT_OUT_REQUEST", "Customer wants to stop receiving messages/notifications (opt out).");
             intentCriteria.put("REFUSE_DELIVERY", "Customer wants to cancel the order, refuse delivery, or return to origin.");
@@ -68,6 +83,12 @@ public class GeminiDecisionService {
             intentCriteria.put("ADDRESS_UPDATE", "Customer wants to update or correct their delivery address, landmark, or pincode.");
             intentCriteria.put("REATTEMPT", "Customer wants to reschedule or reattempt delivery (date/time slot).");
             intentCriteria.put("UNKNOWN", "Message is unclear or does not match any other intent.");
+
+            Map<String, String> languageCriteria = new LinkedHashMap<>();
+            languageCriteria.put("keep", "Keep the current conversation language.");
+            languageCriteria.put("en", "Customer explicitly requested English or switched to English.");
+            languageCriteria.put("hi", "Customer explicitly requested Hindi or switched to Hindi.");
+            languageCriteria.put("ta", "Customer explicitly requested Tamil or switched to Tamil.");
 
             Map<String, Object> questions = Map.of(
                     "intent", Map.of(
@@ -90,6 +111,15 @@ public class GeminiDecisionService {
                     "needs_generative_reply", Map.of(
                             "type", "noul",
                             "instructions", "If no fixed safety gate or confirmation template handles this turn, does replying helpfully require a free-form generative response?"
+                    ),
+                    "reply_required", Map.of(
+                            "type", "noul",
+                            "instructions", "Does this customer message require an outbound reply from the assistant? Return low probability for pure closing acknowledgments (e.g., ok, okay, thanks, thank you, welcome, hmm, noted, got it, alright, fine, cool), especially when the conversation status is already RESOLVED."
+                    ),
+                    "language", Map.of(
+                            "type", "choice",
+                            "instructions", "Only if the customer explicitly requests or switches to another language, pick that language; otherwise return keep.",
+                            "criteria", languageCriteria
                     )
             );
 
@@ -137,6 +167,8 @@ public class GeminiDecisionService {
             DecisionResult parsed = parseLiveDecisionResponse(resp, redactedText, currentStatus);
             int latency = (int) (System.currentTimeMillis() - start);
             costLedger.recordDecisionUsage(conversationId, awb, "CLASSIFY_TURN", sharedInput, questionTokens, false, latency);
+            log.info("[AI_DECISION] Live result awb={} convId={} intent={} conf={} latencyMs={} inTok={} qTok={}",
+                    awb, conversationId, parsed.intent(), parsed.confidence(), latency, sharedInput, questionTokens);
             return new DecisionResult(
                     parsed.intent(),
                     parsed.confidence(),
@@ -144,9 +176,11 @@ public class GeminiDecisionService {
                     parsed.refusalProbability(),
                     parsed.escalationProbability(),
                     parsed.generativeReplyProbability(),
+                    parsed.replyRequiredProbability(),
                     false,
                     sharedInput,
-                    questionTokens
+                    questionTokens,
+                    parsed.replyLanguage()
             );
         } catch (Exception ex) {
             log.warn("Live Decision API call failed, falling back deterministically: {}", ex.getMessage());
@@ -209,11 +243,24 @@ public class GeminiDecisionService {
         }
 
         // Reattempt / schedule
-        if (containsAny(text, "tomorrow", "today", "morning", "afternoon", "evening", "reattempt", "reschedule", "deliver", "kal", "aaj", "subah", "shaam", "dopahar", "2026-", "2027-")) {
-            return new DecisionResult(Intent.REATTEMPT, 0.84, 0.0, 0.0, 0.0, 0.65, true, 0, 0);
+        if (containsAny(text, "day after", "dayafter", "tomorro", "tomorrow", "today", "morning", "afternoon", "evening", "reattempt", "reschedule", "deliver", "parso", "parsoon", "kal", "aaj", "subah", "shaam", "dopahar", "2026-", "2027-")) {
+            return new DecisionResult(Intent.REATTEMPT, 0.84, 0.0, 0.0, 0.0, 0.65, 1.0, true, 0, 0, null);
         }
 
-        return new DecisionResult(Intent.UNKNOWN, 0.45, 0.05, 0.05, 0.05, 0.75, true, 0, 0);
+        // Pure closing acknowledgments (No-Reply Turn) when not awaiting confirmation
+        if (!"WAITING_FOR_CONFIRMATION".equalsIgnoreCase(currentStatus) && isClosingAcknowledgment(text)) {
+            return new DecisionResult(Intent.UNKNOWN, 0.85, 0.0, 0.0, 0.0, 0.0, 0.05, true, 0, 0, null);
+        }
+
+        return new DecisionResult(Intent.UNKNOWN, 0.45, 0.05, 0.05, 0.05, 0.75, 1.0, true, 0, 0, null);
+    }
+
+    private static boolean isClosingAcknowledgment(String text) {
+        String normalized = text
+                .replaceAll("[.,!?;:'\"()\\[\\]{}\\-]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return !normalized.isEmpty() && CLOSING_ACKNOWLEDGMENTS.contains(normalized);
     }
 
     private DecisionResult parseLiveDecisionResponse(JsonNode resp, String redactedText, String currentStatus) {
@@ -238,7 +285,9 @@ public class GeminiDecisionService {
                             (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? conf : 0.0);
                     double genReply = extractNoulProb(answers.path("needs_generative_reply"),
                             intent == Intent.UNKNOWN ? 0.75 : 0.0);
-                    return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, false, 0, 0);
+                    double replyRequired = extractNoulProb(answers.path("reply_required"), 1.0);
+                    String replyLanguage = parseReplyLanguage(answers.path("language"));
+                    return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, replyRequired, false, 0, 0, replyLanguage);
                 }
             }
             // Support array-shaped Decisions API responses ({ answers: [...] }) or JSON text inside candidates
@@ -249,9 +298,16 @@ public class GeminiDecisionService {
                 if (!choice.isBlank()) {
                     Intent intent = Intent.valueOf(choice.trim().toUpperCase(Locale.ROOT));
                     double genReply = intent == Intent.UNKNOWN ? 0.75 : 0.0;
+                    double replyRequired = 1.0;
+                    String replyLanguage = null;
                     for (JsonNode ans : answers) {
-                        if ("needs_generative_reply".equalsIgnoreCase(ans.path("id").asText(""))) {
+                        String id = ans.path("id").asText("");
+                        if ("needs_generative_reply".equalsIgnoreCase(id)) {
                             genReply = extractNoulProb(ans, genReply);
+                        } else if ("reply_required".equalsIgnoreCase(id)) {
+                            replyRequired = extractNoulProb(ans, replyRequired);
+                        } else if ("language".equalsIgnoreCase(id)) {
+                            replyLanguage = parseReplyLanguage(ans);
                         }
                     }
                     return new DecisionResult(
@@ -261,9 +317,11 @@ public class GeminiDecisionService {
                             intent == Intent.REFUSE_DELIVERY ? (conf > 0 ? conf : 0.85) : 0.0,
                             (intent == Intent.ABUSIVE_OR_ANGRY || intent == Intent.REQUEST_HUMAN) ? (conf > 0 ? conf : 0.85) : 0.0,
                             genReply,
+                            replyRequired,
                             false,
                             0,
-                            0
+                            0,
+                            replyLanguage
                     );
                 }
             }
@@ -286,7 +344,10 @@ public class GeminiDecisionService {
                         double genReply = json.has("generativeReplyProbability")
                                 ? clamp01(json.path("generativeReplyProbability").asDouble(0.0))
                                 : (intent == Intent.UNKNOWN ? 0.75 : 0.0);
-                        return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, false, 0, 0);
+                        double replyRequired = json.has("replyRequiredProbability")
+                                ? clamp01(json.path("replyRequiredProbability").asDouble(1.0))
+                                : 1.0;
+                        return new DecisionResult(intent, conf, optOut, refusal, escalation, genReply, replyRequired, false, 0, 0, null);
                     }
                 }
                 String normalized = text.trim().toUpperCase(Locale.ROOT);
@@ -346,6 +407,18 @@ public class GeminiDecisionService {
             }
         }
         return resp.path("question_tokens").asInt(0);
+    }
+
+    private static String parseReplyLanguage(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        String raw = node.path("choice").asText(node.path("value").asText("")).trim().toLowerCase(Locale.ROOT);
+        return switch (raw) {
+            case "en", "hi", "ta" -> raw;
+            case "hinglish" -> "hi";
+            default -> null;
+        };
     }
 
     private static double clamp01(double v) {

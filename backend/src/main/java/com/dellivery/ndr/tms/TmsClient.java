@@ -58,6 +58,7 @@ public class TmsClient {
     }
 
     public Optional<TmsShipment> getShipment(String awb) {
+        log.info("[TMS] GET /v1/shipments/{}", awb);
         enforceRateAndCooldown();
         try {
             ResponseEntity<TmsShipment> resp = restClient.get()
@@ -86,6 +87,7 @@ public class TmsClient {
         String safeStatus = (status == null || status.isBlank()) ? "open" : status.trim();
         int safePage = Math.max(1, page);
         int safePerPage = Math.min(100, Math.max(1, perPage));
+        log.info("[TMS] GET /v1/ndr status={} page={} perPage={}", safeStatus, safePage, safePerPage);
 
         int maxRetries = Math.max(0, props.getTms().getMax5xxRetries());
         long backoffMs = Math.max(10L, props.getTms().getRetryInitialBackoffMs());
@@ -124,6 +126,7 @@ public class TmsClient {
     }
 
     public PincodeServiceability checkPincode(String pincode) {
+        log.info("[TMS] GET /v1/pincodes/{}", pincode);
         enforceRateAndCooldown();
         try {
             PincodeServiceability result = restClient.get()
@@ -215,9 +218,12 @@ public class TmsClient {
         Optional<IdempotencyRecord> existing = idempotencyRepo.findByIdempotencyKey(key);
         if (existing.isPresent() && "COMPLETED".equals(existing.get().getState())) {
             IdempotencyRecord rec = existing.get();
+            log.info("[TMS] Idempotent replay op={} awb={} key={} status={}",
+                    operationType, awb, key, rec.getResponseStatus());
             return new TmsActionResult(true, rec.getResponseStatus() == null ? 200 : rec.getResponseStatus(),
                     key, rec.getResponseBody(), true, null);
         }
+        log.info("[TMS] POST {} op={} awb={} key={}", path, operationType, awb, key);
 
         String jsonPayload = serialize(payload);
         IdempotencyRecord record = existing.orElseGet(() -> {
@@ -252,6 +258,7 @@ public class TmsClient {
                 record.setState("COMPLETED");
                 record.setUpdatedAt(Instant.now());
                 idempotencyRepo.save(record);
+                log.info("[TMS] POST succeeded op={} awb={} key={} status={}", operationType, awb, key, code);
                 return new TmsActionResult(true, code, key, resp.getBody(), false, null);
             } catch (HttpStatusCodeException ex) {
                 lastError = ex;
@@ -271,6 +278,8 @@ public class TmsClient {
                 record.setState("FAILED");
                 record.setUpdatedAt(Instant.now());
                 idempotencyRepo.save(record);
+                log.warn("[TMS] POST failed op={} awb={} key={} status={} error={}",
+                        operationType, awb, key, code, ex.getMessage());
                 return new TmsActionResult(false, code, key, ex.getResponseBodyAsString(), false, ex.getMessage());
             } catch (TmsRateLimitException ex) {
                 record.setResponseStatus(429);

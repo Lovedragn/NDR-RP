@@ -49,6 +49,8 @@ public class AppProperties {
     public static class TmsProps {
         private String baseUrl = "https://d2fx6o52qv8n2b.cloudfront.net";
         private String apiKey = "";
+        private String webhookPublicUrl = "";
+        private String webhookSecret = "";
         private int rateLimitPerMinute = 30;
         private int max5xxRetries = 3;
         private long retryInitialBackoffMs = 100;
@@ -60,6 +62,10 @@ public class AppProperties {
         public void setBaseUrl(String baseUrl) { this.baseUrl = baseUrl; }
         public String getApiKey() { return apiKey; }
         public void setApiKey(String apiKey) { this.apiKey = apiKey; }
+        public String getWebhookPublicUrl() { return webhookPublicUrl; }
+        public void setWebhookPublicUrl(String webhookPublicUrl) { this.webhookPublicUrl = webhookPublicUrl; }
+        public String getWebhookSecret() { return webhookSecret; }
+        public void setWebhookSecret(String webhookSecret) { this.webhookSecret = webhookSecret; }
         public int getRateLimitPerMinute() { return rateLimitPerMinute; }
         public void setRateLimitPerMinute(int v) { this.rateLimitPerMinute = v; }
         public int getMax5xxRetries() { return max5xxRetries; }
@@ -154,6 +160,7 @@ public class AppProperties {
         private double optOutUncertainThreshold = 0.45;
         private double escalationConfidenceThreshold = 0.70;
         private double generativeReplyThreshold = 0.50;
+        private double replyRequiredThreshold = 0.50;
 
         public String getApiKey() { return apiKey; }
         public void setApiKey(String apiKey) { this.apiKey = apiKey; }
@@ -171,6 +178,8 @@ public class AppProperties {
         public void setEscalationConfidenceThreshold(double v) { this.escalationConfidenceThreshold = v; }
         public double getGenerativeReplyThreshold() { return generativeReplyThreshold; }
         public void setGenerativeReplyThreshold(double v) { this.generativeReplyThreshold = v; }
+        public double getReplyRequiredThreshold() { return replyRequiredThreshold; }
+        public void setReplyRequiredThreshold(double v) { this.replyRequiredThreshold = v; }
     }
 
     public static class PricingProps {

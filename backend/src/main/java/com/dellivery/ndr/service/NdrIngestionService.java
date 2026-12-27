@@ -3,6 +3,8 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.LanguageSupport;
+import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.BrandConfig;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
@@ -15,12 +17,13 @@ import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
-import com.dellivery.ndr.safety.LanguageResolverService;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.safety.TemplateCatalogService;
 import com.dellivery.ndr.tms.TmsClient;
 import com.dellivery.ndr.tms.TmsModels.RtoRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,6 +35,8 @@ import java.util.Optional;
 @Service
 public class NdrIngestionService {
 
+    private static final Logger log = LoggerFactory.getLogger(NdrIngestionService.class);
+
     private final ShipmentRepository shipmentRepo;
     private final ConversationRepository conversationRepo;
     private final MessageRepository messageRepo;
@@ -40,7 +45,6 @@ public class NdrIngestionService {
     private final BrandConfigRepository brandRepo;
     private final RedisScratchpadService redis;
     private final PiiProtectionService pii;
-    private final LanguageResolverService languageResolver;
     private final TemplateCatalogService templates;
     private final TmsClient tmsClient;
     private final AppProperties props;
@@ -54,7 +58,6 @@ public class NdrIngestionService {
             BrandConfigRepository brandRepo,
             RedisScratchpadService redis,
             PiiProtectionService pii,
-            LanguageResolverService languageResolver,
             TemplateCatalogService templates,
             TmsClient tmsClient,
             AppProperties props
@@ -67,7 +70,6 @@ public class NdrIngestionService {
         this.brandRepo = brandRepo;
         this.redis = redis;
         this.pii = pii;
-        this.languageResolver = languageResolver;
         this.templates = templates;
         this.tmsClient = tmsClient;
         this.props = props;
@@ -79,10 +81,13 @@ public class NdrIngestionService {
         String eventId = (payload.eventId() == null || payload.eventId().isBlank())
                 ? "ndr-" + awb + "-a" + (payload.attemptNo() == null ? 1 : payload.attemptNo())
                 : payload.eventId().trim();
+        log.info("[INGEST] Triggered ingestNdrCreated awb={} eventId={} brand={} attempt={} reason={} lang={}",
+                awb, eventId, payload.brandCode(), payload.attemptNo(), payload.reasonCode(), payload.preferredLanguage());
 
         // Redis dedup lock + DB check
         if (!redis.acquireDedupLock(awb, eventId)) {
             Optional<Conversation> latest = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb);
+            log.info("[INGEST] Deduplicated by Redis lock awb={} eventId={}", awb, eventId);
             return new IngestionResult(true, awb, latest.map(Conversation::getId).orElse(null),
                     "DEDUPLICATED", "Duplicate NDR event ignored by dedup lock.");
         }
@@ -90,6 +95,7 @@ public class NdrIngestionService {
         Optional<Shipment> existingOpt = shipmentRepo.findByAwb(awb);
         if (existingOpt.isPresent() && eventId.equals(existingOpt.get().getLastNdrEventId())) {
             Optional<Conversation> latest = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb);
+            log.info("[INGEST] Deduplicated by DB check awb={} eventId={}", awb, eventId);
             return new IngestionResult(true, awb, latest.map(Conversation::getId).orElse(null),
                     "DEDUPLICATED", "Duplicate NDR event ignored by DB check.");
         }
@@ -98,8 +104,7 @@ public class NdrIngestionService {
         BrandConfig brand = brandRepo.findById(brandCode)
                 .orElseGet(() -> brandRepo.findById("DEFAULT")
                         .orElse(new BrandConfig("DEFAULT", "Dellivery Partner Brand", "en", "Delivery Support")));
-        String normalizedLang = languageResolver.normalizePreferredLanguage(
-                payload.preferredLanguage() != null ? payload.preferredLanguage() : brand.getDefaultLanguage());
+        String preferredLang = LanguageSupport.normalize(payload.preferredLanguage());
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
 
         Shipment shipment = existingOpt.orElseGet(Shipment::new);
@@ -112,11 +117,13 @@ public class NdrIngestionService {
             shipment.setCustomerPhoneHash(pii.hashPhone(payload.customerPhone()));
             shipment.setCustomerPhoneMasked(pii.maskPhone(payload.customerPhone()));
         }
-        shipment.setPreferredLanguage(normalizedLang);
+        shipment.setPreferredLanguage(preferredLang);
         shipment.setPaymentMode(payload.paymentMode() == null ? "COD" : payload.paymentMode().toUpperCase(Locale.ROOT));
         shipment.setCodAmount(payload.codAmount() == null ? BigDecimal.ZERO : payload.codAmount());
         shipment.setAttemptNo(attemptNo);
-        shipment.setReasonCode(payload.reasonCode() == null ? "CUSTOMER_UNAVAILABLE" : payload.reasonCode().toUpperCase(Locale.ROOT));
+        String rawReason = payload.reasonCode();
+        NdrReasonCode canonicalReason = NdrReasonCode.fromRaw(rawReason);
+        shipment.setReasonCode(canonicalReason.name());
         shipment.setCourierRemark(payload.courierRemark());
         shipment.setPincode(payload.pincode());
         shipment.setCity(payload.city());
@@ -131,14 +138,19 @@ public class NdrIngestionService {
         conv.setShipmentId(shipment.getId());
         conv.setAwb(awb);
         conv.setAttemptNo(attemptNo);
-        conv.setLanguage(normalizedLang);
+        conv.setLanguage(preferredLang);
         conv.setStatus(ConversationStatus.CREATED);
         conv.setCreatedAt(Instant.now());
         conv.setUpdatedAt(conv.getCreatedAt());
         conv = conversationRepo.save(conv);
 
-        recordEvent(shipment.getId(), conv.getId(), awb, "NDR_CREATED", "WEBHOOK",
-                "NDR received (attempt " + attemptNo + ", reason=" + shipment.getReasonCode() + ")");
+        String ndrSummary = "NDR received (attempt " + attemptNo + ", reason=" + shipment.getReasonCode();
+        if (NdrReasonCode.needsRawAudit(rawReason)) {
+            String rawLabel = (rawReason == null || rawReason.isBlank()) ? "<missing>" : rawReason.trim();
+            ndrSummary += ", raw_reason=" + rawLabel;
+        }
+        ndrSummary += ")";
+        recordEvent(shipment.getId(), conv.getId(), awb, "NDR_CREATED", "WEBHOOK", ndrSummary);
 
         // Deterministic max-attempts auto-RTO (attempt_no > 5, 0 AI calls)
         if (attemptNo > props.getNdr().getMaxAttempts()) {
@@ -160,7 +172,7 @@ public class NdrIngestionService {
             outcome.setAwb(awb);
             outcome.setBrandCode(shipment.getBrandCode());
             outcome.setReasonCode(shipment.getReasonCode());
-            outcome.setLanguage(normalizedLang);
+            outcome.setLanguage(preferredLang);
             outcome.setOutcome("RTO_AUTO_MAX_ATTEMPTS");
             outcome.setActionTaken("RTO");
             outcome.setIdempotencyKey(key);
@@ -177,6 +189,8 @@ public class NdrIngestionService {
                 saveOutboundMessage(conv, "TPL_AUTO_RTO",
                         "Your shipment (" + awb + ") has exceeded maximum delivery attempts and is being returned to origin (RTO).");
             }
+            log.info("[INGEST] Auto-RTO completed awb={} convId={} key={} tmsSuccess={}",
+                    awb, conv.getId(), key, rtoResult.success());
             return new IngestionResult(false, awb, conv.getId(), "RTO_AUTO_MAX_ATTEMPTS",
                     "Auto-RTO executed deterministically with key " + key);
         }
@@ -188,17 +202,20 @@ public class NdrIngestionService {
             conversationRepo.save(conv);
             recordEvent(shipment.getId(), conv.getId(), awb, "OUTREACH_BLOCKED_OPT_OUT", "POLICY_GATE",
                     "Starter outreach blocked because shipment is already opted out.");
+            log.info("[INGEST] Starter outreach blocked (opted out) awb={} convId={}", awb, conv.getId());
             return new IngestionResult(false, awb, conv.getId(), "OPTED_OUT",
                     "Shipment already opted out; zero outbound messages sent.");
         }
 
         String tplKey = templates.starterTemplateKey(shipment.getReasonCode(), shipment.getCourierRemark());
-        String starterText = templates.renderStarter(tplKey, shipment.getBrandName(), awb, normalizedLang);
+        String starterText = templates.renderStarter(tplKey, shipment.getBrandName(), awb, preferredLang);
         saveOutboundMessage(conv, tplKey, starterText);
         conv.setStatus(ConversationStatus.WAITING_FOR_CUSTOMER);
         conv.setLastOutboundAt(Instant.now());
         conv.setUpdatedAt(Instant.now());
         conversationRepo.save(conv);
+        log.info("[INGEST] Starter outreach sent awb={} convId={} tplKey={} lang={}",
+                awb, conv.getId(), tplKey, preferredLang);
         return new IngestionResult(false, awb, conv.getId(), "WAITING_FOR_CUSTOMER", starterText);
     }
 
@@ -214,6 +231,7 @@ public class NdrIngestionService {
         msg.setTemplateKey(tplKey);
         msg.setCreatedAt(Instant.now());
         messageRepo.save(msg);
+        redis.appendConversationTurn(conv.getAwb(), conv.getId(), "BOT", body);
     }
 
     private void recordEvent(Long shipmentId, Long convId, String awb, String type, String source, String summary) {

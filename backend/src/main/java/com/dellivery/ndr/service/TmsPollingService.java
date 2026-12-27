@@ -63,6 +63,7 @@ public class TmsPollingService {
     private static final int MAX_PAGES_PER_SYNC = 20;
 
     public SyncResult syncFromTms(String source) {
+        log.info("[TMS_POLL] Triggered syncFromTms source={}", source);
         int fetched = 0;
         int enqueued = 0;
         int duplicates = 0;
@@ -87,7 +88,10 @@ public class TmsPollingService {
             page = parsedPage.nextPage();
             pagesRead++;
         }
-        return new SyncResult(fetched, enqueued, duplicates, source, Instant.now());
+        SyncResult result = new SyncResult(fetched, enqueued, duplicates, source, Instant.now());
+        log.info("[TMS_POLL] Finished syncFromTms source={} pages={} fetched={} enqueued={} duplicates={}",
+                source, pagesRead, fetched, enqueued, duplicates);
+        return result;
     }
 
     private ParsedPage parseNdrPage(String raw) {
@@ -114,25 +118,46 @@ public class TmsPollingService {
 
             List<ParsedNdr> parsed = new ArrayList<>();
             for (JsonNode n : arr) {
-                String awb = text(n, "awb", "shipment_awb", "tracking_number");
+                List<JsonNode> scopes = new ArrayList<>();
+                scopes.add(n);
+                JsonNode customer = n.get("customer");
+                JsonNode address = n.get("address");
+                JsonNode shipmentNode = n.get("shipment");
+                if (shipmentNode != null && shipmentNode.isObject()) {
+                    scopes.add(shipmentNode);
+                    if (shipmentNode.has("customer") && shipmentNode.get("customer").isObject()) {
+                        scopes.add(shipmentNode.get("customer"));
+                    }
+                    if (shipmentNode.has("address") && shipmentNode.get("address").isObject()) {
+                        scopes.add(shipmentNode.get("address"));
+                    }
+                }
+                if (customer != null && customer.isObject()) {
+                    scopes.add(customer);
+                }
+                if (address != null && address.isObject()) {
+                    scopes.add(address);
+                }
+
+                String awb = textFromScopes(scopes, "awb", "shipment_awb", "tracking_number");
                 if (awb == null || awb.isBlank()) {
                     continue;
                 }
-                String eventId = text(n, "event_id", "eventId");
-                String ndrId = text(n, "ndr_id", "ndrId", "id");
-                String brandCode = text(n, "brand_code", "brandCode", "brand");
-                String brandName = text(n, "brand_name", "brandName");
-                String customerName = text(n, "customer_name", "customerName");
-                String customerPhone = text(n, "customer_phone", "customerPhone", "phone");
-                String preferredLanguage = text(n, "preferred_language", "preferredLanguage", "language");
-                String paymentMode = text(n, "payment_mode", "paymentMode");
-                BigDecimal codAmount = decimal(n, "cod_amount", "codAmount");
-                Integer attemptNo = integer(n, "attempt_no", "attemptNo", "attempt");
-                String reasonCode = text(n, "reason_code", "reasonCode", "reason");
-                String courierRemark = text(n, "courier_remark", "courierRemark", "remark");
-                String pincode = text(n, "pincode", "postal_code", "zip");
-                String city = text(n, "city");
-                String state = text(n, "state");
+                String eventId = textFromScopes(scopes, "event_id", "eventId");
+                String ndrId = textFromScopes(scopes, "ndr_id", "ndrId", "id");
+                String brandCode = textFromScopes(scopes, "brand_code", "brandCode", "brand");
+                String brandName = textFromScopes(scopes, "brand_name", "brandName", "brand");
+                String customerName = textFromScopes(scopes, "customer_name", "customerName", "name");
+                String customerPhone = textFromScopes(scopes, "customer_phone", "customerPhone", "phone");
+                String preferredLanguage = textFromScopes(scopes, "preferred_language", "preferredLanguage", "language");
+                String paymentMode = textFromScopes(scopes, "payment_mode", "paymentMode");
+                BigDecimal codAmount = decimalFromScopes(scopes, "cod_amount", "codAmount");
+                Integer attemptNo = integerFromScopes(scopes, "attempt_no", "attemptNo", "attempt");
+                String reasonCode = textFromScopes(scopes, "reason_code", "reasonCode", "reason");
+                String courierRemark = textFromScopes(scopes, "courier_remark", "courierRemark", "remark");
+                String pincode = textFromScopes(scopes, "pincode", "postal_code", "postalCode", "zip");
+                String city = textFromScopes(scopes, "city");
+                String state = textFromScopes(scopes, "state");
 
                 NdrWebhookPayload payload = new NdrWebhookPayload(
                         eventId,
@@ -171,6 +196,36 @@ public class TmsPollingService {
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to parse TMS NDR feed response", ex);
         }
+    }
+
+    private static String textFromScopes(List<JsonNode> scopes, String... fields) {
+        for (JsonNode node : scopes) {
+            String value = text(node, fields);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static Integer integerFromScopes(List<JsonNode> scopes, String... fields) {
+        for (JsonNode node : scopes) {
+            Integer value = integer(node, fields);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private static BigDecimal decimalFromScopes(List<JsonNode> scopes, String... fields) {
+        for (JsonNode node : scopes) {
+            BigDecimal value = decimal(node, fields);
+            if (value != null) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private static String text(JsonNode node, String... fields) {

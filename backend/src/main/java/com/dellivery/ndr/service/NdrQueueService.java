@@ -1,6 +1,7 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
+import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.NdrQueueEntry;
 import com.dellivery.ndr.domain.entity.QueueControl;
 import com.dellivery.ndr.repository.NdrQueueRepository;
@@ -68,18 +69,14 @@ public class NdrQueueService {
         }
         String awb = payload.awb() == null ? "" : payload.awb().trim();
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
-        String reason = (payload.reasonCode() == null || payload.reasonCode().isBlank())
-                ? "CUSTOMER_UNAVAILABLE"
-                : payload.reasonCode().trim().toUpperCase(Locale.ROOT);
+        String reason = NdrReasonCode.normalize(payload.reasonCode());
         return awb + ":" + attemptNo + ":" + reason;
     }
 
     public EnqueueResult enqueue(NdrWebhookPayload payload, String source, String ndrId) {
         String awb = payload.awb().trim();
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
-        String reasonCode = (payload.reasonCode() == null || payload.reasonCode().isBlank())
-                ? "CUSTOMER_UNAVAILABLE"
-                : payload.reasonCode().trim().toUpperCase(Locale.ROOT);
+        String reasonCode = NdrReasonCode.normalize(payload.reasonCode());
         String brandCode = (payload.brandCode() == null || payload.brandCode().isBlank())
                 ? "DEFAULT"
                 : payload.brandCode().trim().toUpperCase(Locale.ROOT);
@@ -102,9 +99,12 @@ public class NdrQueueService {
 
         try {
             queueRepo.saveAndFlush(entry);
+            log.info("[QUEUE] Enqueued id={} awb={} source={} dedupKey={} reason={} attempt={}",
+                    entry.getId(), awb, source, dedupKey, reasonCode, attemptNo);
             return new EnqueueResult(true, "queued", dedupKey, awb, source);
         } catch (DataIntegrityViolationException dup) {
             if (queueRepo.findByDedupKey(dedupKey).isPresent()) {
+                log.info("[QUEUE] Duplicate ignored awb={} source={} dedupKey={}", awb, source, dedupKey);
                 return new EnqueueResult(false, "duplicate", dedupKey, awb, source);
             }
             throw dup;
@@ -186,8 +186,11 @@ public class NdrQueueService {
         int maxRetries = Math.max(1, props.getQueue().getMaxRetries());
         try {
             NdrWebhookPayload payload = objectMapper.readValue(entry.getPayloadJson(), NdrWebhookPayload.class);
+            log.info("[QUEUE] Processing dequeued id={} awb={} source={} retryCount={}",
+                    entry.getId(), entry.getAwb(), entry.getSource(), entry.getRetryCount());
             ingestionService.ingestNdrCreated(payload);
             markSent(entry.getId());
+            log.info("[QUEUE] Marked SENT id={} awb={}", entry.getId(), entry.getAwb());
         } catch (Exception ex) {
             log.warn("Queue worker failed for id={} awb={} (attempt {}/{}): {}",
                     entry.getId(), entry.getAwb(), entry.getRetryCount() + 1, maxRetries, ex.getMessage());
