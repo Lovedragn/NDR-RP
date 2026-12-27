@@ -7,7 +7,7 @@
         </encoder>
     </appender>
 
-    <springProfile name="dev">
+    <springProfile name="local">
         <appender name="APP_FILE" class="ch.qos.logback.core.FileAppender">
             <file>logs/ndr-rescue-dev.log</file>
             <append>true</append>
