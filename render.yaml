@@ -12,9 +12,6 @@ services:
     healthCheckPath: /actuator/health
     autoDeploy: true
     envVars:
-      - key: SPRING_PROFILES_ACTIVE
-        value: prod
-
       # Supabase PostgreSQL (use Session Pooler port 5432, IPv4-compatible)
       # Example: jdbc:postgresql://<pooler-host>:5432/postgres?sslmode=require
       - key: DB_URL
