@@ -1,0 +1,9 @@
+target/
+.git/
+.gitignore
+logs/
+*.log
+*.md
+.env
+.env.*
+src/test/
