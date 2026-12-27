@@ -89,6 +89,9 @@ class TmsClientTest {
                 .andExpect(method(HttpMethod.POST))
                 .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer secret-bearer-token"))
                 .andExpect(header("Idempotency-Key", "KEY-REATTEMPT-1"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.date").value("2026-12-26"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.slot").value("morning"))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.note").value("ok"))
                 .andRespond(withSuccess("{\"ok\":true}", MediaType.APPLICATION_JSON));
 
         TmsActionResult first = tmsClient.reattempt("AWB1", new ReattemptRequest("2026-12-26", "morning", "ok"), "KEY-REATTEMPT-1");

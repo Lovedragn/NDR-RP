@@ -60,6 +60,8 @@ public class GeminiDecisionService {
         long start = System.currentTimeMillis();
         String apiKey = props.getAi().getApiKey();
         if (apiKey == null || apiKey.isBlank()) {
+            log.info("[AI_DECISION] Triggered deterministic fallback (no GEMINI_API_KEY) awb={} convId={} status={}",
+                    awb, conversationId, currentStatus);
             DecisionResult res = deterministicClassify(redactedText, currentStatus);
             int latency = (int) (System.currentTimeMillis() - start);
             costLedger.recordDecisionUsage(conversationId, awb, "CLASSIFY_TURN", 0, 0, true, latency);
@@ -68,6 +70,7 @@ public class GeminiDecisionService {
 
         try {
             String model = props.getAi().getDecisionModel();
+            log.info("[AI_DECISION] Calling live model={} awb={} convId={} status={}", model, awb, conversationId, currentStatus);
             Map<String, String> intentCriteria = new LinkedHashMap<>();
             intentCriteria.put("OPT_OUT_REQUEST", "Customer wants to stop receiving messages/notifications (opt out).");
             intentCriteria.put("REFUSE_DELIVERY", "Customer wants to cancel the order, refuse delivery, or return to origin.");
@@ -85,7 +88,6 @@ public class GeminiDecisionService {
             languageCriteria.put("keep", "Keep the current conversation language.");
             languageCriteria.put("en", "Customer explicitly requested English or switched to English.");
             languageCriteria.put("hi", "Customer explicitly requested Hindi or switched to Hindi.");
-            languageCriteria.put("hinglish", "Customer explicitly requested Hinglish (Hindi in Roman script) or switched to Hinglish.");
             languageCriteria.put("ta", "Customer explicitly requested Tamil or switched to Tamil.");
 
             Map<String, Object> questions = Map.of(
@@ -165,6 +167,8 @@ public class GeminiDecisionService {
             DecisionResult parsed = parseLiveDecisionResponse(resp, redactedText, currentStatus);
             int latency = (int) (System.currentTimeMillis() - start);
             costLedger.recordDecisionUsage(conversationId, awb, "CLASSIFY_TURN", sharedInput, questionTokens, false, latency);
+            log.info("[AI_DECISION] Live result awb={} convId={} intent={} conf={} latencyMs={} inTok={} qTok={}",
+                    awb, conversationId, parsed.intent(), parsed.confidence(), latency, sharedInput, questionTokens);
             return new DecisionResult(
                     parsed.intent(),
                     parsed.confidence(),
@@ -239,7 +243,7 @@ public class GeminiDecisionService {
         }
 
         // Reattempt / schedule
-        if (containsAny(text, "tomorrow", "today", "morning", "afternoon", "evening", "reattempt", "reschedule", "deliver", "kal", "aaj", "subah", "shaam", "dopahar", "2026-", "2027-")) {
+        if (containsAny(text, "day after", "dayafter", "tomorro", "tomorrow", "today", "morning", "afternoon", "evening", "reattempt", "reschedule", "deliver", "parso", "parsoon", "kal", "aaj", "subah", "shaam", "dopahar", "2026-", "2027-")) {
             return new DecisionResult(Intent.REATTEMPT, 0.84, 0.0, 0.0, 0.0, 0.65, 1.0, true, 0, 0, null);
         }
 
@@ -411,7 +415,8 @@ public class GeminiDecisionService {
         }
         String raw = node.path("choice").asText(node.path("value").asText("")).trim().toLowerCase(Locale.ROOT);
         return switch (raw) {
-            case "en", "hi", "ta", "hinglish" -> raw;
+            case "en", "hi", "ta" -> raw;
+            case "hinglish" -> "hi";
             default -> null;
         };
     }

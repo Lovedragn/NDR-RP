@@ -37,7 +37,7 @@
   - Default Paid Tier rate (configurable in `application.properties`): `0.10` USD / 1M input tokens.
   - Formula:
     `request_cost_usd = ((shared_input_tokens + sum(question_tokens)) * decision_input_rate_per_1m) / 1_000_000`
-- **System Two (`gemini-3.5-flash-lite`):** Multilingual understanding, permitted non-sensitive extraction, clarification, and natural replies (`en`, `hi`, `hinglish`, `ta`).
+- **System Two (`gemini-3.5-flash-lite`):** Multilingual understanding, permitted non-sensitive extraction, clarification, and natural replies (`en`, `hi`, `ta`).
   - **API gotcha:** Do not send custom `temperature`, `top-K`, or `top-P`; ensure request never ends on a model turn.
   - Token fields (`usageMetadata`): `promptTokenCount`, `cachedContentTokenCount`, `candidatesTokenCount`, `thoughtsTokenCount`, `totalTokenCount`.
   - Default Paid Tier rates (configurable in `application.properties`): `0.30` USD / 1M input, `0.03` USD / 1M cached input, `2.50` USD / 1M output+thinking.
@@ -51,7 +51,7 @@
 3. **Natural-Language Refusal:** Route to Decision 2 (`REFUSE_DELIVERY`) → ask confirmation → `POST /v1/shipments/{awb}/rto`. Do not conflate with `OPTED_OUT`.
 4. **Max Attempts (`attempt_no > 5`):** Configurable `app.ndr.max-attempts=5`. `attempt_no == 5` runs normal flow. `attempt_no > 5` auto-executes `POST /v1/shipments/{awb}/rto` with `Idempotency-Key: AUTO-RTO-MAX-ATTEMPTS-{awb}`, `outcome = "RTO_AUTO_MAX_ATTEMPTS"`, 0 AI calls. If already `OPTED_OUT`, execute TMS RTO write but send zero messages.
 5. **PII Firewall (`PiiProtectionService`):** Redact/strip phone numbers, raw street addresses, and sensitive fields before calling either Gemini model or writing logs.
-6. **Language Resolution:** `preferred_language`: `en` → English, `hi` → Hindi, `ta` → Tamil, `null`/blank/unknown → `en`. Persist `conversations.language` across turns; support Roman-script **Hinglish**.
+6. **Language Resolution:** `preferred_language` (nested under `customer` or top-level in webhook/polling): `en` → English, `hi` → Hindi, `ta` → Tamil, legacy `hinglish` → `hi`, `null`/blank/unknown → `en`. Persist `conversations.language` across turns.
 7. **IST & Sunday Validation:** Reschedule date must be IST `today` through `+3 days`, **no Sundays**. Slot must be `morning`, `afternoon`, or `evening`.
 8. **Pincode Gate:** Always call `GET /v1/pincodes/{pincode}` **before** `POST /v1/shipments/{awb}/address`. Unserviceable blocks write and replies warmly asking for another serviceable pincode/landmark.
 9. **Explicit Confirmation Gate:** Mandatory `WAITING_FOR_CONFIRMATION` before `reattempt`, `address`, `payment-mode`, or `rto`.

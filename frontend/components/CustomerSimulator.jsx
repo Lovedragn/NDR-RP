@@ -9,65 +9,11 @@ import {
   Send
 } from "lucide-react";
 import StatusBadge from "./StatusBadge";
-import { Button, StatusPill } from "./ui";
-
-const QUICK_SCENARIOS = [
-  {
-    label: "Confirm yes (YES)",
-    tag: "JAVA_GATE",
-    payload: { contentType: "TEXT", text: "YES" }
-  },
-  {
-    label: "Explicit opt-out (STOP)",
-    tag: "JAVA_GATE",
-    payload: { contentType: "TEXT", text: "STOP" }
-  },
-  {
-    label: "Image attachment gate",
-    tag: "TEXT_ONLY",
-    payload: { contentType: "IMAGE", text: "photo.png" }
-  },
-  {
-    label: "Reschedule tomorrow (EN)",
-    tag: "AI_ROUTE",
-    payload: { contentType: "TEXT", text: "Please deliver tomorrow evening after 6pm" }
-  },
-  {
-    label: "Reschedule tomorrow (HI)",
-    tag: "AI_ROUTE",
-    payload: { contentType: "TEXT", text: "कल शाम को डिलीवरी कर दीजिए" }
-  },
-  {
-    label: "Reschedule Hinglish",
-    tag: "AI_ROUTE",
-    payload: { contentType: "TEXT", text: "Kal shaam ko deliver kar do please" }
-  },
-  {
-    label: "Reschedule Tamil",
-    tag: "AI_ROUTE",
-    payload: { contentType: "TEXT", text: "நாளை மாலை டெலிவரி செய்யுங்கள்" }
-  },
-  {
-    label: "Cash not ready / prepaid",
-    tag: "AI_ROUTE",
-    payload: { contentType: "TEXT", text: "Cash not ready today, can I pay online?" }
-  },
-  {
-    label: "Wrong address report",
-    tag: "AI_ROUTE",
-    payload: { contentType: "TEXT", text: "My address is wrong, I need to update it" }
-  },
-  {
-    label: "Order not recognized",
-    tag: "AI_ROUTE",
-    payload: { contentType: "TEXT", text: "I never placed this order" }
-  }
-];
+import { Button } from "./ui";
 
 const LANG_LABELS = {
   en: "English",
   hi: "हिन्दी",
-  hinglish: "Hinglish",
   ta: "தமிழ்"
 };
 
@@ -109,9 +55,9 @@ export default function CustomerSimulator({
   onToggleAddrForm,
   onAddrFormChange,
   onSendTurn,
-  onInspectInOps
+  onInspectInOps,
+  showRoutingInspector = true
 }) {
-  const [rightTab, setRightTab] = useState("inspector");
   const [addrError, setAddrError] = useState("");
   const messagesEndRef = useRef(null);
 
@@ -186,21 +132,16 @@ export default function CustomerSimulator({
       <aside className="flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white lg:col-span-3 lg:h-[calc(100vh-8rem)] lg:min-h-[560px]">
         <div className="border-b border-zinc-200 px-5 py-3.5">
           <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-zinc-950">
-                Shipment threads
-              </h2>
-              <p className="mt-0.5 text-[11px] text-zinc-500">
-                Latest 10 with Starter Message sent
-              </p>
-            </div>
+            <h2 className="text-sm font-semibold text-zinc-950">
+              Shipment threads
+            </h2>
             <Button
               variant="secondary"
               size="sm"
               onClick={onRefreshThreads}
               disabled={threadsLoading}
-              aria-label="Refresh threads from database"
-              title="Refresh top 10 threads from PostgreSQL"
+              aria-label="Reload fresh NDR_OPEN threads"
+              title="Reload fresh 10 NDR_OPEN threads"
               className="h-8 px-2.5"
             >
               <RefreshCw
@@ -210,10 +151,10 @@ export default function CustomerSimulator({
             </Button>
           </div>
 
-          <div className="mt-3 flex gap-1.5">
+          <div className="mt-3">
             <input
               aria-label="AWB number"
-              placeholder="Enter AWB..."
+              placeholder="Enter AWB and press Enter..."
               value={awb}
               onChange={(e) => onAwbChange(e.target.value)}
               onKeyDown={(e) => {
@@ -222,17 +163,8 @@ export default function CustomerSimulator({
                   handleLoadManual();
                 }
               }}
-              className="h-8 min-w-0 flex-1 rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 placeholder:text-zinc-400 tabular-nums focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
+              className="h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-950 placeholder:text-zinc-400 tabular-nums focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200"
             />
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={handleLoadManual}
-              disabled={!awb?.trim() || chatLoading}
-              className="h-8 px-2.5"
-            >
-              Load
-            </Button>
           </div>
         </div>
 
@@ -289,7 +221,11 @@ export default function CustomerSimulator({
       </aside>
 
       {/* Center Pane: Chat Window */}
-      <section className="flex min-h-[520px] flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white lg:col-span-6 lg:h-[calc(100vh-8rem)] lg:min-h-[560px]">
+      <section
+        className={`flex min-h-[520px] flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white lg:h-[calc(100vh-8rem)] lg:min-h-[560px] ${
+          showRoutingInspector ? "lg:col-span-6" : "lg:col-span-9"
+        }`}
+      >
         {/* Chat header */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-5 py-3.5">
           <div className="min-w-0">
@@ -315,13 +251,10 @@ export default function CustomerSimulator({
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <StatusPill className="border-zinc-200 bg-zinc-50 text-zinc-800">
-              Text-Only
-            </StatusPill>
             {onInspectInOps && simState?.awb && (
               <Button
                 size="sm"
-                variant="secondary"
+                variant="primary"
                 onClick={() => onInspectInOps(simState.awb)}
                 className="h-7 px-2.5 text-[11px]"
               >
@@ -544,7 +477,7 @@ export default function CustomerSimulator({
                 ? "Opted out — outbound replies blocked"
                 : !hasConversation
                 ? "Select a Shipment thread with a Starter Message"
-                : "Type in English, Hindi, Hinglish, or Tamil..."
+                : "Type in English, Hindi, or Tamil..."
             }
             className="h-10 flex-1 rounded-md border border-zinc-200 bg-white px-3 text-xs text-zinc-950 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none focus:ring-2 focus:ring-zinc-200 disabled:cursor-not-allowed disabled:bg-zinc-50"
           />
@@ -566,118 +499,75 @@ export default function CustomerSimulator({
         </form>
       </section>
 
-      {/* Right Pane: Routing inspector / Testing panel tabs */}
-      <aside className="flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white lg:col-span-3 lg:h-[calc(100vh-8rem)] lg:min-h-[560px]">
-        <div className="grid shrink-0 grid-cols-2 border-b border-zinc-200 text-xs font-medium">
-          <button
-            type="button"
-            onClick={() => setRightTab("inspector")}
-            className={`border-b-2 px-3 py-3 text-center transition-colors ${
-              rightTab === "inspector"
-                ? "border-zinc-950 text-zinc-950"
-                : "border-transparent text-zinc-500 hover:text-zinc-900"
-            }`}
-          >
+      {/* Right Pane: Routing inspector (toggleable from Settings) */}
+      {showRoutingInspector && (
+        <aside className="flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white lg:col-span-3 lg:h-[calc(100vh-8rem)] lg:min-h-[560px]">
+        <div className="shrink-0 border-b border-zinc-200 px-4 py-3">
+          <h2 className="text-xs font-semibold text-zinc-950">
             Routing inspector
-          </button>
-          <button
-            type="button"
-            onClick={() => setRightTab("tests")}
-            className={`border-b-2 px-3 py-3 text-center transition-colors ${
-              rightTab === "tests"
-                ? "border-zinc-950 text-zinc-950"
-                : "border-transparent text-zinc-500 hover:text-zinc-900"
-            }`}
-          >
-            Testing panel
-          </button>
+          </h2>
         </div>
 
         <div className="flex-1 overflow-y-auto p-4">
-          {rightTab === "inspector" ? (
-            <div className="space-y-4">
-              {simState ? (
-                <>
-                  <div className="grid grid-cols-2 gap-2.5 text-xs">
-                    <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
-                      <p className="text-[11px] text-zinc-500">Status</p>
-                      <p className="mt-1 truncate font-medium text-zinc-950">
-                        {simState.status || "—"}
-                      </p>
-                    </div>
-                    <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
-                      <p className="text-[11px] text-zinc-500">Language</p>
-                      <p className="mt-1 font-medium text-zinc-950">
-                        {activeLang}
-                      </p>
-                    </div>
-                    <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
-                      <p className="text-[11px] text-zinc-500">Messages</p>
-                      <p className="mt-1 font-mono-data font-medium text-zinc-950">
-                        {simState.messages?.length ?? 0}
-                      </p>
-                    </div>
-                    <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
-                      <p className="text-[11px] text-zinc-500">Privacy gate</p>
-                      <p className="mt-1 font-medium text-emerald-700">
-                        Text-only
-                      </p>
-                    </div>
+          <div className="space-y-4">
+            {simState ? (
+              <>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                    <p className="text-[11px] text-zinc-500">Status</p>
+                    <p className="mt-1 truncate font-medium text-zinc-950">
+                      {simState.status || "—"}
+                    </p>
                   </div>
-
-                  {simState.humanTakeover && (
-                    <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                      <p className="font-semibold">Human Takeover active</p>
-                      <p className="mt-0.5 text-[11px]">
-                        Automated AI replies are paused on this thread. Explicit STOP still blocks outbound messages.
-                      </p>
-                    </div>
-                  )}
-
-                  {simState.pendingAction && (
-                    <div className="rounded-md border border-zinc-200 bg-white p-3 text-xs">
-                      <p className="text-[11px] font-medium text-zinc-500">
-                        Pending action
-                      </p>
-                      <p className="mt-1 font-mono-data text-[11px] text-zinc-900">
-                        {simState.pendingAction}
-                      </p>
-                    </div>
-                  )}
-
-                  <div className="rounded-md border border-dashed border-zinc-200 bg-zinc-50/50 p-3.5 text-xs text-zinc-600">
-                    Open <span className="font-medium text-zinc-950">Inspect</span> above to view the full ADR 0003 AI token cost ledger and audit timeline for this thread.
+                  <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                    <p className="text-[11px] text-zinc-500">Language</p>
+                    <p className="mt-1 font-medium text-zinc-950">
+                      {activeLang}
+                    </p>
                   </div>
-                </>
-              ) : (
-                <div className="rounded-md border border-dashed border-zinc-200 p-6 text-center text-xs text-zinc-500">
-                  Load a Shipment thread and send a message to inspect live thread metadata.
+                  <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                    <p className="text-[11px] text-zinc-500">Messages</p>
+                    <p className="mt-1 font-mono-data font-medium text-zinc-950">
+                      {simState.messages?.length ?? 0}
+                    </p>
+                  </div>
+                  <div className="rounded-md border border-zinc-200 bg-zinc-50 p-3">
+                    <p className="text-[11px] text-zinc-500">Privacy gate</p>
+                    <p className="mt-1 font-medium text-emerald-700">
+                      Text-only
+                    </p>
+                  </div>
                 </div>
-              )}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              <p className="mb-2 text-[11px] text-zinc-500">
-                Click any scenario to send a real turn to the active AWB.
-              </p>
-              {QUICK_SCENARIOS.map((sc) => (
-                <button
-                  key={sc.label}
-                  type="button"
-                  disabled={interactionsDisabled}
-                  onClick={() => onSendTurn(sc.payload)}
-                  className="flex w-full items-center justify-between gap-2 rounded-md border border-zinc-200 bg-white px-3 py-2.5 text-left text-xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <span className="font-medium text-zinc-900">{sc.label}</span>
-                  <span className="shrink-0 rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono-data text-[10px] text-zinc-600">
-                    {sc.tag}
-                  </span>
-                </button>
-              ))}
-            </div>
-          )}
+
+                {simState.humanTakeover && (
+                  <div className="rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                    <p className="font-semibold">Human Takeover active</p>
+                    <p className="mt-0.5 text-[11px]">
+                      Automated AI replies are paused on this thread. Explicit STOP still blocks outbound messages.
+                    </p>
+                  </div>
+                )}
+
+                {simState.pendingAction && (
+                  <div className="rounded-md border border-zinc-200 bg-white p-3 text-xs">
+                    <p className="text-[11px] font-medium text-zinc-500">
+                      Pending action
+                    </p>
+                    <p className="mt-1 font-mono-data text-[11px] text-zinc-900">
+                      {simState.pendingAction}
+                    </p>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="rounded-md border border-dashed border-zinc-200 p-6 text-center text-xs text-zinc-500">
+                Load a Shipment thread and send a message to inspect live thread metadata.
+              </div>
+            )}
+          </div>
         </div>
       </aside>
+      )}
     </div>
   );
 }

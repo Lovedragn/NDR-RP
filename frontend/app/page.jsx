@@ -1,13 +1,18 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import {
   DEMO_ADMIN_EMAIL,
   DEMO_ADMIN_PASSWORD,
   apiFetch,
   getAuthHeaders
 } from "../lib/api";
+import {
+  DEFAULT_PREFERENCES,
+  loadPreferences,
+  savePreferences
+} from "../lib/preferences";
 import AdminLogin from "../components/AdminLogin";
 import AnalyticsView from "../components/AnalyticsView";
 import ConversationView from "../components/ConversationView";
@@ -15,6 +20,7 @@ import CustomerSimulator from "../components/CustomerSimulator";
 import DashboardView from "../components/DashboardView";
 import LiveAgentView from "../components/LiveAgentView";
 import OpsShell from "../components/OpsShell";
+import SettingsView from "../components/SettingsView";
 import ShipmentsTable from "../components/ShipmentsTable";
 import { Button } from "../components/ui";
 
@@ -45,6 +51,10 @@ const VIEW_META = {
   simulator: {
     title: "Chat Simulator",
     subtitle: "Latest 10 Starter-Message-sent threads from PostgreSQL · Dual Gemini routing & Java policy gates."
+  },
+  settings: {
+    title: "Settings",
+    subtitle: "Manage NDR intake pause, Chat Simulator layout, region & currency, and your admin session."
   }
 };
 
@@ -58,13 +68,24 @@ export default function HomePage() {
 
   const [analytics, setAnalytics] = useState(null);
   const [shipments, setShipments] = useState([]);
+  const [filterOptions, setFilterOptions] = useState({
+    brands: [],
+    reasons: [],
+    statuses: [],
+    languages: []
+  });
   const [queueSnapshot, setQueueSnapshot] = useState(null);
+  const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
+  const [pauseBusy, setPauseBusy] = useState(false);
   const [filters, setFilters] = useState({
+    q: "",
     brand: "",
     reason: "",
     status: "",
     language: "",
-    date: ""
+    date: "",
+    sortBy: "updatedAt",
+    sortDir: "desc"
   });
   const [selectedAwb, setSelectedAwb] = useState("");
   const [showDetailView, setShowDetailView] = useState(false);
@@ -89,12 +110,28 @@ export default function HomePage() {
   useEffect(() => {
     const saved = window.localStorage.getItem("ndr_admin_token");
     if (saved) setToken(saved);
+    setPreferences(loadPreferences());
   }, []);
 
   useEffect(() => {
-    if (token) {
-      refreshOps();
-    }
+    if (!token) return;
+    refreshOps();
+    apiFetch("/v1/ops/preferences", { headers: getAuthHeaders(token) })
+      .then((remote) => {
+        if (remote && typeof remote === "object") {
+          const next = {
+            country: remote.country || DEFAULT_PREFERENCES.country,
+            currency: remote.currency || DEFAULT_PREFERENCES.currency,
+            showRoutingInspector:
+              typeof remote.showRoutingInspector === "boolean"
+                ? remote.showRoutingInspector
+                : DEFAULT_PREFERENCES.showRoutingInspector
+          };
+          setPreferences(next);
+          savePreferences(next);
+        }
+      })
+      .catch(() => {});
   }, [token]);
 
   // Lightweight 5s queue refresh on Overview tab
@@ -107,6 +144,23 @@ export default function HomePage() {
         })
         .catch(() => {});
     }, 5000);
+    return () => clearInterval(interval);
+  }, [token, activeTab]);
+
+  // Keep Analytics live when tab is opened and every 5s while viewing it
+  useEffect(() => {
+    if (!token || activeTab !== "analytics") return;
+    const fetchAnalytics = () => {
+      apiFetch("/v1/ops/analytics", { headers: getAuthHeaders(token) })
+        .then((a) => {
+          if (a) setAnalytics(a);
+        })
+        .catch((err) => {
+          if (err.status === 401) logout();
+        });
+    };
+    fetchAnalytics();
+    const interval = setInterval(fetchAnalytics, 5000);
     return () => clearInterval(interval);
   }, [token, activeTab]);
 
@@ -142,6 +196,63 @@ export default function HomePage() {
     }
   }
 
+  async function handleUpdatePreferences(nextPrefs) {
+    setPreferences(nextPrefs);
+    savePreferences(nextPrefs);
+    if (!token) return;
+    try {
+      const saved = await apiFetch("/v1/ops/preferences", {
+        method: "PUT",
+        headers: getAuthHeaders(token),
+        body: JSON.stringify({
+          country: nextPrefs.country,
+          currency: nextPrefs.currency,
+          showRoutingInspector: nextPrefs.showRoutingInspector
+        })
+      });
+      if (saved && typeof saved === "object") {
+        const synced = {
+          country: saved.country || nextPrefs.country,
+          currency: saved.currency || nextPrefs.currency,
+          showRoutingInspector:
+            typeof saved.showRoutingInspector === "boolean"
+              ? saved.showRoutingInspector
+              : nextPrefs.showRoutingInspector
+        };
+        setPreferences(synced);
+        savePreferences(synced);
+      }
+      notify("Preferences saved to database");
+    } catch (err) {
+      notify(err.message || "Failed to save preferences to database");
+    }
+  }
+
+  async function handleTogglePause() {
+    if (!token || pauseBusy) return;
+    setPauseBusy(true);
+    try {
+      const nextPaused = !queueSnapshot?.paused;
+      const res = await apiFetch("/v1/ops/queue/pause", {
+        method: "POST",
+        headers: getAuthHeaders(token),
+        body: JSON.stringify({ paused: nextPaused })
+      });
+      if (res?.snapshot) {
+        setQueueSnapshot(res.snapshot);
+      }
+      notify(
+        res?.paused
+          ? "NDR Intake Pause enabled (polling & workers paused)"
+          : "NDR Intake resumed"
+      );
+    } catch (err) {
+      notify(err.message || "Failed to toggle pause");
+    } finally {
+      setPauseBusy(false);
+    }
+  }
+
   function logout() {
     setToken("");
     window.localStorage.removeItem("ndr_admin_token");
@@ -154,18 +265,22 @@ export default function HomePage() {
       Object.entries(currentFilters).forEach(([k, v]) => {
         if (v) qs.set(k, v);
       });
-      const [a, s, q] = await Promise.all([
+      const [a, s, q, f] = await Promise.all([
         apiFetch("/v1/ops/analytics", { headers: getAuthHeaders(token) }),
         apiFetch(`/v1/ops/shipments?${qs.toString()}`, {
           headers: getAuthHeaders(token)
         }),
         apiFetch("/v1/ops/queue", { headers: getAuthHeaders(token) }).catch(
           () => null
-        )
+        ),
+        apiFetch("/v1/ops/shipments/filters", {
+          headers: getAuthHeaders(token)
+        }).catch(() => null)
       ]);
       setAnalytics(a);
       setShipments(s || []);
       if (q) setQueueSnapshot(q);
+      if (f) setFilterOptions(f);
       if (selectedAwb) {
         const d = await apiFetch(`/v1/ops/shipments/${selectedAwb}`, {
           headers: getAuthHeaders(token)
@@ -202,13 +317,15 @@ export default function HomePage() {
     const seq = ++threadsLoadSeqRef.current;
     setSimThreadsLoading(true);
     try {
-      const list = await apiFetch("/v1/chat/threads?limit=10");
+      const list = await apiFetch("/v1/chat/threads?limit=10&status=NDR_OPEN", {
+        cache: "no-store"
+      });
       if (seq !== threadsLoadSeqRef.current) return;
       const rows = Array.isArray(list) ? list : [];
       setSimThreads(rows);
 
       if (showToast) {
-        notify(`Loaded ${rows.length} Starter-Message thread(s) from database`);
+        notify(`Loaded ${rows.length} fresh NDR_OPEN thread(s)`);
       }
 
       if (autoLoadSelected) {
@@ -357,7 +474,6 @@ export default function HomePage() {
     <OpsShell
       activeTab={activeTab}
       onSelectTab={handleSelectTab}
-      onLogout={logout}
       title={meta.title}
       subtitle={meta.subtitle}
       actions={
@@ -380,16 +496,6 @@ export default function HomePage() {
             />
             Refresh
           </Button>
-          {activeTab === "dashboard" && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => handleSelectTab("simulator")}
-            >
-              Open Chat Simulator
-              <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </Button>
-          )}
         </>
       }
     >
@@ -407,6 +513,7 @@ export default function HomePage() {
           analytics={analytics}
           shipments={shipments}
           queueSnapshot={queueSnapshot}
+          currency={preferences.currency}
           onNavigate={handleSelectTab}
           onOpenShipment={(awb) => openShipment(awb, true)}
         />
@@ -418,15 +525,19 @@ export default function HomePage() {
           initialSnapshot={queueSnapshot}
           onSnapshotUpdate={setQueueSnapshot}
           onNotify={notify}
+          onOpenSettings={() => handleSelectTab("settings")}
         />
       )}
 
-      {activeTab === "analytics" && <AnalyticsView analytics={analytics} />}
+      {activeTab === "analytics" && (
+        <AnalyticsView analytics={analytics} currency={preferences.currency} />
+      )}
 
       {activeTab === "shipments" &&
         (showDetailView ? (
           <ConversationView
             detail={detail}
+            currency={preferences.currency}
             manualReply={manualReply}
             onManualReplyChange={setManualReply}
             onSendOperatorReply={sendOperatorReply}
@@ -439,6 +550,7 @@ export default function HomePage() {
           <ShipmentsTable
             shipments={shipments}
             filters={filters}
+            filterOptions={filterOptions}
             selectedAwb={selectedAwb}
             onFiltersChange={setFilters}
             onApplyFilters={refreshOps}
@@ -468,6 +580,19 @@ export default function HomePage() {
           onAddrFormChange={setAddrForm}
           onSendTurn={sendSimTurn}
           onInspectInOps={(awb) => openShipment(awb, true)}
+          showRoutingInspector={preferences.showRoutingInspector}
+        />
+      )}
+
+      {activeTab === "settings" && (
+        <SettingsView
+          adminEmail={adminEmail}
+          preferences={preferences}
+          onUpdatePreferences={handleUpdatePreferences}
+          queueSnapshot={queueSnapshot}
+          pauseBusy={pauseBusy}
+          onTogglePause={handleTogglePause}
+          onLogout={logout}
         />
       )}
     </OpsShell>

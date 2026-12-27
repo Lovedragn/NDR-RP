@@ -262,7 +262,7 @@ Source: [AiCostLedgerService.java](../backend/src/main/java/com/dellivery/ndr/ai
 
 | Category | Keywords | Short Explanation |
 |---|---|---|
-| Languages | `en`, `hi`, `ta` *(TMS ingestion; `null` → `en`)*; `hinglish` *(mid-chat only)* | Taken directly from `customer.preferred_language` on NDR ingestion (`null` defaults to `en`). No separate normalization/detection service; mid-chat language switches are handled by the model when the customer requests another language. |
+| Languages | `en`, `hi`, `ta` *(normalized on ingestion; `null`/unknown → `en`; legacy `hinglish` → `hi`)* | Extracted from nested `customer.preferred_language` (or top-level fallback) on both webhook and TMS polling ingestion. Normalized by `LanguageSupport` with display labels (`English`, `हिन्दी`, `தமிழ்`) returned by backend. |
 | Delivery Slots | `morning`, `afternoon`, `evening` | Only valid slots accepted by `DeliveryPolicyValidator`. |
 | Payment Modes | `COD`, `PREPAID` | Cash on Delivery vs online prepaid. |
 

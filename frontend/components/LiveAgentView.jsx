@@ -5,21 +5,34 @@ import {
   AlertTriangle,
   CheckCircle2,
   Cpu,
-  Pause,
-  Play,
-  RefreshCw
+  RefreshCw,
+  Settings
 } from "lucide-react";
 import {
   Area,
   AreaChart,
   CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
   XAxis,
   YAxis
 } from "recharts";
+import {
+  ChartContainer,
+  ChartTooltip,
+  ChartTooltipContent
+} from "@/components/ui/chart";
 import { apiFetch, getAuthHeaders } from "../lib/api";
 import { Button, StatusPill } from "./ui";
+
+const TELEMETRY_CHART_CONFIG = {
+  ram: {
+    label: "RAM %",
+    color: "hsl(var(--chart-2))"
+  },
+  cpu: {
+    label: "CPU %",
+    color: "hsl(var(--chart-1))"
+  }
+};
 
 const DEMO_TELEMETRY_SERIES = [
   { t: "00s", cpu: 18, ram: 42 },
@@ -51,11 +64,11 @@ export default function LiveAgentView({
   token,
   initialSnapshot,
   onSnapshotUpdate,
-  onNotify
+  onNotify,
+  onOpenSettings
 }) {
   const [snapshot, setSnapshot] = useState(initialSnapshot || null);
   const [exitingItems, setExitingItems] = useState([]);
-  const [pauseBusy, setPauseBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [cooldownSec, setCooldownSec] = useState(0);
 
@@ -152,35 +165,6 @@ export default function LiveAgentView({
     };
   }, [token]);
 
-  async function handleTogglePause() {
-    if (!token || pauseBusy) return;
-    setPauseBusy(true);
-    try {
-      const nextPaused = !(snapshot?.paused);
-      snapshotSeqRef.current += 1;
-      const res = await apiFetch("/v1/ops/queue/pause", {
-        method: "POST",
-        headers: getAuthHeaders(token),
-        body: JSON.stringify({ paused: nextPaused })
-      });
-      snapshotSeqRef.current += 1;
-      if (res?.snapshot) {
-        applySnapshot(res.snapshot);
-      }
-      if (onNotify) {
-        onNotify(
-          res?.paused
-            ? "NDR Intake Pause enabled (polling & workers paused)"
-            : "NDR Intake resumed"
-        );
-      }
-    } catch (err) {
-      if (onNotify) onNotify(err.message || "Failed to toggle pause");
-    } finally {
-      setPauseBusy(false);
-    }
-  }
-
   async function handleManualSync() {
     if (!token || syncBusy || cooldownSec > 0) return;
     setSyncBusy(true);
@@ -246,30 +230,19 @@ export default function LiveAgentView({
             <Cpu className="mr-1 h-3 w-3 text-zinc-500" aria-hidden="true" />
             {workerThreads} virtual threads
           </StatusPill>
-          <span className="text-xs text-zinc-500">
-            PostgreSQL queue · polling every 1.5s
-          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant={paused ? "success" : "secondary"}
-            size="sm"
-            onClick={handleTogglePause}
-            disabled={pauseBusy}
-          >
-            {paused ? (
-              <>
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-                Resume intake
-              </>
-            ) : (
-              <>
-                <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-                Pause intake
-              </>
-            )}
-          </Button>
+          {onOpenSettings && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onOpenSettings}
+            >
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
+              Intake settings
+            </Button>
+          )}
           <Button
             variant="primary"
             size="sm"
@@ -371,29 +344,24 @@ export default function LiveAgentView({
               <p className="mt-3 text-sm font-medium text-zinc-950">
                 Queue is empty
               </p>
-              <p className="mt-1 max-w-sm text-xs text-zinc-500">
-                {paused
-                  ? "Intake is paused. Click Sync TMS feed to queue new NDRs or Resume intake to drain."
-                  : "Incoming webhooks, automatic polling, and manual syncs will appear here."}
-              </p>
+              {paused && (
+                <p className="mt-1 max-w-sm text-xs text-zinc-500">
+                  Intake is paused. Click Sync TMS feed to queue new NDRs or Resume intake to drain.
+                </p>
+              )}
             </div>
           )}
         </section>
 
         {/* Demo telemetry CPU & RAM workload chart */}
         <section className="rounded-md border border-zinc-200 bg-white p-5 lg:col-span-4">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-zinc-950">
-                CPU &amp; RAM workload
-              </h2>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                Static placeholder resource curve
-              </p>
-            </div>
-            <StatusPill className="border-amber-200 bg-amber-50 text-amber-800">
-              Demo telemetry
-            </StatusPill>
+          <div>
+            <h2 className="text-sm font-semibold text-zinc-950">
+              CPU &amp; RAM workload
+            </h2>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Static placeholder resource curve
+            </p>
           </div>
 
           <div className="mt-3 flex items-center gap-4 text-xs">
@@ -407,53 +375,47 @@ export default function LiveAgentView({
             </span>
           </div>
 
-          <div className="mt-4 h-44 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart
-                data={DEMO_TELEMETRY_SERIES}
-                margin={{ top: 6, right: 6, left: -24, bottom: 0 }}
-              >
-                <CartesianGrid strokeDasharray="3 3" stroke="#e4e4e7" />
-                <XAxis
-                  dataKey="t"
-                  tick={{ fontSize: 10, fill: "#71717a" }}
-                  tickLine={false}
-                  axisLine={{ stroke: "#e4e4e7" }}
-                />
-                <YAxis
-                  domain={[0, 100]}
-                  tick={{ fontSize: 10, fill: "#71717a" }}
-                  tickLine={false}
-                  axisLine={false}
-                />
-                <Tooltip
-                  contentStyle={{
-                    fontSize: "12px",
-                    borderColor: "#e4e4e7",
-                    borderRadius: "6px"
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="ram"
-                  name="RAM %"
-                  stroke="#059669"
-                  fill="#059669"
-                  fillOpacity={0.1}
-                  strokeWidth={2}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="cpu"
-                  name="CPU %"
-                  stroke="#2563eb"
-                  fill="#2563eb"
-                  fillOpacity={0.12}
-                  strokeWidth={2}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          <ChartContainer
+            config={TELEMETRY_CHART_CONFIG}
+            className="mt-4 aspect-auto h-44 w-full"
+          >
+            <AreaChart
+              accessibilityLayer
+              data={DEMO_TELEMETRY_SERIES}
+              margin={{ top: 6, right: 6, left: -24, bottom: 0 }}
+            >
+              <CartesianGrid strokeDasharray="3 3" vertical={false} />
+              <XAxis
+                dataKey="t"
+                tickLine={false}
+                axisLine={false}
+                tick={{ fontSize: 10 }}
+              />
+              <YAxis
+                domain={[0, 100]}
+                tickLine={false}
+                axisLine={false}
+                tick={{ fontSize: 10 }}
+              />
+              <ChartTooltip content={<ChartTooltipContent indicator="dot" />} />
+              <Area
+                type="monotone"
+                dataKey="ram"
+                stroke="var(--color-ram)"
+                fill="var(--color-ram)"
+                fillOpacity={0.12}
+                strokeWidth={2}
+              />
+              <Area
+                type="monotone"
+                dataKey="cpu"
+                stroke="var(--color-cpu)"
+                fill="var(--color-cpu)"
+                fillOpacity={0.12}
+                strokeWidth={2}
+              />
+            </AreaChart>
+          </ChartContainer>
         </section>
       </div>
 

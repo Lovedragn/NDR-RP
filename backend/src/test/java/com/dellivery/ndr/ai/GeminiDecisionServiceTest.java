@@ -145,7 +145,7 @@ class GeminiDecisionServiceTest {
                 .andRespond(withSuccess(switchJson, MediaType.APPLICATION_JSON));
 
         DecisionResult switched = service.classify(1L, "AWB-LANG", "please reply in hinglish", "WAITING_FOR_CUSTOMER");
-        assertEquals("hinglish", switched.replyLanguage());
+        assertEquals("hi", switched.replyLanguage());
         mockServer.verify();
 
         mockServer.reset();

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ShieldCheck } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import { Button, ErrorBanner } from "./ui";
 
 export default function AdminLogin({
@@ -17,9 +17,12 @@ export default function AdminLogin({
       <div className="w-full max-w-md overflow-hidden rounded-lg border border-zinc-200 bg-white">
         <div className="border-b border-zinc-200 px-8 py-6">
           <div className="inline-flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-md bg-zinc-950 text-white">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-            </div>
+            <img
+              src="/logo.svg"
+              alt=""
+              aria-hidden="true"
+              className="h-7 w-7 shrink-0 object-contain"
+            />
             <span className="text-sm font-semibold tracking-tight text-zinc-950">
               NDR-RP (Rescue Operations)
             </span>

@@ -33,6 +33,8 @@ import com.dellivery.ndr.tms.TmsModels.ReattemptRequest;
 import com.dellivery.ndr.tms.TmsModels.RtoRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -62,13 +64,22 @@ import java.util.regex.Pattern;
 @Service
 public class InboundTurnOrchestrator {
 
+    private static final Logger log = LoggerFactory.getLogger(InboundTurnOrchestrator.class);
+
     private static final Pattern ISO_DATE = Pattern.compile("(20\\d{2}-\\d{2}-\\d{2})");
     private static final Pattern PINCODE_INLINE = Pattern.compile("(?<!\\d)([1-9]\\d{5})(?!\\d)");
     private static final Pattern PINCODE_ONLY = Pattern.compile("^\\s*([1-9]\\d{5})\\s*$");
-    private static final Pattern TOMORROW_WORD = Pattern.compile("\\b(tomorrow|kal)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DAY_AFTER_TOMORROW_WORD = Pattern.compile(
+            "\\b(day\\s*after\\s*tomor+o+w?|parso|parsoon)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TOMORROW_WORD = Pattern.compile("\\b(tomor+o+w?|kal)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern TODAY_WORD = Pattern.compile("\\b(today|aaj)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern NIGHT_WORD = Pattern.compile("\\b(night|noght|nite|raat)\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern WEEKDAY_WORD = Pattern.compile(
             "\\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TIME_12H = Pattern.compile(
+            "\\b(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s*(am|pm)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TIME_24H = Pattern.compile(
+            "\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b");
 
     private final ShipmentRepository shipmentRepo;
     private final ConversationRepository conversationRepo;
@@ -132,9 +143,13 @@ public class InboundTurnOrchestrator {
 
         String contentType = request.contentType() == null ? "TEXT" : request.contentType().trim().toUpperCase(Locale.ROOT);
         String rawText = request.text() == null ? "" : request.text().trim();
+        log.info("[TURN] Triggered handleCustomerTurn awb={} convId={} status={} contentType={} attemptNo={} optedOut={} takeover={}",
+                shipment.getAwb(), conv.getId(), conv.getStatus(), contentType,
+                shipment.getAttemptNo(), shipment.isOptedOut(), conv.isHumanTakeover());
 
         // (1) Already OPTED_OUT -> permanent outbound block (0 AI)
         if (shipment.isOptedOut() || conv.getStatus() == ConversationStatus.OPTED_OUT) {
+            log.info("[TURN] Blocked inbound turn for opted-out awb={} convId={}", shipment.getAwb(), conv.getId());
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "MESSAGE_BLOCKED_OPT_OUT", "POLICY_GATE",
                     "Inbound ignored for opted-out shipment; zero outbound messages sent.");
             return new TurnResponse(conv.getId(), shipment.getAwb(), ConversationStatus.OPTED_OUT.name(),
@@ -143,6 +158,7 @@ public class InboundTurnOrchestrator {
 
         // (2) Non-text gate -> "Please reply in text" (0 AI, zero media forwarded)
         if (!"TEXT".equals(contentType) && !"ADDRESS_FORM".equals(contentType)) {
+            log.info("[TURN] Non-text gate triggered awb={} contentType={} (0 AI)", shipment.getAwb(), contentType);
             saveMessage(conv, "INBOUND", "CUSTOMER", contentType, "[" + contentType + "_ATTACHMENT_BLOCKED]", null, null, null);
             String reply = templates.nonTextReply();
             saveMessage(conv, "OUTBOUND", "BOT", "TEXT", reply, "TPL_NON_TEXT", null, null);
@@ -158,6 +174,7 @@ public class InboundTurnOrchestrator {
 
         // (3) Explicit STOP / opt-out keyword -> 0 AI, ALWAYS BEATS Human Takeover!
         if ("TEXT".equals(contentType) && stopDetector.isExplicitOptOut(rawText)) {
+            log.info("[TURN] Explicit STOP keyword detected awb={} convId={} (beats humanTakeover)", shipment.getAwb(), conv.getId());
             String maskedIn = pii.redactForAiAndLogs(rawText);
             saveMessage(conv, "INBOUND", "CUSTOMER", "TEXT", maskedIn, null, "EXPLICIT_OPT_OUT", BigDecimal.ONE);
             if (stopDetector.containsRefusalHint(rawText)) {
@@ -170,6 +187,8 @@ public class InboundTurnOrchestrator {
         // (4) attempt_no > max -> deterministic auto-RTO (0 AI)
         if (shipment.getAttemptNo() > props.getNdr().getMaxAttempts()) {
             String key = "AUTO-RTO-MAX-ATTEMPTS-" + shipment.getAwb();
+            log.info("[TURN] Auto-RTO triggered for max attempts awb={} attemptNo={} max={} key={}",
+                    shipment.getAwb(), shipment.getAttemptNo(), props.getNdr().getMaxAttempts(), key);
             tmsClient.triggerRto(shipment.getAwb(),
                     new RtoRequest("MAX_ATTEMPTS_EXCEEDED", "Auto RTO after attempt " + shipment.getAttemptNo()), key);
             conv.setStatus(ConversationStatus.RESOLVED);
@@ -187,6 +206,7 @@ public class InboundTurnOrchestrator {
 
         // Pause automated AI replies during Human Takeover (STOP above already bypassed takeover!)
         if (conv.isHumanTakeover()) {
+            log.info("[TURN] Automated reply paused (human takeover active) awb={} convId={}", shipment.getAwb(), conv.getId());
             String maskedIn = "ADDRESS_FORM".equals(contentType)
                     ? "Address form submitted [REDACTED_ADDRESS] (human takeover active)"
                     : pii.redactForAiAndLogs(rawText);
@@ -206,9 +226,8 @@ public class InboundTurnOrchestrator {
 
         // (5) PII redaction; build bounded redacted history BEFORE persisting current turn so prompts never duplicate it
         String redactedText = pii.redactForAiAndLogs(rawText);
-        String recentHistory = buildRecentRedactedHistory(conv.getId());
+        String recentHistory = buildRecentRedactedHistory(shipment.getAwb(), conv.getId());
         saveMessage(conv, "INBOUND", "CUSTOMER", "TEXT", redactedText, null, null, null);
-        redis.cacheRecentRedactedTurns(shipment.getAwb(), redactedText);
 
         // Fast path: customer replied with a bare 6-digit pincode during an address/pincode conversation
         String barePincode = extractBarePincode(rawText);
@@ -229,6 +248,10 @@ public class InboundTurnOrchestrator {
         DecisionResult decision = decisionService.classify(
                 conv.getId(), shipment.getAwb(), redactedText, conv.getStatus().name(), sharedContext, recentHistory);
         aiCalls++;
+        log.info("[TURN] System-One classified awb={} convId={} intent={} conf={} optOut={} refusal={} esc={} genReply={} replyReq={} lang={}",
+                shipment.getAwb(), conv.getId(), decision.intent(), decision.confidence(),
+                decision.optOutProbability(), decision.refusalProbability(), decision.escalationProbability(),
+                decision.generativeReplyProbability(), decision.replyRequiredProbability(), decision.replyLanguage());
         if (decision.replyLanguage() != null && !decision.replyLanguage().isBlank()) {
             replyLang = decision.replyLanguage();
             conv.setLanguage(replyLang);
@@ -346,7 +369,6 @@ public class InboundTurnOrchestrator {
             String prompt = switch (replyLang) {
                 case "hi" -> "धन्यवाद! पता अपडेट करने के लिए कृपया 'Update Address' फॉर्म में घर/फ्लैट नंबर, लैंडमार्क, शहर और 6-अंकों का पिनकोड भरें ताकि हम पहले सेवा उपलब्धता जांच सकें।";
                 case "ta" -> "நன்றி! முகவரியை புதுப்பிக்க 'Update Address' படிவத்தில் வீடு/பிளாட் எண், அடையாளம், நகரம் மற்றும் 6 இலக்க பின்கோடை உள்ளிடவும்; முதலில் சேவையைச் சரிபார்ப்போம்.";
-                case "hinglish" -> "Shukriya! Address update karne ke liye kripya 'Update Address' form mein house/flat number, landmark, city aur 6-digit pincode submit karein taaki hum pehle serviceability check kar sakein.";
                 default -> "Thank you! To update your address safely, please submit your house/flat number, landmark, city, and 6-digit pincode using the Update Address form so we can check pincode serviceability first.";
             };
             saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_ADDRESS_DETAILS_PROMPT",
@@ -374,7 +396,10 @@ public class InboundTurnOrchestrator {
                 conv.setPendingActionPayload(writeJson(Map.of("reattempt_date", date, "slot", slot)));
                 conv.setUpdatedAt(Instant.now());
                 conversationRepo.save(conv);
-                String prompt = "Please confirm: reschedule shipment " + shipment.getAwb()
+                String nightNote = NIGHT_WORD.matcher(rawText).find()
+                        ? "Note: night deliveries are not available (slots: morning, afternoon, evening). "
+                        : "";
+                String prompt = nightNote + "Please confirm: reschedule shipment " + shipment.getAwb()
                         + " for " + date + " (" + slot + " slot)? Reply YES to confirm.";
                 saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_REATTEMPT",
                         props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
@@ -514,8 +539,6 @@ public class InboundTurnOrchestrator {
                     + shipment.getAwb() + " का पिनकोड अपडेट करने की पुष्टि के लिए YES लिखें।";
             case "ta" -> "நல்ல செய்தி! பின்கோடு " + pincode + cityLabel + " இல் டெலிவரி உள்ளது. பார்சல் "
                     + shipment.getAwb() + " பின்கோடை புதுப்பிக்க YES என பதிலளிக்கவும்.";
-            case "hinglish" -> "Good news! Pincode " + pincode + cityLabel + " serviceable hai. Shipment "
-                    + shipment.getAwb() + " ka pincode update confirm karne ke liye YES reply karein.";
             default -> "Good news! Pincode " + pincode + cityLabel
                     + " is serviceable. Please reply YES to confirm updating the pincode for shipment "
                     + shipment.getAwb() + ".";
@@ -547,6 +570,8 @@ public class InboundTurnOrchestrator {
 
     private TurnResponse executeOptOut(Shipment shipment, Conversation conv, String sourceReason) {
         String key = "OPT-OUT-" + shipment.getAwb();
+        log.info("[TURN] Executing OPT_OUT awb={} convId={} reason={} key={}",
+                shipment.getAwb(), conv.getId(), sourceReason, key);
         tmsClient.optOut(shipment.getAwb(), new OptOutRequest("CUSTOMER_CHAT", sourceReason), key);
         shipment.setOptedOut(true);
         shipment.setStatus("OPTED_OUT");
@@ -573,6 +598,8 @@ public class InboundTurnOrchestrator {
         PendingAction action = PendingAction.valueOf(conv.getPendingAction());
         Map<String, String> data = readJsonMap(conv.getPendingActionPayload());
         String key = action.name() + "-" + shipment.getAwb() + "-C" + conv.getId();
+        log.info("[TURN] Executing confirmed action awb={} convId={} action={} key={}",
+                shipment.getAwb(), conv.getId(), action, key);
 
         conv.setStatus(ConversationStatus.ACTION_PENDING);
         conversationRepo.save(conv);
@@ -650,6 +677,13 @@ public class InboundTurnOrchestrator {
         String tplKey = result.success() ? "TPL_ACTION_DONE" : "TPL_ACTION_FAILED";
         recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "TMS_ACTION_" + action.name(), "TMS_CLIENT",
                 "Action " + action.name() + " key=" + key + " success=" + result.success() + " status=" + result.statusCode() + extraAuditNote);
+        if (result.success()) {
+            log.info("[TURN] Confirmed action finished awb={} action={} success=true statusCode={} route={}",
+                    shipment.getAwb(), action, result.statusCode(), route);
+        } else {
+            log.warn("[TURN] Confirmed action failed awb={} action={} statusCode={} error={} body={}",
+                    shipment.getAwb(), action, result.statusCode(), result.errorMessage(), result.body());
+        }
         saveMessage(conv, "OUTBOUND", "BOT", "TEXT", replyMsg, tplKey, null, null);
 
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
@@ -693,6 +727,7 @@ public class InboundTurnOrchestrator {
         msg.setAiConfidence(conf);
         msg.setCreatedAt(Instant.now());
         messageRepo.save(msg);
+        redis.appendConversationTurn(conv.getAwb(), conv.getId(), sender, bodyMasked);
     }
 
     private void recordEvent(Long shipmentId, Long convId, String awb, String type, String source, String summary) {
@@ -711,6 +746,9 @@ public class InboundTurnOrchestrator {
         Matcher m = ISO_DATE.matcher(text);
         if (m.find()) return m.group(1);
         LocalDate today = policyValidator.todayIst();
+        if (DAY_AFTER_TOMORROW_WORD.matcher(text).find()) {
+            return today.plusDays(2).toString();
+        }
         if (TOMORROW_WORD.matcher(text).find()) {
             return today.plusDays(1).toString();
         }
@@ -731,6 +769,27 @@ public class InboundTurnOrchestrator {
         if (lower.contains("morning") || lower.contains("subah")) return "morning";
         if (lower.contains("afternoon") || lower.contains("dopahar")) return "afternoon";
         if (lower.contains("evening") || lower.contains("shaam")) return "evening";
+
+        Matcher m12 = TIME_12H.matcher(lower);
+        if (m12.find()) {
+            int hour = Integer.parseInt(m12.group(1));
+            String meridiem = m12.group(3).toLowerCase(Locale.ROOT);
+            int hour24 = (hour % 12) + ("pm".equals(meridiem) ? 12 : 0);
+            return hourToSlot(hour24);
+        }
+
+        Matcher m24 = TIME_24H.matcher(lower);
+        if (m24.find()) {
+            int hour24 = Integer.parseInt(m24.group(1));
+            return hourToSlot(hour24);
+        }
+        return null;
+    }
+
+    private static String hourToSlot(int hour24) {
+        if (hour24 >= 6 && hour24 <= 11) return "morning";
+        if (hour24 >= 12 && hour24 <= 15) return "afternoon";
+        if (hour24 >= 16 && hour24 <= 21) return "evening";
         return null;
     }
 
@@ -738,25 +797,31 @@ public class InboundTurnOrchestrator {
         return switch (lang) {
             case "hi" -> "कृपया पुष्टि करें: क्या आप वाकई इस शिपमेंट को वापस (RTO) भेजना चाहते हैं? पुष्टि के लिए YES लिखें।";
             case "ta" -> "தயவுசெய்து உறுதிப்படுத்தவும்: இந்த பார்சலை RTO செய்ய விரும்புகிறீர்களா? YES என பதிலளிக்கவும்.";
-            case "hinglish" -> "Please confirm: kya aap is shipment ko return (RTO) karna chahte hain? Confirm karne ke liye YES reply karein.";
             default -> enDefault + " Reply YES to confirm.";
         };
     }
 
-    private String buildRecentRedactedHistory(Long conversationId) {
+    private String buildRecentRedactedHistory(String awb, Long conversationId) {
+        var cached = redis.getRecentConversationTurns(awb, conversationId);
+        if (cached.isPresent() && !cached.get().isEmpty()) {
+            return String.join("\n", cached.get());
+        }
         List<Message> recentDesc = messageRepo.findTop12ByConversationIdOrderByCreatedAtDesc(conversationId);
         if (recentDesc == null || recentDesc.isEmpty()) {
             return "";
         }
-        StringBuilder sb = new StringBuilder();
+        List<String> chronological = new java.util.ArrayList<>(recentDesc.size());
         for (int i = recentDesc.size() - 1; i >= 0; i--) {
             Message m = recentDesc.get(i);
-            String body = m.getBodyMasked() == null ? "" : m.getBodyMasked().replace('\n', ' ').trim();
-            if (!body.isBlank()) {
-                sb.append(m.getSenderType()).append(": ").append(body).append('\n');
+            String formatted = RedisScratchpadService.formatConversationTurn(m.getSenderType(), m.getBodyMasked());
+            if (!formatted.isEmpty()) {
+                chronological.add(formatted);
             }
         }
-        return sb.toString().trim();
+        if (!chronological.isEmpty()) {
+            redis.replaceConversationTurns(awb, conversationId, chronological);
+        }
+        return String.join("\n", chronological);
     }
 
     private String waitForPaymentUrl(String awb) {
