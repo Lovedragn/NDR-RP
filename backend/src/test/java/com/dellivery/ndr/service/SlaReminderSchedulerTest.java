@@ -52,7 +52,7 @@ class SlaReminderSchedulerTest {
 
     private AppProperties loadDevProfileSlaProps() throws IOException {
         Properties raw = new Properties();
-        try (InputStream in = new ClassPathResource("application-dev.properties").getInputStream()) {
+        try (InputStream in = new ClassPathResource("application.properties").getInputStream()) {
             raw.load(in);
         }
         AppProperties devProps = new AppProperties();

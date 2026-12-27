@@ -25,7 +25,6 @@ RUN chown appuser:appgroup /app/app.jar
 
 USER appuser
 
-ENV SPRING_PROFILES_ACTIVE=prod
 ENV PORT=8080
 # Safe JVM defaults for 512 MB Render containers
 ENV JAVA_TOOL_OPTIONS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=70.0 -XX:+UseSerialGC -Djava.security.egd=file:/dev/./urandom"
