@@ -28,5 +28,6 @@ graphify-out/manifest.json
 
 .vercel
 .env*
+!.env.example
 # Folders
 logs

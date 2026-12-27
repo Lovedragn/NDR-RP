@@ -89,9 +89,13 @@ public class AdminAuthService {
     }
 
     private String sign(String data) {
+        String secret = props.getAdmin().getTokenSecret();
+        if (secret == null || secret.isBlank()) {
+            throw new IllegalStateException("app.admin.token-secret (ADMIN_TOKEN_SECRET) must be configured");
+        }
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
-            mac.init(new SecretKeySpec(props.getAdmin().getTokenSecret().getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
             return Base64.getUrlEncoder().withoutPadding()
                     .encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception ex) {

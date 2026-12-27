@@ -5,7 +5,7 @@
 ## 1. Golden Rule & Architecture
 - **Golden Rule:** AI understands and recommends. **Java validates and executes.** Dellivery TMS performs the actual shipment write. Neither AI model may execute unchecked TMS writes or bypass `STOP`/opt-out.
 - **Monorepo Layout:**
-  - `backend/` — Java 21, Spring Boot 3.x modular monolith (`mvnw.cmd`, Spring Web, Spring Data JPA/Hibernate, Spring RestClient, Resilience4j, JUnit 5, Mockito, Springdoc OpenAPI). Config via `application.properties`, `application-dev.properties`, `application-prod.properties`.
+  - `backend/` — Java 21, Spring Boot 3.4.3 modular monolith (`mvnw.cmd`, Spring Web, Spring Data JPA/Hibernate, Spring RestClient, Resilience4j, JUnit 5, Mockito, Springdoc OpenAPI). Config via `application.properties` (plus gitignored `application-local.properties` for local dev).
   - `frontend/` — Next.js (JavaScript), Tailwind CSS, Lucide React (tokens in `DESIGN.md`).
   - `docs/` — Context summary, architecture, design & sprint tickets, discovery doc, test log, AI usage log.
 - **Deployment Split:**
@@ -15,15 +15,19 @@
 ## 2. Database & Memory (No Flyway)
 - **PostgreSQL (Source of Truth):** Local PostgreSQL for `dev`, **Supabase PostgreSQL** for `prod` (`project_ref=dsaitqcfruxreanjjbcx`).
 - **Migrations:** **No Flyway.** Single canonical `backend/src/main/resources/schema.sql` applied directly; `spring.jpa.hibernate.ddl-auto=validate` in `prod` (`update` optional in local `dev`).
-- **8 Tables:**
-  1. `shipments`
-  2. `conversations`
-  3. `messages` (PII-masked)
-  4. `shipment_events`
-  5. `rescue_outcomes`
-  6. `idempotency_records` (unique `idempotency_key`)
-  7. `brand_configs` (seeded with real TMS brands + `DEFAULT`)
+- **12 Canonical Tables:**
+  1. `brand_configs` (seeded with real TMS brands + `DEFAULT`)
+  2. `shipments`
+  3. `conversations`
+  4. `messages` (PII-masked)
+  5. `shipment_events`
+  6. `rescue_outcomes`
+  7. `idempotency_records` (unique `idempotency_key`)
   8. `ai_usage_logs` (exact per-call token & USD cost attribution)
+  9. `ndr_queue` (durable webhook/poll intake queue)
+  10. `queue_control` (persistent NDR Intake Pause state)
+  11. `user_preferences` (operator console preferences)
+  12. `ops_users` (Ops Console accounts)
 - **Redis Scratchpad (Ephemeral Docker in `dev`, Redis Cloud in `prod`):**
   - Local `dev`: ephemeral Docker `redis/redis-stack` via `docker-compose.yml` (`redis://localhost:6379`, RedisInsight on `http://localhost:8001`, no persistent volume, no PostgreSQL container).
   - Production (`prod`): mandatory Redis Cloud Essentials DB `ndr-rp` (subscription `3530514`, database `14861323`), connection string in `.env`/Render env as `REDIS_URL`.

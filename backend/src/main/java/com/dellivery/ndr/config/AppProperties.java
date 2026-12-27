@@ -136,7 +136,7 @@ public class AppProperties {
     }
 
     public static class AdminProps {
-        private String tokenSecret = "REDACTED_ADMIN_TOKEN_SECRET";
+        private String tokenSecret = "";
         private int tokenTtlHours = 24;
 
         public String getTokenSecret() { return tokenSecret; }
