@@ -1,6 +1,8 @@
 package com.dellivery.ndr.auth;
 
 import com.dellivery.ndr.config.AppProperties;
+import com.dellivery.ndr.domain.entity.OpsUser;
+import com.dellivery.ndr.repository.OpsUserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -19,30 +21,37 @@ public class AdminAuthService {
     private static final Logger log = LoggerFactory.getLogger(AdminAuthService.class);
 
     private final AppProperties props;
+    private final OpsUserRepository opsUserRepository;
 
-    public AdminAuthService(AppProperties props) {
+    public AdminAuthService(AppProperties props, OpsUserRepository opsUserRepository) {
         this.props = props;
+        this.opsUserRepository = opsUserRepository;
     }
 
     public Optional<LoginResponse> authenticate(String email, String password) {
-        if (email == null || password == null) {
+        if (email == null || password == null || email.isBlank()) {
             log.warn("[AUTH] Empty email or password provided");
             return Optional.empty();
         }
-        String expectedEmail = props.getAdmin().getEmail();
-        String expectedPassword = props.getAdmin().getPassword();
-        if (!constantTimeEquals(email.trim().toLowerCase(), expectedEmail.trim().toLowerCase())
-                || !constantTimeEquals(password, expectedPassword)) {
-            log.warn("[AUTH] Invalid credentials for email={}", email.trim().toLowerCase());
+        String normalizedEmail = email.trim().toLowerCase();
+        Optional<OpsUser> maybeUser = opsUserRepository.findByEmailIgnoreCaseAndActiveTrue(normalizedEmail);
+        if (maybeUser.isEmpty()) {
+            log.warn("[AUTH] Unknown or inactive ops user email={}", normalizedEmail);
+            return Optional.empty();
+        }
+        OpsUser user = maybeUser.get();
+        if (!constantTimeEquals(password, user.getPassword())) {
+            log.warn("[AUTH] Invalid password for email={}", normalizedEmail);
             return Optional.empty();
         }
         long expiresAt = Instant.now().plusSeconds(props.getAdmin().getTokenTtlHours() * 3600L).getEpochSecond();
-        String payload = email.trim().toLowerCase() + "|" + expiresAt;
+        String payload = user.getEmail().trim().toLowerCase() + "|" + expiresAt;
         String encoded = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(payload.getBytes(StandardCharsets.UTF_8));
         String sig = sign(encoded);
-        log.info("[AUTH] Issued admin token for email={} expiresAt={}", email.trim().toLowerCase(), expiresAt);
-        return Optional.of(new LoginResponse(encoded + "." + sig, email.trim().toLowerCase(), expiresAt));
+        log.info("[AUTH] Issued admin token for email={} role={} expiresAt={}",
+                user.getEmail().trim().toLowerCase(), user.getRole(), expiresAt);
+        return Optional.of(new LoginResponse(encoded + "." + sig, user.getEmail().trim().toLowerCase(), expiresAt));
     }
 
     public boolean isValidToken(String authHeader) {
