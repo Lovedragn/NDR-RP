@@ -202,6 +202,20 @@ CREATE TABLE IF NOT EXISTS user_preferences (
     updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS ops_users (
+    email       VARCHAR(160) PRIMARY KEY,
+    password    VARCHAR(255) NOT NULL,
+    full_name   VARCHAR(128) NOT NULL DEFAULT 'Ops Admin',
+    role        VARCHAR(32) NOT NULL DEFAULT 'ADMIN',
+    active      BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO ops_users (email, password, full_name, role, active)
+VALUES ('admin@dellivery.demo', 'demo-admin-2026', 'Demo Ops Admin', 'ADMIN', TRUE)
+ON CONFLICT (email) DO NOTHING;
+
 -- Seed 10 real Dellivery TMS brands + DEFAULT
 INSERT INTO brand_configs (brand_code, brand_name, default_language, support_label) VALUES
     ('WAKEFIT', 'Wakefit', 'en', 'Wakefit Delivery Support'),
