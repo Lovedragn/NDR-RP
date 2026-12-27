@@ -1,11 +1,9 @@
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8080";
 
-export const DEMO_ADMIN_EMAIL =
-  process.env.NEXT_PUBLIC_DEMO_ADMIN_EMAIL || "admin@dellivery.demo";
+export const DEMO_ADMIN_EMAIL = "admin@dellivery.demo";
 
-export const DEMO_ADMIN_PASSWORD =
-  process.env.NEXT_PUBLIC_DEMO_ADMIN_PASSWORD || "demo-admin-2026";
+export const DEMO_ADMIN_PASSWORD = "demo-admin-2026";
 
 export function getAuthHeaders(token) {
   const headers = { "Content-Type": "application/json" };
