@@ -514,21 +514,21 @@ class InboundTurnOrchestratorTest {
         assertEquals("en", stayed.language());
         assertEquals("en", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
 
-        // When model returns a switched language (e.g. hinglish), conversation updates and persists it
+        // When model returns a switched language (e.g. hi), conversation updates and persists it
         when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
-                .thenReturn(new DecisionResult(Intent.ADDRESS_UPDATE, 0.90, 0.0, 0.0, 0.0, 0.0, false, 90, 18, "hinglish"));
+                .thenReturn(new DecisionResult(Intent.ADDRESS_UPDATE, 0.90, 0.0, 0.0, 0.0, 0.0, false, 90, 18, "hi"));
         TurnResponse switched = customOrchestrator.handleCustomerTurn(
-                new TurnRequest(awb, "TEXT", "please reply in hinglish, I need to change address", null));
-        assertEquals("hinglish", switched.language());
-        assertTrue(switched.reply().contains("Shukriya!"), switched.reply());
-        assertEquals("hinglish", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
+                new TurnRequest(awb, "TEXT", "please reply in hindi, I need to change address", null));
+        assertEquals("hi", switched.language());
+        assertTrue(switched.reply().contains("धन्यवाद!"), switched.reply());
+        assertEquals("hi", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
 
-        // Subsequent turn with no switch stays in hinglish
+        // Subsequent turn with no switch stays in hi
         when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
                 .thenReturn(new DecisionResult(Intent.UNKNOWN, 0.50, 0.0, 0.0, 0.0, 0.0, false, 90, 18, null));
         TurnResponse persisted = customOrchestrator.handleCustomerTurn(
                 new TurnRequest(awb, "TEXT", "ok got it", null));
-        assertEquals("hinglish", persisted.language());
+        assertEquals("hi", persisted.language());
     }
 
     @Test
@@ -833,5 +833,74 @@ class InboundTurnOrchestratorTest {
         assertTrue(resp.awaitingConfirmation());
         verify(tmsClient).checkPincode("600016");
         verify(tmsClient, never()).updateAddress(eq(awb), any(), any());
+    }
+
+    @Test
+    void parsesDayAfterTomorrowTypoWithNightAndAfternoonIntoConfirmReattempt() {
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(
+                mockedDecision, mockedGen, props, fixedSaturdayValidator());
+
+        String awb = uniqueAwb();
+        ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.90, 0.0, 0.0, 0.0, 0.85, 1.0, false, 100, 20, null));
+
+        TurnResponse resp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awb, "TEXT", "dayafter tomorro noght or afternoon", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", resp.status());
+        assertEquals("CONFIRM_REATTEMPT", resp.route());
+        assertTrue(resp.awaitingConfirmation());
+        assertEquals("REATTEMPT", resp.pendingAction());
+        assertTrue(resp.reply().contains("2026-12-28"), "Expected day after tomorrow 2026-12-28: " + resp.reply());
+        assertTrue(resp.reply().contains("afternoon"), resp.reply());
+        assertTrue(resp.reply().toLowerCase().contains("night deliveries are not available"), resp.reply());
+        assertEquals(1, resp.aiCalls());
+        verify(mockedGen, never()).generateReply(any(), eq(awb), any(), any(), any(), any());
+    }
+
+    @Test
+    void parsesClockTimeIntoDeliverySlotForConfirmReattempt() {
+        GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
+        GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(
+                mockedDecision, mockedGen, props, fixedSaturdayValidator());
+
+        // "tomorrow 10am" -> 2026-12-27 + morning slot (note: 2026-12-27 is Sunday in fixedSaturdayValidator, so test "today 10am" and "tuesday 2:30 pm")
+        String awbMorning = uniqueAwb();
+        ingest(awbMorning, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awbMorning), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.97, 0.0, 0.0, 0.0, 0.35, 1.0, false, 100, 20, null));
+
+        TurnResponse morningResp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awbMorning, "TEXT", "today 10am", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", morningResp.status());
+        assertEquals("CONFIRM_REATTEMPT", morningResp.route());
+        assertTrue(morningResp.reply().contains("2026-12-26"), morningResp.reply());
+        assertTrue(morningResp.reply().contains("morning"), morningResp.reply());
+        verify(mockedGen, never()).generateReply(any(), eq(awbMorning), any(), any(), any(), any());
+
+        String awbAfternoon = uniqueAwb();
+        ingest(awbAfternoon, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awbAfternoon), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.97, 0.0, 0.0, 0.0, 0.35, 1.0, false, 100, 20, null));
+
+        TurnResponse afternoonResp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awbAfternoon, "TEXT", "monday 2:30 pm", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", afternoonResp.status());
+        assertEquals("CONFIRM_REATTEMPT", afternoonResp.route());
+        assertTrue(afternoonResp.reply().contains("afternoon"), afternoonResp.reply());
+
+        String awbEvening = uniqueAwb();
+        ingest(awbEvening, "en", 1, "CUSTOMER_UNAVAILABLE");
+        when(mockedDecision.classify(any(), eq(awbEvening), any(), any(), any(), any()))
+                .thenReturn(new DecisionResult(Intent.REATTEMPT, 0.97, 0.0, 0.0, 0.0, 0.35, 1.0, false, 100, 20, null));
+
+        TurnResponse eveningResp = orchestratorUnderTest.handleCustomerTurn(
+                new TurnRequest(awbEvening, "TEXT", "tuesday 18:00", null));
+        assertEquals("WAITING_FOR_CONFIRMATION", eveningResp.status());
+        assertEquals("CONFIRM_REATTEMPT", eveningResp.route());
+        assertTrue(eveningResp.reply().contains("evening"), eveningResp.reply());
     }
 }

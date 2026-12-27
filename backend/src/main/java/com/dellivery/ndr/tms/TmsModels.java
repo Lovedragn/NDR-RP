@@ -63,9 +63,9 @@ public final class TmsModels {
     ) {}
 
     public record ReattemptRequest(
-            @JsonProperty("reattempt_date") String reattemptDate,
+            @JsonProperty("date") String reattemptDate,
             String slot,
-            String notes
+            @JsonProperty("note") String notes
     ) {}
 
     public record AddressUpdateRequest(

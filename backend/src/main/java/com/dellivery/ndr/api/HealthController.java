@@ -2,6 +2,8 @@ package com.dellivery.ndr.api;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -16,6 +18,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/v1/health")
 public class HealthController {
+
+    private static final Logger log = LoggerFactory.getLogger(HealthController.class);
 
     private final RedisScratchpadService redis;
     private final AppProperties props;
@@ -59,6 +63,9 @@ public class HealthController {
         body.put("generativeModel", props.getAi().getGenerativeModel());
         body.put("aiLiveConfigured", props.getAi().getApiKey() != null && !props.getAi().getApiKey().isBlank());
         body.put("usdToInr", props.getPricing().getUsdToInr());
+        log.info("[HEALTH] GET /v1/health status={} db={} redis={} aiLive={}",
+                dbUp ? "UP" : "DOWN", dbUp ? "UP" : "DOWN", redisStatus,
+                props.getAi().getApiKey() != null && !props.getAi().getApiKey().isBlank());
         return body;
     }
 }

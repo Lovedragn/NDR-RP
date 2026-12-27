@@ -1,57 +1,17 @@
 "use client";
 
 import { BrandRescueChart, DistributionBarChart } from "./Charts";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle
+} from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { formatDisplayCost, getCurrencyMeta } from "../lib/preferences";
 
-function toChartEntries(data, total, uppercaseKeys = false) {
-  return Object.entries(data || {})
-    .map(([key, rawVal]) => {
-      const displayName = uppercaseKeys ? key.toUpperCase() : key;
-      if (rawVal !== null && typeof rawVal === "object") {
-        const count = Number(rawVal.rtoCount ?? rawVal.count ?? rawVal.value ?? 0);
-        const rate = rawVal.rtoRatePercent;
-        const displayLabel =
-          rate !== undefined && rate !== null ? `${count} (${rate}%)` : String(count);
-        const pct = total ? Math.round((count / total) * 100) : 0;
-        return { name: displayName, count, pct, displayLabel };
-      }
-      const count = Number(rawVal) || 0;
-      const pct = total ? Math.round((count / total) * 100) : 0;
-      return { name: displayName, count, pct, displayLabel: `${count} (${pct}%)` };
-    })
-    .sort((a, b) => b.count - a.count);
-}
-
-function toBrandRows(byBrand, rtoByBrand) {
-  const names = new Set([
-    ...Object.keys(byBrand || {}),
-    ...Object.keys(rtoByBrand || {})
-  ]);
-  return Array.from(names)
-    .map((brand) => {
-      const rawTotal = byBrand?.[brand];
-      const totalNdr =
-        rawTotal !== null && typeof rawTotal === "object"
-          ? Number(rawTotal.count ?? rawTotal.totalNdr ?? 0)
-          : Number(rawTotal ?? 0);
-
-      const rawRto = rtoByBrand?.[brand];
-      const rtoConfirmed =
-        rawRto !== null && typeof rawRto === "object"
-          ? Number(rawRto.rtoCount ?? rawRto.count ?? rawRto.rtoConfirmed ?? 0)
-          : Number(rawRto ?? 0);
-
-      const rescued =
-        rawTotal !== null && typeof rawTotal === "object" && rawTotal.rescued !== undefined
-          ? Number(rawTotal.rescued)
-          : Math.max(0, totalNdr - rtoConfirmed);
-
-      const rescueRate = totalNdr ? Math.round((rescued / totalNdr) * 100) : 0;
-      return { brand, totalNdr, rescued, rtoConfirmed, rescueRate };
-    })
-    .sort((a, b) => b.totalNdr - a.totalNdr);
-}
-
-export default function AnalyticsView({ analytics }) {
+export default function AnalyticsView({ analytics, currency = "INR" }) {
   const total = analytics?.totalNdrs ?? 0;
   const rescued = analytics?.rescuedCount ?? 0;
   const rto = analytics?.rtoCount ?? 0;
@@ -66,9 +26,9 @@ export default function AnalyticsView({ analytics }) {
   const totalAiCalls = analytics?.totalAiCalls ?? 0;
   const modelEntries = Object.entries(analytics?.byModel || {});
 
-  const reasonData = toChartEntries(analytics?.byReason, total);
-  const languageData = toChartEntries(analytics?.byLanguage, total, true);
-  const brandRows = toBrandRows(analytics?.byBrand, analytics?.rtoByBrand);
+  const reasonData = analytics?.reasonBreakdown || [];
+  const languageData = analytics?.languageBreakdown || [];
+  const brandRows = analytics?.brandPerformance || [];
 
   return (
     <div className="space-y-6">
@@ -90,8 +50,8 @@ export default function AnalyticsView({ analytics }) {
         />
         <Stat
           title="Cost per rescue"
-          value={`$${costPerRescueUsd.toFixed(6)}`}
-          detail={`₹${costPerRescueInr.toFixed(4)}`}
+          value={formatDisplayCost(costPerRescueUsd, costPerRescueInr, currency)}
+          detail={`Per rescued shipment (${currency})`}
         />
         <Stat
           title="RTO / Opt-Out"
@@ -107,14 +67,14 @@ export default function AnalyticsView({ analytics }) {
           title="NDR reason distribution"
           subtitle="Count of failed COD shipments by failure category"
         >
-          <DistributionBarChart data={reasonData} barColor="#2563eb" />
+          <DistributionBarChart data={reasonData} barColor="hsl(var(--chart-1))" />
         </ChartPanel>
 
         <ChartPanel
           title="Language distribution"
           subtitle="Preferred script across active and resolved threads"
         >
-          <DistributionBarChart data={languageData} barColor="#059669" />
+          <DistributionBarChart data={languageData} barColor="hsl(var(--chart-2))" />
         </ChartPanel>
       </div>
 
@@ -161,12 +121,10 @@ export default function AnalyticsView({ analytics }) {
                   </td>
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-3">
-                      <div className="h-1.5 w-32 overflow-hidden bg-zinc-100">
-                        <div
-                          className="h-full bg-emerald-600"
-                          style={{ width: `${row.rescueRate}%` }}
-                        />
-                      </div>
+                      <Progress
+                        value={row.rescueRate}
+                        className="h-1.5 w-32 bg-zinc-100 [&>div]:bg-emerald-600"
+                      />
                       <span className="tabular-nums text-xs font-medium text-zinc-700">
                         {row.rescueRate}%
                       </span>
@@ -200,21 +158,25 @@ export default function AnalyticsView({ analytics }) {
 
         <div className="grid grid-cols-1 divide-y divide-zinc-200 border-b border-zinc-200 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           <div className="px-5 py-4">
-            <p className="text-xs font-medium text-zinc-600">Total spend (USD / INR)</p>
-            <p className="font-mono-data mt-1 text-base font-semibold text-zinc-950">
-              ${totalCostUsd.toFixed(8)}
+            <p className="text-xs font-medium text-zinc-600">
+              Total spend ({currency})
             </p>
-            <p className="mt-0.5 text-xs text-zinc-600 tabular-nums">
-              ₹{totalCostInr.toFixed(4)}
+            <p className="font-mono-data mt-1 text-base font-semibold text-zinc-950">
+              {formatDisplayCost(totalCostUsd, totalCostInr, currency)}
+            </p>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Converted from reported token counts
             </p>
           </div>
           <div className="px-5 py-4">
-            <p className="text-xs font-medium text-zinc-600">Cost per Rescued Shipment</p>
-            <p className="font-mono-data mt-1 text-base font-semibold text-zinc-950">
-              ${costPerRescueUsd.toFixed(6)}
+            <p className="text-xs font-medium text-zinc-600">
+              Cost per Rescued Shipment ({currency})
             </p>
-            <p className="mt-0.5 text-xs text-zinc-600 tabular-nums">
-              ₹{costPerRescueInr.toFixed(4)}
+            <p className="font-mono-data mt-1 text-base font-semibold text-zinc-950">
+              {formatDisplayCost(costPerRescueUsd, costPerRescueInr, currency)}
+            </p>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Total spend divided by rescued count
             </p>
           </div>
           <div className="px-5 py-4">
@@ -227,13 +189,14 @@ export default function AnalyticsView({ analytics }) {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px] text-left text-[13px]">
+          <table className="w-full min-w-[440px] text-left text-[13px]">
             <thead className="border-b border-zinc-200 bg-white text-[11px] font-medium uppercase tracking-wider text-zinc-500">
               <tr>
                 <th className="px-5 py-3">Model</th>
                 <th className="px-5 py-3 text-right">Calls</th>
-                <th className="px-5 py-3 text-right">Cost (USD)</th>
-                <th className="px-5 py-3 text-right">Cost (INR)</th>
+                <th className="px-5 py-3 text-right">
+                  Cost ({getCurrencyMeta(currency).code})
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-200">
@@ -255,17 +218,14 @@ export default function AnalyticsView({ analytics }) {
                       {calls}
                     </td>
                     <td className="font-mono-data px-5 py-3 text-right text-zinc-950">
-                      ${usd.toFixed(8)}
-                    </td>
-                    <td className="px-5 py-3 text-right text-zinc-700 tabular-nums">
-                      ₹{inr.toFixed(4)}
+                      {formatDisplayCost(usd, inr, currency)}
                     </td>
                   </tr>
                 );
               })}
               {modelEntries.length === 0 && (
                 <tr>
-                  <td colSpan={4} className="px-5 py-8 text-center text-xs text-zinc-500">
+                  <td colSpan={3} className="px-5 py-8 text-center text-xs text-zinc-500">
                     No per-model usage recorded yet.
                   </td>
                 </tr>
@@ -292,10 +252,12 @@ function Stat({ title, value, detail, tone = "text-zinc-950" }) {
 
 function ChartPanel({ title, subtitle, children }) {
   return (
-    <section className="rounded-md border border-zinc-200 bg-white p-5">
-      <h2 className="text-sm font-semibold text-zinc-950">{title}</h2>
-      <p className="mt-0.5 text-xs text-zinc-500">{subtitle}</p>
-      <div className="mt-4">{children}</div>
-    </section>
+    <Card>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>{subtitle}</CardDescription>
+      </CardHeader>
+      <CardContent>{children}</CardContent>
+    </Card>
   );
 }

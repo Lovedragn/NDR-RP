@@ -8,6 +8,8 @@ import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -32,6 +34,8 @@ import java.util.Locale;
 @RequestMapping("/v1/webhooks")
 public class WebhookController {
 
+    private static final Logger log = LoggerFactory.getLogger(WebhookController.class);
+
     private final NdrQueueService queueService;
     private final AppProperties props;
     private final ObjectMapper objectMapper;
@@ -55,12 +59,19 @@ public class WebhookController {
             @RequestHeader(value = "X-Webhook-Secret", required = false) String webhookSecret
     ) {
         byte[] body = rawBody == null ? new byte[0] : rawBody;
+        log.info("[WEBHOOK] POST /v1/webhooks/ndr received bytes={} hasTmsSig={} hasWebhookSig={} hasSecret={}",
+                body.length,
+                tmsSignature != null && !tmsSignature.isBlank(),
+                webhookSignature != null && !webhookSignature.isBlank(),
+                webhookSecret != null && !webhookSecret.isBlank());
 
         if (!isAuthorized(body, tmsSignature, webhookSignature, webhookSecret)) {
+            log.warn("[WEBHOOK] Unauthorized webhook request rejected");
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
         if (body.length == 0) {
+            log.warn("[WEBHOOK] Empty webhook body rejected");
             return ResponseEntity.badRequest().build();
         }
 
@@ -68,6 +79,7 @@ public class WebhookController {
         try {
             req = parseFlexibleRequest(body);
         } catch (Exception ex) {
+            log.warn("[WEBHOOK] Failed to parse webhook body: {}", ex.getMessage());
             return ResponseEntity.badRequest().build();
         }
 
@@ -76,17 +88,23 @@ public class WebhookController {
 
     public ResponseEntity<EnqueueResult> onNdrCreated(NdrWebhookRequest req) {
         if (req == null || req.awb() == null || req.awb().isBlank()) {
+            log.warn("[WEBHOOK] Rejected webhook payload with missing AWB");
             return ResponseEntity.badRequest().build();
         }
         EnqueueResult result = queueService.enqueue(req.toPayload(), "WEBHOOK", req.ndrId());
+        log.info("[WEBHOOK] Enqueued awb={} ndrId={} eventId={} attempt={} reason={} queued={} status={}",
+                req.awb(), req.ndrId(), req.eventId(), req.attemptNo(), req.reasonCode(), result.queued(), result.status());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
     }
 
     public ResponseEntity<EnqueueResult> onNdrCreated(NdrWebhookPayload payload) {
         if (payload == null || payload.awb() == null || payload.awb().isBlank()) {
+            log.warn("[WEBHOOK] Rejected webhook payload with missing AWB");
             return ResponseEntity.badRequest().build();
         }
         EnqueueResult result = queueService.enqueue(payload, "WEBHOOK", null);
+        log.info("[WEBHOOK] Enqueued awb={} eventId={} attempt={} reason={} queued={} status={}",
+                payload.awb(), payload.eventId(), payload.attemptNo(), payload.reasonCode(), result.queued(), result.status());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
     }
 

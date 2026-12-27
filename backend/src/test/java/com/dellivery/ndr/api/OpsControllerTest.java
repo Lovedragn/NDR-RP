@@ -146,10 +146,17 @@ class OpsControllerTest {
         s3.setBrandCode("BOAT");
         s3.setBrandName("boAt");
         s3.setReasonCode("COD_NOT_READY");
-        s3.setPreferredLanguage("hinglish");
+        s3.setPreferredLanguage("ta");
         s3.setOptedOut(true);
 
-        when(shipmentRepo.findAll()).thenReturn(List.of(s1, s2, s3));
+        Shipment s4 = new Shipment();
+        s4.setAwb("AWB-4");
+        s4.setBrandCode("NEW_BRAND");
+        s4.setBrandName("Custom Dynamic Brand");
+        s4.setReasonCode("ADDRESS_ISSUE");
+        s4.setPreferredLanguage("en");
+
+        when(shipmentRepo.findAll()).thenReturn(List.of(s1, s2, s3, s4));
 
         Message m1 = new Message();
         m1.setAwb("AWB-1");
@@ -206,7 +213,7 @@ class OpsControllerTest {
         assertEquals(200, resp.getStatusCode().value());
 
         Map<String, Object> body = (Map<String, Object>) resp.getBody();
-        assertEquals(3L, body.get("totalNdrs"));
+        assertEquals(4L, body.get("totalNdrs"));
         assertEquals(2L, body.get("reached"));
         assertEquals(2L, body.get("contacted"));
         assertEquals(2L, body.get("rescuedCount"));
@@ -225,6 +232,16 @@ class OpsControllerTest {
         assertEquals(50.0, ((Number) rtoByBrand.get("Wakefit").get("rtoRatePercent")).doubleValue(), 1e-6);
         assertEquals(0L, rtoByBrand.get("boAt").get("rtoCount"));
         assertEquals(0.0, ((Number) rtoByBrand.get("boAt").get("rtoRatePercent")).doubleValue(), 1e-6);
+
+        List<Map<String, Object>> brandPerf = (List<Map<String, Object>>) body.get("brandPerformance");
+        Map<String, Object> dynamicBrand = brandPerf.stream()
+                .filter(row -> "Custom Dynamic Brand".equals(row.get("brand")))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(1L, dynamicBrand.get("totalNdr"));
+        assertEquals(0L, dynamicBrand.get("rescued"));
+        assertEquals(0L, dynamicBrand.get("rtoConfirmed"));
+        assertEquals(0, dynamicBrand.get("rescueRate"));
 
         Map<String, Map<String, Object>> byModel = (Map<String, Map<String, Object>>) body.get("byModel");
         Map<String, Object> decision = byModel.get("gemini-decision-2");
@@ -247,7 +264,7 @@ class OpsControllerTest {
 
         Map<String, Long> byReason = (Map<String, Long>) body.get("byReason");
         assertEquals(1L, byReason.get("OTHERS_REASON"));
-        assertEquals(1L, byReason.get("ADDRESS_ISSUE"));
+        assertEquals(2L, byReason.get("ADDRESS_ISSUE"));
         assertEquals(1L, byReason.get("COD_NOT_READY"));
         assertFalse(byReason.containsKey("CUSTOMER_UNAVAILABLE"));
     }

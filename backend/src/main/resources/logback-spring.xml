@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+
+    <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] %logger{36} - %msg%n</pattern>
+        </encoder>
+    </appender>
+
+    <springProfile name="dev">
+        <appender name="APP_FILE" class="ch.qos.logback.core.FileAppender">
+            <file>logs/ndr-rescue-dev.log</file>
+            <append>true</append>
+            <encoder>
+                <pattern>%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level %logger{0} - %msg%n</pattern>
+            </encoder>
+        </appender>
+
+        <!-- Only log our application triggers to file (no Spring/Hibernate/Tomcat/Hikari noise) -->
+        <logger name="com.dellivery.ndr.api" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+        <logger name="com.dellivery.ndr.service" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+        <logger name="com.dellivery.ndr.ai" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+        <logger name="com.dellivery.ndr.tms" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+        <logger name="com.dellivery.ndr.safety" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+        <logger name="com.dellivery.ndr.auth" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+        <logger name="com.dellivery.ndr.cache" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+        <logger name="com.dellivery.ndr.config" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+    </springProfile>
+
+    <root level="INFO">
+        <appender-ref ref="CONSOLE"/>
+    </root>
+
+</configuration>

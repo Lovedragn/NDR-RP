@@ -8,17 +8,12 @@ import {
   UserCheck
 } from "lucide-react";
 import StatusBadge from "./StatusBadge";
+import { formatDisplayCost } from "../lib/preferences";
 import { Button, StatusPill } from "./ui";
-
-const LANG_LABELS = {
-  en: "English",
-  hi: "हिन्दी",
-  hinglish: "Hinglish",
-  ta: "தமிழ்"
-};
 
 export default function ConversationView({
   detail,
+  currency = "INR",
   manualReply,
   onManualReplyChange,
   onSendOperatorReply,
@@ -46,7 +41,7 @@ export default function ConversationView({
   const conv = detail.activeConversation;
   const shipment = detail.shipment;
   const langLabel =
-    LANG_LABELS[shipment.preferredLanguage] ||
+    shipment.preferredLanguageLabel ||
     (shipment.preferredLanguage || "—").toUpperCase();
 
   return (
@@ -246,7 +241,7 @@ export default function ConversationView({
                           {u.fallbackMode ? ", offline" : ""})
                         </span>
                         <span className="font-mono-data shrink-0 font-medium text-zinc-950">
-                          ${Number(u.costUsd || 0).toFixed(8)}
+                          {formatDisplayCost(u.costUsd, null, currency, 6)}
                         </span>
                       </div>
                     ))}
@@ -280,8 +275,12 @@ export default function ConversationView({
               <DetailItem label="Language" value={langLabel} />
               <DetailItem label="Status" value={shipment.status} />
               <DetailItem
-                label="Total AI Cost"
-                value={`$${Number(detail.totalAiCostUsd || 0).toFixed(6)}`}
+                label={`Total AI Cost (${currency})`}
+                value={formatDisplayCost(
+                  detail.totalAiCostUsd,
+                  detail.totalAiCostInr,
+                  currency
+                )}
                 mono
               />
             </dl>

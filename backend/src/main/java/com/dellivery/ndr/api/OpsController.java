@@ -2,8 +2,10 @@ package com.dellivery.ndr.api;
 
 import com.dellivery.ndr.ai.AiCostLedgerService;
 import com.dellivery.ndr.auth.AdminAuthService;
+import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.LanguageSupport;
 import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.domain.entity.Conversation;
@@ -26,8 +28,12 @@ import com.dellivery.ndr.tms.TmsClient;
 import com.dellivery.ndr.tms.TmsModels.SandboxNdrRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
 import com.dellivery.ndr.tms.TmsModels.TmsWebhookRegisterRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -45,19 +51,26 @@ import java.math.RoundingMode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 @RestController
 @RequestMapping("/v1/ops")
 public class OpsController {
+
+    private static final Logger log = LoggerFactory.getLogger(OpsController.class);
 
     private final AdminAuthService authService;
     private final ShipmentRepository shipmentRepo;
@@ -74,6 +87,7 @@ public class OpsController {
     private final PiiProtectionService pii;
     private final AppProperties props;
     private final Environment env;
+    private final RedisScratchpadService redis;
 
     public OpsController(
             AdminAuthService authService,
@@ -92,7 +106,29 @@ public class OpsController {
     ) {
         this(authService, shipmentRepo, conversationRepo, messageRepo, eventRepo,
                 outcomeRepo, aiUsageRepo, brandRepo, costLedger, ingestionService,
-                slaScheduler, tmsClient, pii, new AppProperties(), null);
+                slaScheduler, tmsClient, pii, new AppProperties(), null, null);
+    }
+
+    public OpsController(
+            AdminAuthService authService,
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            MessageRepository messageRepo,
+            ShipmentEventRepository eventRepo,
+            RescueOutcomeRepository outcomeRepo,
+            AiUsageLogRepository aiUsageRepo,
+            BrandConfigRepository brandRepo,
+            AiCostLedgerService costLedger,
+            NdrIngestionService ingestionService,
+            SlaReminderScheduler slaScheduler,
+            TmsClient tmsClient,
+            PiiProtectionService pii,
+            AppProperties props,
+            Environment env
+    ) {
+        this(authService, shipmentRepo, conversationRepo, messageRepo, eventRepo,
+                outcomeRepo, aiUsageRepo, brandRepo, costLedger, ingestionService,
+                slaScheduler, tmsClient, pii, props, env, null);
     }
 
     @Autowired
@@ -111,7 +147,8 @@ public class OpsController {
             TmsClient tmsClient,
             PiiProtectionService pii,
             AppProperties props,
-            Environment env
+            Environment env,
+            RedisScratchpadService redis
     ) {
         this.authService = authService;
         this.shipmentRepo = shipmentRepo;
@@ -128,6 +165,7 @@ public class OpsController {
         this.pii = pii;
         this.props = props;
         this.env = env;
+        this.redis = redis;
     }
 
     private static Conversation maskConversationPii(Conversation src) {
@@ -169,25 +207,128 @@ public class OpsController {
         return null;
     }
 
+    private static final Map<String, String> SORT_FIELDS = Map.ofEntries(
+            Map.entry("updatedAt", "updatedAt"),
+            Map.entry("createdAt", "createdAt"),
+            Map.entry("awb", "awb"),
+            Map.entry("brandName", "brandName"),
+            Map.entry("brand", "brandName"),
+            Map.entry("reasonCode", "reasonCode"),
+            Map.entry("reason", "reasonCode"),
+            Map.entry("preferredLanguage", "preferredLanguage"),
+            Map.entry("language", "preferredLanguage"),
+            Map.entry("attemptNo", "attemptNo"),
+            Map.entry("status", "status")
+    );
+
+    @GetMapping("/shipments/filters")
+    public ResponseEntity<?> getShipmentFilters(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String auth
+    ) {
+        ResponseEntity<?> unauth = checkAuth(auth);
+        if (unauth != null) return unauth;
+        log.info("[OPS] GET /v1/ops/shipments/filters");
+
+        Set<String> brands = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        shipmentRepo.findDistinctBrandNames().forEach(b -> {
+            if (!blank(b)) brands.add(b.trim());
+        });
+        brandRepo.findAll().forEach(bc -> {
+            if (bc.getBrandName() != null && !bc.getBrandName().isBlank() && !"DEFAULT".equalsIgnoreCase(bc.getBrandCode())) {
+                brands.add(bc.getBrandName().trim());
+            }
+        });
+
+        List<String> reasons = shipmentRepo.findDistinctReasonCodes().stream()
+                .filter(r -> !blank(r))
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+
+        List<String> statuses = shipmentRepo.findDistinctStatuses().stream()
+                .filter(st -> !blank(st))
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+
+        Map<String, LanguageSupport.LanguageOption> languagesMap = new LinkedHashMap<>();
+        shipmentRepo.findDistinctPreferredLanguages().stream()
+                .map(LanguageSupport::normalize)
+                .distinct()
+                .sorted()
+                .forEach(code -> languagesMap.put(code, LanguageSupport.toOption(code)));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("brands", new ArrayList<>(brands));
+        body.put("reasons", reasons);
+        body.put("statuses", statuses);
+        body.put("languages", new ArrayList<>(languagesMap.values()));
+        return ResponseEntity.ok(body);
+    }
+
     @GetMapping("/shipments")
     public ResponseEntity<?> listShipments(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String auth,
+            @RequestParam(required = false) String q,
             @RequestParam(required = false) String brand,
             @RequestParam(required = false) String reason,
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String language,
-            @RequestParam(required = false) String date
+            @RequestParam(required = false) String date,
+            @RequestParam(required = false, defaultValue = "updatedAt") String sortBy,
+            @RequestParam(required = false, defaultValue = "desc") String sortDir
     ) {
         ResponseEntity<?> unauth = checkAuth(auth);
         if (unauth != null) return unauth;
+        log.info("[OPS] GET /v1/ops/shipments q={} brand={} reason={} status={} lang={} date={} sort={}:{}",
+                q, brand, reason, status, language, date, sortBy, sortDir);
 
-        List<Shipment> filtered = shipmentRepo.findAllByOrderByUpdatedAtDesc().stream()
-                .filter(s -> blank(brand) || s.getBrandCode().equalsIgnoreCase(brand) || s.getBrandName().toLowerCase(Locale.ROOT).contains(brand.toLowerCase(Locale.ROOT)))
-                .filter(s -> blank(reason) || s.getReasonCode().equalsIgnoreCase(reason))
-                .filter(s -> blank(status) || s.getStatus().equalsIgnoreCase(status))
-                .filter(s -> blank(language) || s.getPreferredLanguage().equalsIgnoreCase(language))
-                .filter(s -> blank(date) || s.getCreatedAt().toString().startsWith(date.trim()))
-                .toList();
+        Specification<Shipment> spec = (root, query, cb) -> {
+            List<jakarta.persistence.criteria.Predicate> predicates = new ArrayList<>();
+            if (!blank(q)) {
+                String pattern = "%" + q.trim().toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("awb")), pattern),
+                        cb.like(cb.lower(root.get("brandName")), pattern),
+                        cb.like(cb.lower(root.get("reasonCode")), pattern),
+                        cb.like(cb.lower(root.get("status")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("customerPhoneMasked"), "")), pattern)
+                ));
+            }
+            if (!blank(brand)) {
+                String b = brand.trim().toLowerCase(Locale.ROOT);
+                predicates.add(cb.or(
+                        cb.equal(cb.lower(root.get("brandCode")), b),
+                        cb.like(cb.lower(root.get("brandName")), "%" + b + "%")
+                ));
+            }
+            if (!blank(reason)) {
+                predicates.add(cb.equal(cb.lower(root.get("reasonCode")), reason.trim().toLowerCase(Locale.ROOT)));
+            }
+            if (!blank(status)) {
+                predicates.add(cb.equal(cb.lower(root.get("status")), status.trim().toLowerCase(Locale.ROOT)));
+            }
+            if (!blank(language)) {
+                String normalizedLang = LanguageSupport.normalize(language);
+                predicates.add(cb.equal(cb.lower(root.get("preferredLanguage")), normalizedLang));
+            }
+            if (!blank(date)) {
+                try {
+                    LocalDate localDate = LocalDate.parse(date.trim());
+                    Instant start = localDate.atStartOfDay(ZoneOffset.UTC).toInstant();
+                    Instant end = localDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+                    predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), start));
+                    predicates.add(cb.lessThan(root.get("createdAt"), end));
+                } catch (Exception ignored) {
+                    // ignore malformed date filter
+                }
+            }
+            return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
+        };
+
+        String sortColumn = SORT_FIELDS.getOrDefault(sortBy == null ? "updatedAt" : sortBy.trim(), "updatedAt");
+        Sort.Direction direction = "asc".equalsIgnoreCase(sortDir) ? Sort.Direction.ASC : Sort.Direction.DESC;
+        Sort sort = Sort.by(direction, sortColumn);
+
+        List<Shipment> filtered = shipmentRepo.findAll(spec, sort);
         return ResponseEntity.ok(filtered);
     }
 
@@ -198,6 +339,7 @@ public class OpsController {
     ) {
         ResponseEntity<?> unauth = checkAuth(auth);
         if (unauth != null) return unauth;
+        log.info("[OPS] GET /v1/ops/shipments/{}", awb);
 
         Shipment shipment = shipmentRepo.findByAwb(awb).orElse(null);
         if (shipment == null) return ResponseEntity.notFound().build();
@@ -238,6 +380,7 @@ public class OpsController {
         conv.setHumanTakeover(enabled);
         conv.setUpdatedAt(Instant.now());
         conversationRepo.save(conv);
+        log.info("[OPS] POST /v1/ops/conversations/{}/takeover awb={} enabled={}", id, conv.getAwb(), enabled);
 
         ShipmentEvent ev = new ShipmentEvent();
         ev.setShipmentId(conv.getShipmentId());
@@ -283,10 +426,14 @@ public class OpsController {
         msg.setLanguage(conv.getLanguage());
         msg.setCreatedAt(Instant.now());
         messageRepo.save(msg);
+        if (redis != null) {
+            redis.appendConversationTurn(conv.getAwb(), conv.getId(), "OPERATOR", msg.getBodyMasked());
+        }
 
         conv.setLastOutboundAt(Instant.now());
         conv.setUpdatedAt(Instant.now());
         conversationRepo.save(conv);
+        log.info("[OPS] POST /v1/ops/conversations/{}/reply awb={} msgId={} length={}", id, conv.getAwb(), msg.getId(), text.length());
         return ResponseEntity.ok(msg);
     }
 
@@ -297,6 +444,7 @@ public class OpsController {
     ) {
         ResponseEntity<?> unauth = checkAuth(auth);
         if (unauth != null) return unauth;
+        log.info("[OPS] POST /v1/ops/conversations/{}/sla-step triggered", id);
         slaScheduler.stepConversationSlaForDemo(id);
         return ResponseEntity.ok(conversationRepo.findById(id).orElse(null));
     }
@@ -313,7 +461,9 @@ public class OpsController {
         String brandCode = blank(req.brandCode()) ? "WAKEFIT" : req.brandCode().trim();
         String reason = NdrReasonCode.normalize(req.reasonCode());
         int attempt = req.attemptNo() == null ? 1 : req.attemptNo();
-        String lang = blank(req.preferredLanguage()) ? "en" : req.preferredLanguage().trim();
+        String lang = LanguageSupport.normalize(req.preferredLanguage());
+        log.info("[OPS] POST /v1/ops/demo/sandbox-ndr awb={} brand={} reason={} attempt={} lang={}",
+                awb, brandCode, reason, attempt, lang);
 
         // Try TMS sandbox trigger when configured; never block local demo if sandbox returns non-2xx
         boolean tmsSandboxCalled = false;
@@ -343,6 +493,8 @@ public class OpsController {
                 req.city() == null ? "Bengaluru" : req.city(),
                 req.state() == null ? "Karnataka" : req.state()
         ));
+        log.info("[OPS] Demo sandbox NDR completed awb={} tmsSandboxCalled={} status={}",
+                awb, tmsSandboxCalled, ingested.status());
 
         return ResponseEntity.ok(Map.of(
                 "tmsSandboxCalled", tmsSandboxCalled,
@@ -392,30 +544,107 @@ public class OpsController {
         Map<String, Long> byLanguage = new HashMap<>();
         Map<String, String> awbToBrand = new HashMap<>();
         for (Shipment s : shipments) {
-            byBrand.merge(s.getBrandName(), 1L, Long::sum);
+            String brandLabel = !blank(s.getBrandName()) ? s.getBrandName().trim()
+                    : (!blank(s.getBrandCode()) ? s.getBrandCode().trim() : "Unknown");
+            byBrand.merge(brandLabel, 1L, Long::sum);
             byReason.merge(NdrReasonCode.normalize(s.getReasonCode()), 1L, Long::sum);
-            byLanguage.merge(s.getPreferredLanguage(), 1L, Long::sum);
-            awbToBrand.put(s.getAwb(), s.getBrandName());
+            byLanguage.merge(LanguageSupport.normalize(s.getPreferredLanguage()), 1L, Long::sum);
+            awbToBrand.put(s.getAwb(), brandLabel);
         }
 
         Map<String, Long> rtoCountByBrand = new HashMap<>();
+        Map<String, Long> rescuedCountByBrand = new HashMap<>();
         for (RescueOutcome o : outcomes) {
-            if (o.getOutcome().startsWith("RTO_")) {
-                String brandLabel = awbToBrand.getOrDefault(o.getAwb(), o.getBrandCode());
+            String brandLabel = awbToBrand.getOrDefault(o.getAwb(),
+                    !blank(o.getBrandCode()) ? o.getBrandCode().trim() : "Unknown");
+            if (o.getOutcome() != null && o.getOutcome().startsWith("RTO_")) {
                 rtoCountByBrand.merge(brandLabel, 1L, Long::sum);
+            } else if (o.getOutcome() != null && o.getOutcome().startsWith("RESCUED_")) {
+                rescuedCountByBrand.merge(brandLabel, 1L, Long::sum);
             }
         }
-        Map<String, Map<String, Object>> rtoByBrand = new HashMap<>();
-        for (Map.Entry<String, Long> e : byBrand.entrySet()) {
-            long brandTotal = e.getValue();
-            long brandRto = rtoCountByBrand.getOrDefault(e.getKey(), 0L);
-            double rtoRate = brandTotal == 0 ? 0.0 : Math.round(((brandRto * 100.0) / brandTotal) * 10.0) / 10.0;
-            rtoByBrand.put(e.getKey(), Map.of(
-                    "total", brandTotal,
-                    "rtoCount", brandRto,
-                    "rtoRatePercent", rtoRate
-            ));
-        }
+        Map<String, Map<String, Object>> rtoByBrand = new LinkedHashMap<>();
+        List<Map<String, Object>> brandPerformance = new ArrayList<>();
+        List<Map<String, Object>> rtoBrandBreakdown = new ArrayList<>();
+        byBrand.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder())
+                        .thenComparing(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER)))
+                .forEach(e -> {
+                    long brandTotal = e.getValue();
+                    long brandRto = rtoCountByBrand.getOrDefault(e.getKey(), 0L);
+                    long brandRescued = rescuedCountByBrand.getOrDefault(e.getKey(), 0L);
+                    int brandRescueRate = brandTotal == 0 ? 0 : (int) Math.round((brandRescued * 100.0) / brandTotal);
+                    double rtoRate = brandTotal == 0 ? 0.0 : Math.round(((brandRto * 100.0) / brandTotal) * 10.0) / 10.0;
+                    rtoByBrand.put(e.getKey(), Map.of(
+                            "total", brandTotal,
+                            "rtoCount", brandRto,
+                            "rtoRatePercent", rtoRate
+                    ));
+                    Map<String, Object> row = new LinkedHashMap<>();
+                    row.put("brand", e.getKey());
+                    row.put("totalNdr", brandTotal);
+                    row.put("rescued", brandRescued);
+                    row.put("rtoConfirmed", brandRto);
+                    row.put("rescueRate", brandRescueRate);
+                    brandPerformance.add(row);
+                });
+
+        rtoByBrand.entrySet().stream()
+                .sorted((a, b) -> Long.compare(
+                        ((Number) b.getValue().get("rtoCount")).longValue(),
+                        ((Number) a.getValue().get("rtoCount")).longValue()))
+                .forEach(e -> {
+                    long cnt = ((Number) e.getValue().get("rtoCount")).longValue();
+                    double rate = ((Number) e.getValue().get("rtoRatePercent")).doubleValue();
+                    int pct = totalNdrs == 0 ? 0 : (int) Math.round((cnt * 100.0) / totalNdrs);
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", e.getKey());
+                    item.put("count", cnt);
+                    item.put("pct", pct);
+                    item.put("displayLabel", cnt + " (" + rate + "%)");
+                    rtoBrandBreakdown.add(item);
+                });
+
+        Map<String, Long> sortedByReason = new LinkedHashMap<>();
+        List<Map<String, Object>> reasonBreakdown = new ArrayList<>();
+        byReason.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder())
+                        .thenComparing(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER)))
+                .forEach(e -> {
+                    sortedByReason.put(e.getKey(), e.getValue());
+                    int pct = totalNdrs == 0 ? 0 : (int) Math.round((e.getValue() * 100.0) / totalNdrs);
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("name", e.getKey());
+                    item.put("count", e.getValue());
+                    item.put("pct", pct);
+                    item.put("displayLabel", e.getValue() + " (" + pct + "%)");
+                    reasonBreakdown.add(item);
+                });
+
+        Map<String, Long> sortedByLanguage = new LinkedHashMap<>();
+        List<Map<String, Object>> languageBreakdown = new ArrayList<>();
+        byLanguage.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder())
+                        .thenComparing(Map.Entry.comparingByKey()))
+                .forEach(e -> {
+                    sortedByLanguage.put(e.getKey(), e.getValue());
+                    int pct = totalNdrs == 0 ? 0 : (int) Math.round((e.getValue() * 100.0) / totalNdrs);
+                    String label = LanguageSupport.label(e.getKey());
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("lang", e.getKey());
+                    item.put("name", label);
+                    item.put("label", label);
+                    item.put("count", e.getValue());
+                    item.put("pct", pct);
+                    item.put("displayLabel", e.getValue() + " (" + pct + "%)");
+                    languageBreakdown.add(item);
+                });
+
+        Map<String, Long> sortedByBrand = new LinkedHashMap<>();
+        byBrand.entrySet().stream()
+                .sorted(Map.Entry.<String, Long>comparingByValue(Comparator.reverseOrder())
+                        .thenComparing(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER)))
+                .forEach(e -> sortedByBrand.put(e.getKey(), e.getValue()));
 
         Map<String, long[]> modelTokens = new HashMap<>();
         Map<String, BigDecimal> modelCostUsd = new HashMap<>();
@@ -462,12 +691,18 @@ public class OpsController {
         resp.put("totalAiCostInr", costLedger.toInr(totalCostUsd));
         resp.put("costPerRescueUsd", costPerRescueUsd);
         resp.put("costPerRescueInr", costLedger.toInr(costPerRescueUsd));
-        resp.put("byBrand", byBrand);
+        resp.put("byBrand", sortedByBrand);
         resp.put("rtoByBrand", rtoByBrand);
         resp.put("byModel", byModel);
-        resp.put("byReason", byReason);
-        resp.put("byLanguage", byLanguage);
+        resp.put("byReason", sortedByReason);
+        resp.put("byLanguage", sortedByLanguage);
+        resp.put("brandPerformance", brandPerformance);
+        resp.put("rtoBrandBreakdown", rtoBrandBreakdown);
+        resp.put("reasonBreakdown", reasonBreakdown);
+        resp.put("languageBreakdown", languageBreakdown);
         resp.put("brands", brandRepo.findAll());
+        log.info("[OPS] GET /v1/ops/analytics totalNdrs={} rescued={} rto={} optOut={} totalAiCalls={}",
+                totalNdrs, rescuedCount, rtoCount, optOutCount, logs.size());
         return ResponseEntity.ok(resp);
     }
 
@@ -500,10 +735,13 @@ public class OpsController {
                 : Map.of("source", "dellivery-ndr-rescue");
 
         String idempotencyKey = "WEBHOOK-REGISTER-" + shortSha256(callbackUrl);
+        log.info("[OPS] POST /v1/ops/webhooks/register callbackUrl={} key={}", callbackUrl, idempotencyKey);
         TmsActionResult result = tmsClient.registerWebhook(
                 new TmsWebhookRegisterRequest(callbackUrl, events, metadata),
                 idempotencyKey
         );
+        log.info("[OPS] Webhook registration result callbackUrl={} success={} statusCode={}",
+                callbackUrl, result.success(), result.statusCode());
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("callbackUrl", callbackUrl);

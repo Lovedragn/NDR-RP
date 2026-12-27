@@ -8,6 +8,8 @@ import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.service.InboundTurnOrchestrator;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.TurnRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -25,6 +27,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/v1/chat")
 public class ChatController {
+
+    private static final Logger log = LoggerFactory.getLogger(ChatController.class);
 
     private final InboundTurnOrchestrator orchestrator;
     private final ShipmentRepository shipmentRepo;
@@ -45,20 +49,33 @@ public class ChatController {
 
     @GetMapping("/threads")
     public ResponseEntity<List<Shipment>> listRecentThreads(
-            @RequestParam(defaultValue = "10") int limit
+            @RequestParam(defaultValue = "10") int limit,
+            @RequestParam(defaultValue = "NDR_OPEN") String status
     ) {
         int clamped = Math.max(1, Math.min(limit, 10));
-        return ResponseEntity.ok(shipmentRepo.findRecentWithStarterMessage(PageRequest.of(0, clamped)));
+        String normalizedStatus = (status == null || status.isBlank()) ? "NDR_OPEN" : status.trim().toUpperCase();
+        log.info("[CHAT] GET /v1/chat/threads status={} limit={}", normalizedStatus, clamped);
+        return ResponseEntity.ok(
+                shipmentRepo.findRecentWithStarterMessageByStatus(normalizedStatus, PageRequest.of(0, clamped))
+        );
     }
 
     @PostMapping("/turn")
     public ResponseEntity<?> handleTurn(@RequestBody TurnRequest request) {
         if (request == null || request.awb() == null || request.awb().isBlank()) {
+            log.warn("[CHAT] POST /v1/chat/turn rejected: missing AWB");
             return ResponseEntity.badRequest().body(Map.of("error", "AWB is required"));
         }
+        log.info("[CHAT] POST /v1/chat/turn awb={} contentType={} hasAddressForm={}",
+                request.awb(), request.contentType(), request.addressForm() != null);
         try {
-            return ResponseEntity.ok(orchestrator.handleCustomerTurn(request));
+            var response = orchestrator.handleCustomerTurn(request);
+            log.info("[CHAT] Turn completed awb={} convId={} status={} route={} aiCalls={} lang={}",
+                    response.awb(), response.conversationId(), response.status(),
+                    response.route(), response.aiCalls(), response.language());
+            return ResponseEntity.ok(response);
         } catch (IllegalArgumentException ex) {
+            log.warn("[CHAT] Turn failed awb={}: {}", request.awb(), ex.getMessage());
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("error", ex.getMessage() == null ? "Shipment or conversation not found" : ex.getMessage()));
         }
@@ -66,24 +83,28 @@ public class ChatController {
 
     @GetMapping("/{awb}")
     public ResponseEntity<?> getChatState(@PathVariable String awb) {
+        log.info("[CHAT] GET /v1/chat/{}", awb);
         Shipment shipment = shipmentRepo.findByAwb(awb).orElse(null);
         if (shipment == null) {
+            log.warn("[CHAT] Shipment not found for awb={}", awb);
             return ResponseEntity.notFound().build();
         }
         Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElse(null);
         List<Message> messages = conv == null ? List.of()
                 : messageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId());
-        return ResponseEntity.ok(Map.of(
-                "awb", shipment.getAwb(),
-                "brandName", shipment.getBrandName(),
-                "reasonCode", shipment.getReasonCode(),
-                "attemptNo", shipment.getAttemptNo(),
-                "optedOut", shipment.isOptedOut(),
-                "status", conv == null ? "NONE" : conv.getStatus().name(),
-                "language", conv == null ? shipment.getPreferredLanguage() : conv.getLanguage(),
-                "humanTakeover", conv != null && conv.isHumanTakeover(),
-                "pendingAction", conv == null || conv.getPendingAction() == null ? "" : conv.getPendingAction(),
-                "messages", messages
-        ));
+        String activeLang = conv == null ? shipment.getPreferredLanguage() : conv.getLanguage();
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("awb", shipment.getAwb());
+        body.put("brandName", shipment.getBrandName());
+        body.put("reasonCode", shipment.getReasonCode());
+        body.put("attemptNo", shipment.getAttemptNo());
+        body.put("optedOut", shipment.isOptedOut());
+        body.put("status", conv == null ? "NONE" : conv.getStatus().name());
+        body.put("language", activeLang);
+        body.put("languageLabel", com.dellivery.ndr.domain.LanguageSupport.label(activeLang));
+        body.put("humanTakeover", conv != null && conv.isHumanTakeover());
+        body.put("pendingAction", conv == null || conv.getPendingAction() == null ? "" : conv.getPendingAction());
+        body.put("messages", messages);
+        return ResponseEntity.ok(body);
     }
 }

@@ -15,7 +15,7 @@ class TemplateCatalogServiceTest {
 
     private final TemplateCatalogService catalog = new TemplateCatalogService();
 
-    private static final List<String> ALL_LANGUAGES = List.of("en", "hi", "hinglish", "ta");
+    private static final List<String> ALL_LANGUAGES = List.of("en", "hi", "ta");
 
     private static final List<String> ALL_STARTERS = List.of(
             "TPL_ADDRESS_LANDMARK",
@@ -104,19 +104,14 @@ class TemplateCatalogServiceTest {
     }
 
     @Test
-    void rendersAllStarterVariantsInAllFourLanguagesWithLocalizedStopFooterAndDistinctHinglish() {
+    void rendersAllStarterVariantsInAllThreeLanguagesWithLocalizedStopFooter() {
         for (String key : ALL_STARTERS) {
-            String english = catalog.renderStarter(key, "Wakefit", "AWB123", "en");
             for (String lang : ALL_LANGUAGES) {
                 String rendered = catalog.renderStarter(key, "Wakefit", "AWB123", lang);
                 assertTrue(rendered.contains(catalog.stopFooter(lang)),
                         "Missing localized STOP footer for " + key + " / " + lang + ": " + rendered);
                 assertTrue(rendered.contains("Wakefit") && rendered.contains("AWB123"),
                         "Missing brand or AWB for " + key + " / " + lang);
-                if ("hinglish".equals(lang)) {
-                    assertNotEquals(english, rendered,
-                            "Hinglish silently fell back to English for " + key);
-                }
             }
         }
     }
@@ -146,16 +141,7 @@ class TemplateCatalogServiceTest {
     }
 
     @Test
-    void providesDistinctHinglishForSecondaryAndExtraTemplates() {
-        List<String> extraKeys = List.of("TPL_NOT_ORDERED_CHECK", "TPL_REFUSAL_CONFIRM");
-        for (String key : extraKeys) {
-            assertNotEquals(
-                    catalog.renderStarter(key, "boAt", "AWB999", "en"),
-                    catalog.renderStarter(key, "boAt", "AWB999", "hinglish"),
-                    "Hinglish fell back to English for " + key
-            );
-        }
-
+    void rendersSecondaryAndExtraTemplatesInAllThreeLanguages() {
         for (String lang : ALL_LANGUAGES) {
             assertFalse(catalog.optOutClosing(lang).isBlank());
             assertFalse(catalog.optOutDisambiguation(lang).isBlank());
@@ -164,10 +150,7 @@ class TemplateCatalogServiceTest {
             assertTrue(catalog.unserviceablePincode("560034", lang).contains("560034"));
         }
 
-        assertNotEquals(catalog.optOutDisambiguation("en"), catalog.optOutDisambiguation("hinglish"));
-        assertNotEquals(catalog.escalationClosing("en"), catalog.escalationClosing("hinglish"));
-        assertNotEquals(catalog.slaReminder("boAt", "AWB999", "en"), catalog.slaReminder("boAt", "AWB999", "hinglish"));
-        assertNotEquals(catalog.unserviceablePincode("560034", "en"), catalog.unserviceablePincode("560034", "hinglish"));
+        assertEquals(catalog.stopFooter("hi"), catalog.stopFooter("hinglish"));
         assertEquals("Please reply in text", catalog.nonTextReply());
     }
 
@@ -177,7 +160,7 @@ class TemplateCatalogServiceTest {
         assertEquals(catalog.stopFooter("en"), catalog.stopFooter("fr"));
         assertEquals(catalog.stopFooter("hi"), catalog.stopFooter("hi"));
         assertEquals(catalog.stopFooter("ta"), catalog.stopFooter("ta"));
-        assertEquals(catalog.stopFooter("hinglish"), catalog.stopFooter("hinglish"));
+        assertEquals(catalog.stopFooter("hi"), catalog.stopFooter("hinglish"));
 
         String rendered = catalog.renderStarter("TPL_DOOR_LOCKED", null, " ", null);
         assertFalse(rendered.contains("null"));

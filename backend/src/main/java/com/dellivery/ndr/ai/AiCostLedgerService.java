@@ -3,6 +3,8 @@ package com.dellivery.ndr.ai;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -14,6 +16,7 @@ import java.math.RoundingMode;
 @Service
 public class AiCostLedgerService {
 
+    private static final Logger logger = LoggerFactory.getLogger(AiCostLedgerService.class);
     private static final BigDecimal ONE_MILLION = new BigDecimal("1000000");
 
     private final AppProperties props;
@@ -78,7 +81,11 @@ public class AiCostLedgerService {
         log.setCostUsd(fallbackMode ? BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP)
                 : calculateDecisionCostUsd(sharedInputTokens, questionTokens));
         log.setLatencyMs(Math.max(0, latencyMs));
-        return usageRepo.save(log);
+        AiUsageLog saved = usageRepo.save(log);
+        logger.info("[AI_COST] SYSTEM_ONE recorded awb={} convId={} purpose={} model={} inTok={} qTok={} costUsd={} fallback={} latencyMs={}",
+                awb, conversationId, purpose, saved.getModelName(),
+                saved.getPromptTokens(), saved.getQuestionTokens(), saved.getCostUsd(), fallbackMode, saved.getLatencyMs());
+        return saved;
     }
 
     public AiUsageLog recordGenerativeUsage(
@@ -107,6 +114,11 @@ public class AiCostLedgerService {
         log.setCostUsd(fallbackMode ? BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP)
                 : calculateGenerativeCostUsd(promptTokens, cachedInputTokens, outputTokens, thoughtTokens));
         log.setLatencyMs(Math.max(0, latencyMs));
-        return usageRepo.save(log);
+        AiUsageLog saved = usageRepo.save(log);
+        logger.info("[AI_COST] SYSTEM_TWO recorded awb={} convId={} purpose={} model={} inTok={} cachedTok={} outTok={} thoughtTok={} costUsd={} fallback={} latencyMs={}",
+                awb, conversationId, purpose, saved.getModelName(),
+                saved.getPromptTokens(), saved.getCachedInputTokens(), saved.getOutputTokens(),
+                saved.getThoughtTokens(), saved.getCostUsd(), fallbackMode, saved.getLatencyMs());
+        return saved;
     }
 }

@@ -5,6 +5,8 @@ import org.springframework.stereotype.Service;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Deterministic zero-AI opt-out detection. Always executes BEFORE Human Takeover checks
@@ -13,6 +15,7 @@ import java.util.regex.Pattern;
 @Service
 public class StopDetectionService {
 
+    private static final Logger log = LoggerFactory.getLogger(StopDetectionService.class);
     private static final Set<String> EXACT_STOP_TOKENS = Set.of(
             "stop", "unsubscribe", "optout", "opt-out", "opt out",
             "stopall", "stop messages", "stop messaging", "stop sms", "stop whatsapp",
@@ -44,15 +47,21 @@ public class StopDetectionService {
                 .trim();
 
         if (EXACT_STOP_TOKENS.contains(normalized)) {
+            log.info("[SAFETY] Explicit STOP token matched");
             return true;
         }
         // Single-word STOP prefix/suffix check e.g. "STOP please"
         if (normalized.equals("stop pls") || normalized.equals("stop please") || normalized.startsWith("stop ")) {
             if (normalized.length() <= 18 && !normalized.contains("trying") && !normalized.contains("delivery")) {
+                log.info("[SAFETY] Explicit STOP prefix matched");
                 return true;
             }
         }
-        return COMBINED_STOP_PATTERN.matcher(normalized).find();
+        boolean matched = COMBINED_STOP_PATTERN.matcher(normalized).find();
+        if (matched) {
+            log.info("[SAFETY] Combined STOP pattern matched");
+        }
+        return matched;
     }
 
     public boolean containsRefusalHint(String rawText) {

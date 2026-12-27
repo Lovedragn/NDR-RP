@@ -1,5 +1,6 @@
 package com.dellivery.ndr.domain.entity;
 
+import com.dellivery.ndr.domain.LanguageSupport;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -95,7 +96,8 @@ public class Shipment {
     public String getCustomerPhoneMasked() { return customerPhoneMasked; }
     public void setCustomerPhoneMasked(String customerPhoneMasked) { this.customerPhoneMasked = customerPhoneMasked; }
     public String getPreferredLanguage() { return preferredLanguage; }
-    public void setPreferredLanguage(String preferredLanguage) { this.preferredLanguage = preferredLanguage; }
+    public String getPreferredLanguageLabel() { return LanguageSupport.label(preferredLanguage); }
+    public void setPreferredLanguage(String preferredLanguage) { this.preferredLanguage = LanguageSupport.normalize(preferredLanguage); }
     public String getPaymentMode() { return paymentMode; }
     public void setPaymentMode(String paymentMode) { this.paymentMode = paymentMode; }
     public BigDecimal getCodAmount() { return codAmount; }

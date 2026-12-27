@@ -194,6 +194,14 @@ INSERT INTO queue_control (id, auto_dispatch_paused)
 VALUES (1, FALSE)
 ON CONFLICT (id) DO NOTHING;
 
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_email             VARCHAR(160) PRIMARY KEY,
+    country                VARCHAR(8) NOT NULL DEFAULT 'IN',
+    currency               VARCHAR(8) NOT NULL DEFAULT 'INR',
+    show_routing_inspector BOOLEAN NOT NULL DEFAULT TRUE,
+    updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Seed 10 real Dellivery TMS brands + DEFAULT
 INSERT INTO brand_configs (brand_code, brand_name, default_language, support_label) VALUES
     ('WAKEFIT', 'Wakefit', 'en', 'Wakefit Delivery Support'),

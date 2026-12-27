@@ -2,6 +2,8 @@ package com.dellivery.ndr.config;
 
 import com.dellivery.ndr.domain.entity.BrandConfig;
 import com.dellivery.ndr.repository.BrandConfigRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.stereotype.Component;
@@ -10,6 +12,8 @@ import java.util.List;
 
 @Component
 public class BrandSeedInitializer implements ApplicationRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(BrandSeedInitializer.class);
 
     private final BrandConfigRepository brandRepo;
 
@@ -32,10 +36,13 @@ public class BrandSeedInitializer implements ApplicationRunner {
                 new BrandConfig("THE_SOULED_STORE", "The Souled Store", "en", "The Souled Store Support"),
                 new BrandConfig("DEFAULT", "Dellivery Partner Brand", "en", "Delivery Support")
         );
+        int inserted = 0;
         for (BrandConfig cfg : seeds) {
             if (!brandRepo.existsById(cfg.getBrandCode())) {
                 brandRepo.save(cfg);
+                inserted++;
             }
         }
+        log.info("[SEED] Brand seed check complete: totalSeeds={} inserted={}", seeds.size(), inserted);
     }
 }
