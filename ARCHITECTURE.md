@@ -1,6 +1,6 @@
 # Architecture — Dellivery NDR Rescue
 
-Multilingual, policy-safe Cash-on-Delivery **NDR** rescue modular monolith (**Java 21 + Spring Boot 3.4.3**) with a **Next.js 15** Ops Console, PostgreSQL source of truth (12 canonical tables, no Flyway), mandatory Redis scratchpad, and dual Gemini AI layer.
+Multilingual, policy-safe Cash-on-Delivery **NDR** rescue modular monolith (**Java 21 + Spring Boot 3.4.3**) with a **Next.js 15** Ops Console, PostgreSQL source of truth (12 canonical tables), mandatory Redis scratchpad, and dual Gemini AI layer.
 
 ## Golden Rule (ADR 0001)
 
@@ -12,19 +12,19 @@ Multilingual, policy-safe Cash-on-Delivery **NDR** rescue modular monolith (**Ja
 
 ## System Architecture Diagram
 
-![alt text](<Dellivery NDR Safety Platform-2026-12-27-172937.svg>)
+![alt text](<hackathon Resources/System Architecture Diagram.svg>)
 
 ## Inbound Turn Safety & Routing Pipeline
 
-![alt text](<Gemini Messaging Policy Pipeline-2026-12-27-173546.svg>)
+![alt text](<hackathon Resources/Routing Pipeline.svg>)
 
 ## Data Model
 
 ### PostgreSQL (`backend/src/main/resources/schema.sql` — 12 Canonical Tables)
 
-No Flyway migrations. One idempotent `schema.sql` is applied to both local dev PostgreSQL and Supabase PostgreSQL; Hibernate validates with `ddl-auto=validate`.
+One idempotent `schema.sql` is applied to both local dev PostgreSQL and Supabase PostgreSQL; Hibernate validates with `ddl-auto=validate`.
 
-![alt text](<Shipment Rescue Records Model-2026-12-27-173332.svg>)
+![alt text](<hackathon Resources/data model.svg>)
 
 | #   | Table                 | Purpose                                               | Key Constraints / Notes                                                                                                    |
 | --- | --------------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -77,7 +77,7 @@ Uses `StringRedisTemplate` with mandatory TTL on every key and `SCAN` (never `KE
 
 ### AI Decision Model Questions & Deterministic Java Pending Actions
 
-No arbitrary LLM/MCP tool calling is exposed to either model.
+Both models operate over strict typed schemas; only deterministic Java executes shipment actions.
 
 - **System One (`gemini-decision-2` `/v1beta/decisions`)** question keys: `intent`, `opt_out`, `refusal`, `escalation`, `needs_generative_reply`, `reply_required`, `language`.
 - **Intents (`DecisionModels.Intent`)**: `OPT_OUT_REQUEST`, `REFUSE_DELIVERY`, `ABUSIVE_OR_ANGRY`, `REQUEST_HUMAN`, `NOT_ORDERED`, `CONFIRM_YES`, `CONFIRM_NO`, `PREPAID_SWITCH`, `ADDRESS_UPDATE`, `REATTEMPT`, `UNKNOWN`.
@@ -89,9 +89,9 @@ No arbitrary LLM/MCP tool calling is exposed to either model.
 
 | ADR                                                                 | Decision                                                                                               | Trade-Off & Rationale                                                                                                                                                |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [0001](docs/adr/0001-dual-model-java-executes.md)                   | Dual Gemini AI recommends; Java validates & executes; no `pgvector` for chats                          | Slight extra orchestration code vs zero hallucinated writes, strict PII firewall, and predictable state transitions.                                                 |
-| [0002](docs/adr/0002-webhook-only-prod-no-flyway.md)                | Single canonical `schema.sql` (no Flyway); webhook-only prod default (`app.tms.polling.enabled=false`) | Manual schema apply on Supabase instead of automated migrations, eliminating migration drift on a 12-table hackathon schema and preserving the 30 req/min TMS quota. |
-| [0003](docs/adr/0003-real-token-cost-ledger.md)                     | Exact token-based USD ledger (`numeric(12,8)`) + dynamic `USD_TO_INR`                                  | More bookkeeping per call vs auditable, zero-mock cost-per-rescue metrics.                                                                                           |
-| [0004 (Queue)](docs/adr/0004-postgres-ndr-queue-virtual-threads.md) | Durable PostgreSQL `ndr_queue` + Java 21 virtual-thread workers (`FOR UPDATE SKIP LOCKED`)             | Minor DB polling overhead vs zero Kafka/RabbitMQ ops burden while guaranteeing crash durability and operator pause persistence (`queue_control`).                    |
-| [0004 (UI)](docs/adr/0004-monochrome-hairline-ui-redesign.md)       | Pure-white monochrome hairline console with single-page tab state                                      | Gave up WhatsApp bubble colors and deep-link URLs for one unified distraction-free console with zero routing regression risk.                                        |
+| [0001](docs/adr/0001-dual-model-java-executes.md)                   | Dual Gemini AI recommends; Java validates & executes                                                   | Slight extra orchestration code vs zero hallucinated writes, strict PII firewall, and predictable state transitions.                                          |
+| [0002](docs/adr/0002-webhook-only-prod-no-flyway.md)                | Single canonical `schema.sql`; webhook-only prod default (`app.tms.polling.enabled=false`)             | Manual schema apply on Supabase keeps the 12-table schema simple and webhook-only prod preserves the 30 req/min TMS quota.                                    |
+| [0003](docs/adr/0003-real-token-cost-ledger.md)                     | Exact token-based USD ledger (`numeric(12,8)`) + dynamic `USD_TO_INR`                                  | More bookkeeping per call vs auditable, zero-mock cost-per-rescue metrics.                                                                                    |
+| [0004 (Queue)](docs/adr/0004-postgres-ndr-queue-virtual-threads.md) | Durable PostgreSQL `ndr_queue` + Java 21 virtual-thread workers (`FOR UPDATE SKIP LOCKED`)             | Minor DB polling overhead with minimal operational overhead while guaranteeing crash durability and operator pause persistence (`queue_control`).             |
+| [0004 (UI)](docs/adr/0004-monochrome-hairline-ui-redesign.md)       | Pure-white monochrome hairline console with single-page tab state                                      | Trades deep-link URLs for one unified distraction-free console with zero routing regression risk.                                                             |
 | [0005](docs/adr/0005-shared-context-window-and-system-two-gate.md)  | Bounded 12-message redacted shared window + System One `needs_generative_reply` gate                   | Modest System One input tokens per turn vs skipping unnecessary System Two calls while keeping short follow-ups grounded.                                            |
