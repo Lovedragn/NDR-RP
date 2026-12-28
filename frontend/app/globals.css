@@ -118,22 +118,44 @@
   background-color: #a1a1aa;
 }
 
-@keyframes queueSlideRightFade {
+@keyframes queueFillFromBottom {
   0% {
+    transform: scaleY(0);
+  }
+  100% {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes queueSlideRightFade {
+  0%,
+  45% {
     opacity: 1;
     transform: translateX(0);
-    background-color: #ecfdf5;
   }
   100% {
     opacity: 0;
-    transform: translateX(48px);
-    background-color: #ecfdf5;
+    transform: translateX(64px);
   }
 }
 
 .queue-exit-slide-right {
-  animation: queueSlideRightFade 450ms ease-out forwards;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  animation: queueSlideRightFade 900ms ease-in-out forwards;
   pointer-events: none;
+}
+
+.queue-exit-slide-right::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-color: #d1fae5;
+  transform-origin: bottom center;
+  transform: scaleY(0);
+  animation: queueFillFromBottom 405ms ease-out forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

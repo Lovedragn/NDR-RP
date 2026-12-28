@@ -6,19 +6,13 @@ import {
   CheckCircle2,
   Cpu,
   RefreshCw,
-  Settings
+  Settings,
 } from "lucide-react";
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  XAxis,
-  YAxis
-} from "recharts";
+import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   ChartContainer,
   ChartTooltip,
-  ChartTooltipContent
+  ChartTooltipContent,
 } from "@/components/ui/chart";
 import { api } from "../lib/api";
 import { DEMO_TELEMETRY_SERIES } from "../lib/data";
@@ -27,15 +21,15 @@ import { Button, StatusPill } from "./ui";
 const TELEMETRY_CHART_CONFIG = {
   ram: {
     label: "RAM %",
-    color: "hsl(var(--chart-2))"
+    color: "hsl(var(--chart-2))",
   },
   cpu: {
     label: "CPU %",
-    color: "hsl(var(--chart-1))"
-  }
+    color: "hsl(var(--chart-1))",
+  },
 };
 
-const EXIT_ANIMATION_MS = 450;
+const EXIT_ANIMATION_MS = 900;
 const SYNC_COOLDOWN_SECONDS = 10;
 const POLL_INTERVAL_MS = 1500;
 
@@ -57,7 +51,7 @@ export default function LiveAgentView({
   initialSnapshot,
   onSnapshotUpdate,
   onNotify,
-  onOpenSettings
+  onOpenSettings,
 }) {
   const [snapshot, setSnapshot] = useState(initialSnapshot || null);
   const [exitingItems, setExitingItems] = useState([]);
@@ -101,7 +95,7 @@ export default function LiveAgentView({
       const timer = setTimeout(() => {
         if (mountedRef.current) {
           setExitingItems((prev) =>
-            prev.filter((item) => !removeIds.has(item.id))
+            prev.filter((item) => !removeIds.has(item.id)),
           );
         }
       }, EXIT_ANIMATION_MS);
@@ -163,7 +157,7 @@ export default function LiveAgentView({
       const res = await api.syncQueue();
       if (onNotify) {
         onNotify(
-          `Synced TMS feed: ${res?.enqueued ?? 0} queued, ${res?.duplicates ?? 0} duplicate(s)`
+          `Synced TMS feed: ${res?.enqueued ?? 0} queued, ${res?.duplicates ?? 0} duplicate(s)`,
         );
       }
       const snap = await api.getQueue();
@@ -188,7 +182,7 @@ export default function LiveAgentView({
   const activeIds = new Set(activeItems.map((i) => i.id));
   const visibleRows = [
     ...activeItems,
-    ...exitingItems.filter((i) => !activeIds.has(i.id))
+    ...exitingItems.filter((i) => !activeIds.has(i.id)),
   ];
 
   return (
@@ -219,11 +213,7 @@ export default function LiveAgentView({
 
         <div className="flex flex-wrap items-center gap-2">
           {onOpenSettings && (
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={onOpenSettings}
-            >
+            <Button variant="secondary" size="sm" onClick={onOpenSettings}>
               <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               Intake settings
             </Button>
@@ -248,7 +238,11 @@ export default function LiveAgentView({
         aria-label="Queue counters"
         className="grid grid-cols-2 divide-y divide-zinc-200 overflow-hidden rounded-md border border-zinc-200 bg-white sm:grid-cols-4 sm:divide-x sm:divide-y-0"
       >
-        <QueueStat label="Queued" value={queuedCount} detail="Waiting for worker" />
+        <QueueStat
+          label="Queued"
+          value={queuedCount}
+          detail="Waiting for worker"
+        />
         <QueueStat
           label="Processing"
           value={processingCount}
@@ -278,7 +272,8 @@ export default function LiveAgentView({
                 PostgreSQL NDR queue
               </h2>
               <p className="mt-0.5 text-xs text-zinc-500">
-                Completed items slide right and clear once their Starter Message is dispatched.
+                Completed items slide right and clear once their Starter Message
+                is dispatched.
               </p>
             </div>
             <span className="tabular-nums text-xs font-medium text-zinc-500">
@@ -308,13 +303,17 @@ export default function LiveAgentView({
                       </StatusPill>
                     </div>
                     <p className="mt-1 text-xs text-zinc-500">
-                      {item.reasonCode || "OTHERS_REASON"} · Attempt {item.attemptNo}
+                      {item.reasonCode || "OTHERS_REASON"} · Attempt{" "}
+                      {item.attemptNo}
                     </p>
                   </div>
 
                   <StatusPill className={statusPillClass(item.status)}>
                     {item.status === "SENT" && (
-                      <CheckCircle2 className="mr-1 h-3 w-3" aria-hidden="true" />
+                      <CheckCircle2
+                        className="mr-1 h-3 w-3"
+                        aria-hidden="true"
+                      />
                     )}
                     {item.status}
                   </StatusPill>
@@ -331,7 +330,8 @@ export default function LiveAgentView({
               </p>
               {paused && (
                 <p className="mt-1 max-w-sm text-xs text-zinc-500">
-                  Intake is paused. Click Sync TMS feed to queue new NDRs or Resume intake to drain.
+                  Intake is paused. Click Sync TMS feed to queue new NDRs or
+                  Resume intake to drain.
                 </p>
               )}
             </div>
@@ -344,18 +344,21 @@ export default function LiveAgentView({
             <h2 className="text-sm font-semibold text-zinc-950">
               CPU &amp; RAM workload
             </h2>
-            <p className="mt-0.5 text-xs text-zinc-500">
-              Static placeholder resource curve
-            </p>
           </div>
 
           <div className="mt-3 flex items-center gap-4 text-xs">
             <span className="inline-flex items-center gap-1.5 text-zinc-700">
-              <span className="h-2 w-2 rounded-full bg-blue-600" aria-hidden="true" />
+              <span
+                className="h-2 w-2 rounded-full bg-blue-600"
+                aria-hidden="true"
+              />
               CPU: <strong className="tabular-nums text-zinc-950">22%</strong>
             </span>
             <span className="inline-flex items-center gap-1.5 text-zinc-700">
-              <span className="h-2 w-2 rounded-full bg-emerald-600" aria-hidden="true" />
+              <span
+                className="h-2 w-2 rounded-full bg-emerald-600"
+                aria-hidden="true"
+              />
               RAM: <strong className="tabular-nums text-zinc-950">44%</strong>
             </span>
           </div>
@@ -408,7 +411,10 @@ export default function LiveAgentView({
       {failedItems.length > 0 && (
         <section className="overflow-hidden rounded-md border border-rose-200 bg-white">
           <div className="flex items-center gap-2 border-b border-rose-200 bg-rose-50/50 px-5 py-3">
-            <AlertTriangle className="h-4 w-4 text-rose-600" aria-hidden="true" />
+            <AlertTriangle
+              className="h-4 w-4 text-rose-600"
+              aria-hidden="true"
+            />
             <h2 className="text-sm font-semibold text-rose-900">
               Recent failed queue items ({failedItems.length})
             </h2>
@@ -446,7 +452,9 @@ function QueueStat({ label, value, detail, tone = "text-zinc-950" }) {
   return (
     <div className="p-4 sm:p-5">
       <p className="text-xs font-medium text-zinc-500">{label}</p>
-      <p className={`tabular-nums mt-1 text-2xl font-semibold tracking-tight ${tone}`}>
+      <p
+        className={`tabular-nums mt-1 text-2xl font-semibold tracking-tight ${tone}`}
+      >
         {value}
       </p>
       <p className="mt-0.5 text-xs text-zinc-500">{detail}</p>
