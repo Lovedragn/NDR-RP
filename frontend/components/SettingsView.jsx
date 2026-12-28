@@ -10,7 +10,7 @@ import {
   Play,
   ShieldCheck
 } from "lucide-react";
-import { COUNTRY_OPTIONS, CURRENCY_OPTIONS } from "../lib/preferences";
+import { COUNTRY_OPTIONS, CURRENCY_OPTIONS } from "../lib/data";
 import { Button, StatusPill } from "./ui";
 
 export default function SettingsView({

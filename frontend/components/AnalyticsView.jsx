@@ -9,7 +9,7 @@ import {
   CardTitle
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
-import { formatDisplayCost, getCurrencyMeta } from "../lib/preferences";
+import { formatDisplayCost, getCurrencyMeta } from "../lib/utils";
 
 export default function AnalyticsView({ analytics, currency = "INR" }) {
   const total = analytics?.totalNdrs ?? 0;

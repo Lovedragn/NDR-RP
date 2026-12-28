@@ -1,7 +1,7 @@
 "use client";
 
 import { ShieldAlert, ShieldCheck } from "lucide-react";
-import { formatDisplayCost } from "../lib/preferences";
+import { formatDisplayCost } from "../lib/utils";
 import { Button, StatusPill } from "./ui";
 
 export default function DashboardView({

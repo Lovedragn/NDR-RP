@@ -2,17 +2,19 @@
 
 import { useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import {
-  DEMO_ADMIN_EMAIL,
-  DEMO_ADMIN_PASSWORD,
-  apiFetch,
-  getAuthHeaders
-} from "../lib/api";
+import { api } from "../lib/api";
 import {
   DEFAULT_PREFERENCES,
+  DEMO_ADMIN_EMAIL,
+  DEMO_ADMIN_PASSWORD,
+  EMPTY_ADDR_FORM,
+  VIEW_META
+} from "../lib/data";
+import {
   loadPreferences,
+  normalizePreferences,
   savePreferences
-} from "../lib/preferences";
+} from "../lib/utils";
 import AdminLogin from "../components/AdminLogin";
 import AnalyticsView from "../components/AnalyticsView";
 import ConversationView from "../components/ConversationView";
@@ -23,40 +25,6 @@ import OpsShell from "../components/OpsShell";
 import SettingsView from "../components/SettingsView";
 import ShipmentsTable from "../components/ShipmentsTable";
 import { Button } from "../components/ui";
-
-const EMPTY_ADDR_FORM = {
-  line1: "",
-  landmark: "",
-  city: "",
-  pincode: ""
-};
-
-const VIEW_META = {
-  dashboard: {
-    title: "Operations Overview",
-    subtitle: "COD rescue performance, active escalations, and language reach."
-  },
-  live: {
-    title: "Live Agent",
-    subtitle: "Monitor the PostgreSQL NDR queue, pause automated intake, or sync manually from TMS."
-  },
-  shipments: {
-    title: "Shipments queue",
-    subtitle: "Filter failed COD shipments by brand, NDR reason, conversation state, or language."
-  },
-  analytics: {
-    title: "Analytics & unit economics",
-    subtitle: "Brand-level RTO trends, NDR reason distribution, language reach, and exact AI token spend."
-  },
-  simulator: {
-    title: "Chat Simulator",
-    subtitle: "Latest 10 Starter-Message-sent threads from PostgreSQL · Dual Gemini routing & Java policy gates."
-  },
-  settings: {
-    title: "Settings",
-    subtitle: "Manage NDR intake pause, Chat Simulator layout, region & currency, and your admin session."
-  }
-};
 
 export default function HomePage() {
   const [token, setToken] = useState("");
@@ -108,25 +76,22 @@ export default function HomePage() {
   const threadsLoadSeqRef = useRef(0);
 
   useEffect(() => {
-    const saved = window.localStorage.getItem("ndr_admin_token");
+    const saved = api.getToken();
     if (saved) setToken(saved);
     setPreferences(loadPreferences());
+    return api.setUnauthorizedHandler(() => {
+      setToken("");
+    });
   }, []);
 
   useEffect(() => {
     if (!token) return;
     refreshOps();
-    apiFetch("/v1/ops/preferences", { headers: getAuthHeaders(token) })
+    api
+      .getPreferences()
       .then((remote) => {
         if (remote && typeof remote === "object") {
-          const next = {
-            country: remote.country || DEFAULT_PREFERENCES.country,
-            currency: remote.currency || DEFAULT_PREFERENCES.currency,
-            showRoutingInspector:
-              typeof remote.showRoutingInspector === "boolean"
-                ? remote.showRoutingInspector
-                : DEFAULT_PREFERENCES.showRoutingInspector
-          };
+          const next = normalizePreferences(remote);
           setPreferences(next);
           savePreferences(next);
         }
@@ -138,7 +103,8 @@ export default function HomePage() {
   useEffect(() => {
     if (!token || activeTab !== "dashboard") return;
     const interval = setInterval(() => {
-      apiFetch("/v1/ops/queue", { headers: getAuthHeaders(token) })
+      api
+        .getQueue()
         .then((q) => {
           if (q) setQueueSnapshot(q);
         })
@@ -151,13 +117,12 @@ export default function HomePage() {
   useEffect(() => {
     if (!token || activeTab !== "analytics") return;
     const fetchAnalytics = () => {
-      apiFetch("/v1/ops/analytics", { headers: getAuthHeaders(token) })
+      api
+        .getAnalytics()
         .then((a) => {
           if (a) setAnalytics(a);
         })
-        .catch((err) => {
-          if (err.status === 401) logout();
-        });
+        .catch(() => {});
     };
     fetchAnalytics();
     const interval = setInterval(fetchAnalytics, 5000);
@@ -182,13 +147,8 @@ export default function HomePage() {
     setLoginError("");
     setLoginLoading(true);
     try {
-      const data = await apiFetch("/v1/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: adminEmail, password: adminPassword })
-      });
+      const data = await api.login(adminEmail, adminPassword);
       setToken(data.token);
-      window.localStorage.setItem("ndr_admin_token", data.token);
     } catch (err) {
       setLoginError(err.message || "Login failed");
     } finally {
@@ -201,24 +161,9 @@ export default function HomePage() {
     savePreferences(nextPrefs);
     if (!token) return;
     try {
-      const saved = await apiFetch("/v1/ops/preferences", {
-        method: "PUT",
-        headers: getAuthHeaders(token),
-        body: JSON.stringify({
-          country: nextPrefs.country,
-          currency: nextPrefs.currency,
-          showRoutingInspector: nextPrefs.showRoutingInspector
-        })
-      });
+      const saved = await api.savePreferences(nextPrefs);
       if (saved && typeof saved === "object") {
-        const synced = {
-          country: saved.country || nextPrefs.country,
-          currency: saved.currency || nextPrefs.currency,
-          showRoutingInspector:
-            typeof saved.showRoutingInspector === "boolean"
-              ? saved.showRoutingInspector
-              : nextPrefs.showRoutingInspector
-        };
+        const synced = normalizePreferences(saved);
         setPreferences(synced);
         savePreferences(synced);
       }
@@ -233,11 +178,7 @@ export default function HomePage() {
     setPauseBusy(true);
     try {
       const nextPaused = !queueSnapshot?.paused;
-      const res = await apiFetch("/v1/ops/queue/pause", {
-        method: "POST",
-        headers: getAuthHeaders(token),
-        body: JSON.stringify({ paused: nextPaused })
-      });
+      const res = await api.setQueuePaused(nextPaused);
       if (res?.snapshot) {
         setQueueSnapshot(res.snapshot);
       }
@@ -254,42 +195,29 @@ export default function HomePage() {
   }
 
   function logout() {
+    api.logout();
     setToken("");
-    window.localStorage.removeItem("ndr_admin_token");
   }
 
   async function refreshOps(currentFilters = filters) {
     if (!token) return;
     try {
-      const qs = new URLSearchParams();
-      Object.entries(currentFilters).forEach(([k, v]) => {
-        if (v) qs.set(k, v);
-      });
       const [a, s, q, f] = await Promise.all([
-        apiFetch("/v1/ops/analytics", { headers: getAuthHeaders(token) }),
-        apiFetch(`/v1/ops/shipments?${qs.toString()}`, {
-          headers: getAuthHeaders(token)
-        }),
-        apiFetch("/v1/ops/queue", { headers: getAuthHeaders(token) }).catch(
-          () => null
-        ),
-        apiFetch("/v1/ops/shipments/filters", {
-          headers: getAuthHeaders(token)
-        }).catch(() => null)
+        api.getAnalytics(),
+        api.getShipments(currentFilters),
+        api.getQueue().catch(() => null),
+        api.getShipmentFilters().catch(() => null)
       ]);
       setAnalytics(a);
       setShipments(s || []);
       if (q) setQueueSnapshot(q);
       if (f) setFilterOptions(f);
       if (selectedAwb) {
-        const d = await apiFetch(`/v1/ops/shipments/${selectedAwb}`, {
-          headers: getAuthHeaders(token)
-        });
+        const d = await api.getShipmentDetail(selectedAwb);
         setDetail(d);
       }
     } catch (err) {
-      if (err.status === 401) logout();
-      else notify(err.message);
+      if (err.status !== 401) notify(err.message);
     }
   }
 
@@ -299,7 +227,7 @@ export default function HomePage() {
     const seq = ++chatLoadSeqRef.current;
     setSimChatLoading(true);
     try {
-      const data = await apiFetch(`/v1/chat/${encodeURIComponent(trimmed)}`);
+      const data = await api.getChat(trimmed);
       if (seq !== chatLoadSeqRef.current) return;
       setSimState(data);
     } catch (err) {
@@ -317,9 +245,7 @@ export default function HomePage() {
     const seq = ++threadsLoadSeqRef.current;
     setSimThreadsLoading(true);
     try {
-      const list = await apiFetch("/v1/chat/threads?limit=10&status=NDR_OPEN", {
-        cache: "no-store"
-      });
+      const list = await api.getChatThreads({ limit: 10, status: "NDR_OPEN" });
       if (seq !== threadsLoadSeqRef.current) return;
       const rows = Array.isArray(list) ? list : [];
       setSimThreads(rows);
@@ -356,22 +282,16 @@ export default function HomePage() {
       setShowDetailView(true);
     }
     try {
-      const d = await apiFetch(`/v1/ops/shipments/${awb}`, {
-        headers: getAuthHeaders(token)
-      });
+      const d = await api.getShipmentDetail(awb);
       setDetail(d);
     } catch (err) {
-      notify(err.message);
+      if (err.status !== 401) notify(err.message);
     }
   }
 
   async function toggleTakeover(conv) {
     try {
-      await apiFetch(`/v1/ops/conversations/${conv.id}/takeover`, {
-        method: "POST",
-        headers: getAuthHeaders(token),
-        body: JSON.stringify({ enabled: !conv.humanTakeover })
-      });
+      await api.setConversationTakeover(conv.id, !conv.humanTakeover);
       await openShipment(conv.awb);
       notify(
         !conv.humanTakeover
@@ -379,37 +299,30 @@ export default function HomePage() {
           : "Bot resumed"
       );
     } catch (err) {
-      notify(err.message);
+      if (err.status !== 401) notify(err.message);
     }
   }
 
   async function sendOperatorReply(conv) {
     if (!manualReply.trim()) return;
     try {
-      await apiFetch(`/v1/ops/conversations/${conv.id}/reply`, {
-        method: "POST",
-        headers: getAuthHeaders(token),
-        body: JSON.stringify({ text: manualReply })
-      });
+      await api.sendOperatorReply(conv.id, manualReply);
       setManualReply("");
       await openShipment(conv.awb);
       notify("Operator message sent");
     } catch (err) {
-      notify(err.message);
+      if (err.status !== 401) notify(err.message);
     }
   }
 
   async function stepSla(conv) {
     try {
-      await apiFetch(`/v1/ops/conversations/${conv.id}/sla-step`, {
-        method: "POST",
-        headers: getAuthHeaders(token)
-      });
+      await api.stepConversationSla(conv.id);
       await openShipment(conv.awb);
       await refreshOps();
       notify("SLA reminder stepped");
     } catch (err) {
-      notify(err.message);
+      if (err.status !== 401) notify(err.message);
     }
   }
 
@@ -418,11 +331,7 @@ export default function HomePage() {
     if (!activeAwb || simSending) return;
     setSimSending(true);
     try {
-      await apiFetch("/v1/chat/turn", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ awb: activeAwb, ...payload })
-      });
+      await api.sendChatTurn({ awb: activeAwb, ...payload });
       setSimInput("");
       if (payload.contentType === "ADDRESS_FORM") {
         setShowAddrForm(false);

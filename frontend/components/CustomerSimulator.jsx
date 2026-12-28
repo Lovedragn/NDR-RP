@@ -8,14 +8,9 @@ import {
   RefreshCw,
   Send
 } from "lucide-react";
+import { LANG_LABELS } from "../lib/data";
 import StatusBadge from "./StatusBadge";
 import { Button } from "./ui";
-
-const LANG_LABELS = {
-  en: "English",
-  hi: "हिन्दी",
-  ta: "தமிழ்"
-};
 
 function formatMessageTime(iso) {
   if (!iso) return "";

@@ -2,17 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, Search } from "lucide-react";
+import { SORTABLE_COLUMNS } from "../lib/data";
 import StatusBadge from "./StatusBadge";
 import { Button } from "./ui";
-
-const SORTABLE_COLUMNS = [
-  { key: "awb", label: "AWB / Phone", align: "left" },
-  { key: "brandName", label: "Brand", align: "left" },
-  { key: "reasonCode", label: "NDR reason", align: "left" },
-  { key: "preferredLanguage", label: "Language", align: "left" },
-  { key: "attemptNo", label: "Attempt", align: "right" },
-  { key: "status", label: "State", align: "left" }
-];
 
 export default function ShipmentsTable({
   shipments = [],

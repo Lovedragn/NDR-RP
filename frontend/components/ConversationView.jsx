@@ -8,7 +8,7 @@ import {
   UserCheck
 } from "lucide-react";
 import StatusBadge from "./StatusBadge";
-import { formatDisplayCost } from "../lib/preferences";
+import { formatDisplayCost } from "../lib/utils";
 import { Button, StatusPill } from "./ui";
 
 export default function ConversationView({
@@ -43,6 +43,11 @@ export default function ConversationView({
   const langLabel =
     shipment.preferredLanguageLabel ||
     (shipment.preferredLanguage || "—").toUpperCase();
+
+  const totalUsd = Number(detail.totalAiCostUsd || 0);
+  const totalInr = Number(detail.totalAiCostInr || 0);
+  const derivedUsdToInr =
+    totalUsd > 0 && totalInr > 0 ? totalInr / totalUsd : null;
 
   return (
     <div className="space-y-6">
@@ -241,7 +246,13 @@ export default function ConversationView({
                           {u.fallbackMode ? ", offline" : ""})
                         </span>
                         <span className="font-mono-data shrink-0 font-medium text-zinc-950">
-                          {formatDisplayCost(u.costUsd, null, currency, 6)}
+                          {formatDisplayCost(
+                            u.costUsd,
+                            null,
+                            currency,
+                            6,
+                            derivedUsdToInr
+                          )}
                         </span>
                       </div>
                     ))}

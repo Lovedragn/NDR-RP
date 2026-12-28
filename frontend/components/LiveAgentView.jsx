@@ -20,7 +20,8 @@ import {
   ChartTooltip,
   ChartTooltipContent
 } from "@/components/ui/chart";
-import { apiFetch, getAuthHeaders } from "../lib/api";
+import { api } from "../lib/api";
+import { DEMO_TELEMETRY_SERIES } from "../lib/data";
 import { Button, StatusPill } from "./ui";
 
 const TELEMETRY_CHART_CONFIG = {
@@ -33,15 +34,6 @@ const TELEMETRY_CHART_CONFIG = {
     color: "hsl(var(--chart-1))"
   }
 };
-
-const DEMO_TELEMETRY_SERIES = [
-  { t: "00s", cpu: 18, ram: 42 },
-  { t: "10s", cpu: 24, ram: 43 },
-  { t: "20s", cpu: 21, ram: 44 },
-  { t: "30s", cpu: 32, ram: 46 },
-  { t: "40s", cpu: 27, ram: 45 },
-  { t: "50s", cpu: 22, ram: 44 }
-];
 
 const EXIT_ANIMATION_MS = 450;
 const SYNC_COOLDOWN_SECONDS = 10;
@@ -145,9 +137,7 @@ export default function LiveAgentView({
     async function poll() {
       const seqAtStart = snapshotSeqRef.current;
       try {
-        const data = await apiFetch("/v1/ops/queue", {
-          headers: getAuthHeaders(token)
-        });
+        const data = await api.getQueue();
         if (cancelled || seqAtStart !== snapshotSeqRef.current) return;
         applySnapshot(data);
       } catch (err) {
@@ -170,18 +160,13 @@ export default function LiveAgentView({
     setSyncBusy(true);
     setCooldownSec(SYNC_COOLDOWN_SECONDS);
     try {
-      const res = await apiFetch("/v1/ops/queue/sync", {
-        method: "POST",
-        headers: getAuthHeaders(token)
-      });
+      const res = await api.syncQueue();
       if (onNotify) {
         onNotify(
           `Synced TMS feed: ${res?.enqueued ?? 0} queued, ${res?.duplicates ?? 0} duplicate(s)`
         );
       }
-      const snap = await apiFetch("/v1/ops/queue", {
-        headers: getAuthHeaders(token)
-      });
+      const snap = await api.getQueue();
       applySnapshot(snap);
     } catch (err) {
       if (onNotify) onNotify(err.message || "TMS sync failed");
