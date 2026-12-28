@@ -1,7 +1,10 @@
 # Test Log — Dellivery NDR Rescue
 
 ## Backend JUnit 5 Suite (`backend\mvnw.cmd -f backend\pom.xml test`)
-- **Result:** `BUILD SUCCESS` — **33 tests run, 0 failures, 0 errors, 0 skipped**
+- **Result:** `BUILD SUCCESS` — **172 tests run, 0 failures, 0 errors, 0 skipped**
+- `OpsAnalyticsServiceTest` (1/1): real H2 `MODE=PostgreSQL` SQL execution verifying native aggregate KPIs (`COUNT`, `COUNT(DISTINCT awb)`, `SUM`, `GROUP BY`) and exact USD/INR cost math by model & brand.
+- `OpsShipmentServiceTest` (3/3): address PII redaction, manual reply PII masking + Redis append + opt-out block, Human Takeover persistence.
+- `NdrQueueIntegrationTest`: webhook `202` dedup fallback chain, pause/drain snapshot (projected columns + `GROUP BY`), concurrent worker safety, retries → `FAILED`, manual sync batch dedup & 50-row cap.
 - `AiCostLedgerServiceTest` (4/4): exact USD math for `gemini-decision-2` & `gemini-3.5-flash-lite` (cached + uncached + thinking tokens), USD→INR conversion, cached clamping.
 - `GeminiDecisionServiceTest` (1/1): `x-goog-api-key` header and per-question token sum from `answers[*]`.
 - `HealthControllerTest` (3/3): `/v1/health` PostgreSQL `SELECT 1` + Redis ping/disabled/down checks.

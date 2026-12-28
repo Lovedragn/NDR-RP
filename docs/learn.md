@@ -122,7 +122,11 @@ A: Port `5432` is IPv4-compatible session pooling that works cleanly with Spring
 A: Less operational overhead for a hackathon/small deployment while still guaranteeing crash durability, zero double-sends, and easy operator visibility in the UI.
 
 **Q: How do workers safely claim jobs without double-processing?**  
-A: Java 21 virtual-thread workers (`app.queue.worker-threads=2`) claim rows with PostgreSQL `FOR UPDATE SKIP LOCKED`. Deduplication uses `ON CONFLICT (dedup_key) DO NOTHING` with fallback chain `event_id -> ndr_id -> awb:attempt_no:reason_code`. Transient failures retry up to 3 times before marking `FAILED`, and orphaned `PROCESSING` rows reset to `QUEUED` on boot.
+A: Java 21 virtual-thread workers (`app.queue.worker-threads=2`) claim rows with PostgreSQL `FOR UPDATE SKIP LOCKED`. Deduplication uses fallback chain `event_id -> ndr_id -> awb:attempt_no:reason_code`:
+- Single webhook enqueue uses `INSERT ... SELECT ... WHERE NOT EXISTS` (1 round-trip, zero `ERROR` logs on duplicates; catches `DuplicateKeyException` only for same-millisecond races).
+- Manual/poll sync uses **`enqueueBatch()`**: 1 `SELECT dedup_key ... WHERE dedup_key IN (...)` per TMS page + batch insert only brand-new rows.
+- `getSnapshot()` uses 1 `GROUP BY status` and projects only view columns (never loads heavy `payload_json` blobs).
+Transient failures retry up to 3 times before marking `FAILED`, and orphaned `PROCESSING` rows reset to `QUEUED` on boot.
 
 **Q: Why is the pause flag (`NDR Intake Pause`) in Postgres (`queue_control`) and not Redis?**  
 A: Redis keys have TTLs and can expire or restart empty. Storing pause state in a single-row Postgres table ensures restarts cannot silently unpause automatic dispatch.
@@ -190,12 +194,17 @@ A: The backend container sleeps after ~15 min idle, so the first request has a ~
 ## 10. Tests, Results & Honest Scope
 
 **Q: What automated tests exist and what do they cover?**  
-A: `backend\mvnw.cmd test` runs **33 JUnit 5 tests (0 failures)** across:
-- `InboundTurnOrchestratorTest` (15): dedup, non-text gate, `STOP` beats Human Takeover, refusal confirmation, natural-language stop thresholds, abusive escalation, auto-RTO > 5 attempts, unserviceable pincode, IST/Sunday rules, PII redaction, SLA flow.
-- `TmsClientTest` (5): Bearer auth, `404` safety, idempotency replay, `5xx` retries, `429` cooldown.
-- `AiCostLedgerServiceTest` (4): exact USD math, cached/thinking tokens, INR conversion.
-- `HealthControllerTest` (3), `TemplateCatalogServiceTest` (3), `OpsControllerTest` (2), `GeminiDecisionServiceTest` (1).
-- Frontend builds cleanly with Next.js `15.5.31` (4/4 static pages).
+A: `backend\mvnw.cmd test` runs **172 JUnit 5 tests (0 failures, 0 errors)** across:
+- `OpsAnalyticsServiceTest`: runs real H2 `MODE=PostgreSQL` SQL to verify native `COUNT`/`SUM`/`GROUP BY` analytics and exact USD/INR cost math.
+- `NdrQueueIntegrationTest`: webhook `202` dedup, batch sync dedup, pause/snapshot, concurrent worker safety, retries → `FAILED`.
+- `InboundTurnOrchestratorTest`: dedup, non-text gate, `STOP` beats Human Takeover, refusal confirmation, natural-language stop thresholds, abusive escalation, auto-RTO > 5 attempts, unserviceable pincode, IST/Sunday rules, PII redaction, SLA flow.
+- `TmsClientTest`, `AiCostLedgerServiceTest`, `HealthControllerTest`, `TemplateCatalogServiceTest`, `OpsShipmentServiceTest`, `OpsControllerTest`, `GeminiDecisionServiceTest`.
+- Frontend builds cleanly with Next.js (check `docs/test-log.md` for latest build output).
+
+**Q: What real production performance bug did you find and fix using Render logs?**  
+A: Two big ones:
+1. **Manual Sync took ~76s on duplicates:** `enqueue()` previously did `saveAndFlush()` → threw unique-constraint `ERROR` (`353ms`) → ran `findByDedupKey()` (`353ms`) = `706ms` per duplicate. Fixed with `enqueueBatch()` (`SELECT ... IN` + batch `INSERT ... WHERE NOT EXISTS`).
+2. **`GET /v1/ops/analytics` took ~2.5s every call:** It previously ran 5 full-table `findAll()` dumps (including all `messages` rows just to count distinct outbound AWBs). Fixed with native SQL aggregates (`COUNT`, `COUNT(DISTINCT awb)`, `SUM`, `GROUP BY`), single `UNION` filter query, and 5 composite indexes in `schema.sql`.
 
 **Q: What were the 300-conversation eval numbers, and is the script still in the repo?**  
 A: Results are recorded in `docs/test-log.md` (`offline_deterministic` mode, `$0.00` cost): `dev_accuracy` `0.9375`, `holdout_accuracy` `0.9333`, `stop_compliance` `1.0`, `escalation_recall` `1.0`, `wrong_write_rate` `0.0`. The script itself (`eval/run_eval.py`) was removed during config cleanup — be upfront about that in your walkthrough!

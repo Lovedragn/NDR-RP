@@ -15,7 +15,7 @@ Multilingual, policy-safe Cash-on-Delivery **NDR** rescue modular monolith (**Ja
 ## Live Deployment
 
 - **Frontend (Vercel):** [https://ndr-rp.vercel.app](https://ndr-rp.vercel.app)
-- **Backend API (Render Docker):** [https://ndr-rp.render.com](https://ndr-rp.render.com) ([`/actuator/health`](https://ndr-rp.render.com/actuator/health), [`/v1/health`](https://ndr-rp.render.com/v1/health))
+- **Backend API (Render Docker):** [https://ndr-rp.onrender.com](https://ndr-rp.onrender.com) ([`/actuator/health`](https://ndr-rp.onrender.com/actuator/health), [`/v1/health`](https://ndr-rp.onrender.com/v1/health))
 - **Deployment Guide:** [`docs/deployment.md`](docs/deployment.md)
 
 ## Architecture
@@ -91,7 +91,8 @@ Seeded idempotently in [`backend/src/main/resources/schema.sql`](backend/src/mai
 
 | Feature                                                                                 | Status       | Notes                                                                                                  |
 | --------------------------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------ |
-| Webhook intake (`POST /v1/webhooks/ndr`) & durable `ndr_queue`                          | Done         | Returns `202 Accepted`, virtual-thread workers (`FOR UPDATE SKIP LOCKED`), dedup key                   |
+| Webhook intake (`POST /v1/webhooks/ndr`) & durable `ndr_queue`                          | Done         | Returns `202 Accepted`, virtual-thread workers (`FOR UPDATE SKIP LOCKED`), batch dedup (`enqueueBatch`) |
+| Native SQL analytics, `UNION` filters & composite indexes                               | Done         | Zero `findAll()` on `messages`/`shipments`/`outcomes`/`ai_usage_logs`; 5 composite indexes in `schema.sql` |
 | Deterministic safety gates (`STOP`, text-only, `attempt_no > 5` auto-RTO, PII firewall) | Done         | Zero AI calls on deterministic fast-paths; `STOP` beats Human Takeover                                 |
 | Dual Gemini AI (`gemini-decision-2` + `gemini-3.5-flash-lite`)                          | Done         | Bounded 12-msg redacted window, `needs_generative_reply` gate, offline fallback                        |
 | Multilingual support (`en`, `hi`, `ta`, Hinglish)                                       | Done         | Model-driven language switch + localized starter/closing templates                                     |
