@@ -100,7 +100,7 @@ class OpsAnalyticsServiceTest {
         props.getPricing().setUsdToInr(new BigDecimal("85.00"));
         AiCostLedgerService costLedger = new AiCostLedgerService(props, mock(AiUsageLogRepository.class));
 
-        OpsAnalyticsService analytics = new OpsAnalyticsService(jdbc, brandRepo, costLedger);
+        OpsAnalyticsService analytics = new OpsAnalyticsService(jdbc, brandRepo, costLedger, null, null);
 
         Map<String, Object> body = analytics.computeSummary();
         assertEquals(4L, body.get("totalNdrs"));

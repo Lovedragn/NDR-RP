@@ -53,16 +53,18 @@ One idempotent `schema.sql` is applied to both local dev PostgreSQL and Supabase
 | 11  | `user_preferences`    | Operator console settings                             | `user_email` PK, `country`, `currency`, `show_routing_inspector`                                                           |
 | 12  | `ops_users`           | Ops Console accounts                                  | `email` PK, `role`, `active` (demo account seeded in `schema.sql`)                                                         |
 
-### Redis Scratchpad (`RedisScratchpadService.java` — 4 Key Patterns)
+### Redis Scratchpad (`RedisScratchpadService.java` — 6 Key Patterns)
 
 Uses `StringRedisTemplate` with mandatory TTL on every key and `SCAN` (never `KEYS`). Falls back cleanly to PostgreSQL on cache miss.
 
-| Key Pattern                       | Type   | Purpose                                   | Default TTL                                  |
-| --------------------------------- | ------ | ----------------------------------------- | -------------------------------------------- |
-| `ndr:lock:<awb>:<eventId>`        | String | Per-AWB event dedup lock                  | `60s` (`app.redis.dedup-lock-ttl-seconds`)   |
-| `ndr:conv:<awb>:<conversationId>` | List   | Up to 12 masked recent conversation turns | `30m` (`app.redis.conversation-ttl-minutes`) |
-| `ndr:rl:tms:<epochMinute>`        | String | 30 req/min TMS rate-limit counter         | `60s` (`app.redis.rate-limit-ttl-seconds`)   |
-| `ndr:cooldown:tms`                | String | `429 Retry-After` epoch-ms cooldown       | `Retry-After` seconds                        |
+| Key Pattern                       | Type   | Purpose                                             | Default TTL                                  |
+| --------------------------------- | ------ | --------------------------------------------------- | -------------------------------------------- |
+| `ndr:lock:<awb>:<eventId>`        | String | Per-AWB event dedup lock                            | `60s` (`app.redis.dedup-lock-ttl-seconds`)   |
+| `ndr:conv:<awb>:<conversationId>` | List   | Up to 12 masked recent conversation turns           | `30m` (`app.redis.conversation-ttl-minutes`) |
+| `ndr:rl:tms:<epochMinute>`        | String | 30 req/min TMS rate-limit counter                   | `60s` (`app.redis.rate-limit-ttl-seconds`)   |
+| `ndr:cooldown:tms`                | String | `429 Retry-After` epoch-ms cooldown                 | `Retry-After` seconds                        |
+| `ndr:analytics:summary`           | String | Cached zero-PII `/v1/ops/analytics` JSON summary    | `30s`                                        |
+| `ndr:filters:shipments`           | String | Cached zero-PII `/v1/ops/shipments/filters` JSON    | `60s`                                        |
 
 ---
 

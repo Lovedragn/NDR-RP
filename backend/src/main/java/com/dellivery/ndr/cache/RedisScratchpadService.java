@@ -261,8 +261,39 @@ public class RedisScratchpadService {
         }
     }
 
+    public Optional<String> getCachedJson(String key) {
+        if (redisTemplate == null || key == null || key.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            String val = redisTemplate.opsForValue().get(key);
+            return (val == null || val.isBlank()) ? Optional.empty() : Optional.of(val);
+        } catch (Exception ex) {
+            log.warn("Redis cache read failed for key={}, falling back to Postgres: {}", key, ex.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    public void putCachedJson(String key, String json, Duration ttl) {
+        if (redisTemplate == null || key == null || key.isBlank() || json == null || ttl == null || ttl.isNegative() || ttl.isZero()) {
+            return;
+        }
+        try {
+            redisTemplate.opsForValue().set(key, json, ttl);
+        } catch (Exception ex) {
+            log.warn("Redis cache write failed for key={}: {}", key, ex.getMessage());
+        }
+    }
+
     public List<String> activeKeysHint() {
-        return List.of("ndr:lock:<awb>:<eventId>", "ndr:conv:<awb>:<conversationId>", "ndr:rl:tms:<bucket>", "ndr:cooldown:tms");
+        return List.of(
+                "ndr:lock:<awb>:<eventId>",
+                "ndr:conv:<awb>:<conversationId>",
+                "ndr:rl:tms:<bucket>",
+                "ndr:cooldown:tms",
+                "ndr:analytics:summary",
+                "ndr:filters:shipments"
+        );
     }
 
     private record LocalEntry(String value, long expiresAtMs) {}

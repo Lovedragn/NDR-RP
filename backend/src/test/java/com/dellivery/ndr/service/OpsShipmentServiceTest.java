@@ -52,7 +52,7 @@ class OpsShipmentServiceTest {
                 messageRepo, eventRepo, mock(RescueOutcomeRepository.class), aiUsageRepo, null);
         OpsShipmentService service = new OpsShipmentService(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo,
-                aiUsageRepo, brandRepo, costLedger, new PiiProtectionService(), ledger, mock(JdbcTemplate.class)
+                aiUsageRepo, brandRepo, costLedger, new PiiProtectionService(), ledger, mock(JdbcTemplate.class), null, null
         );
 
         Shipment s = new Shipment();
@@ -97,7 +97,7 @@ class OpsShipmentServiceTest {
         OpsShipmentService service = new OpsShipmentService(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo,
                 mock(AiUsageLogRepository.class), mock(BrandConfigRepository.class),
-                mock(AiCostLedgerService.class), new PiiProtectionService(), ledger, mock(JdbcTemplate.class)
+                mock(AiCostLedgerService.class), new PiiProtectionService(), ledger, mock(JdbcTemplate.class), null, null
         );
 
         Conversation conv = new Conversation();
@@ -137,7 +137,7 @@ class OpsShipmentServiceTest {
         OpsShipmentService service = new OpsShipmentService(
                 mock(ShipmentRepository.class), conversationRepo, mock(MessageRepository.class),
                 eventRepo, mock(AiUsageLogRepository.class), mock(BrandConfigRepository.class),
-                mock(AiCostLedgerService.class), new PiiProtectionService(), ledger, mock(JdbcTemplate.class)
+                mock(AiCostLedgerService.class), new PiiProtectionService(), ledger, mock(JdbcTemplate.class), null, null
         );
 
         Conversation conv = new Conversation();

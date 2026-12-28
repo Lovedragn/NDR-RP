@@ -1,14 +1,18 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.ai.AiCostLedgerService;
+import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.domain.LanguageSupport;
 import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.repository.BrandConfigRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -19,21 +23,52 @@ import java.util.Map;
 @Service
 public class OpsAnalyticsService {
 
+    public static final String CACHE_KEY_SUMMARY = RedisScratchpadService.KEY_PREFIX + "analytics:summary";
+    private static final Duration CACHE_TTL_SUMMARY = Duration.ofSeconds(30);
+
     private final JdbcTemplate jdbcTemplate;
     private final BrandConfigRepository brandRepo;
     private final AiCostLedgerService costLedger;
+    private final RedisScratchpadService redis;
+    private final ObjectMapper objectMapper;
 
     public OpsAnalyticsService(
             JdbcTemplate jdbcTemplate,
             BrandConfigRepository brandRepo,
-            AiCostLedgerService costLedger
+            AiCostLedgerService costLedger,
+            RedisScratchpadService redis,
+            ObjectMapper objectMapper
     ) {
         this.jdbcTemplate = jdbcTemplate;
         this.brandRepo = brandRepo;
         this.costLedger = costLedger;
+        this.redis = redis;
+        this.objectMapper = objectMapper;
     }
 
     public Map<String, Object> computeSummary() {
+        if (redis != null && objectMapper != null) {
+            var cached = redis.getCachedJson(CACHE_KEY_SUMMARY);
+            if (cached.isPresent()) {
+                try {
+                    return objectMapper.readValue(cached.get(), new TypeReference<>() {});
+                } catch (Exception ignored) {
+                    // Fall through and recompute from PostgreSQL
+                }
+            }
+        }
+        Map<String, Object> summary = computeSummaryFromDb();
+        if (redis != null && objectMapper != null) {
+            try {
+                redis.putCachedJson(CACHE_KEY_SUMMARY, objectMapper.writeValueAsString(summary), CACHE_TTL_SUMMARY);
+            } catch (Exception ignored) {
+                // Non-fatal cache write failure
+            }
+        }
+        return summary;
+    }
+
+    private Map<String, Object> computeSummaryFromDb() {
         long[] shipmentTotals = jdbcTemplate.queryForObject(
                 """
                 SELECT COUNT(*) AS total_ndrs,

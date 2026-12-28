@@ -1,7 +1,11 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.ai.AiCostLedgerService;
+import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.time.Duration;
 import com.dellivery.ndr.domain.LanguageSupport;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.domain.entity.Conversation;
@@ -57,10 +61,15 @@ public class OpsShipmentService {
     private final ShipmentEventRepository eventRepo;
     private final AiUsageLogRepository aiUsageRepo;
     private final BrandConfigRepository brandRepo;
+    public static final String CACHE_KEY_FILTERS = RedisScratchpadService.KEY_PREFIX + "filters:shipments";
+    private static final Duration CACHE_TTL_FILTERS = Duration.ofSeconds(60);
+
     private final AiCostLedgerService costLedger;
     private final PiiProtectionService pii;
     private final ConversationLedger ledger;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private final RedisScratchpadService redis;
+    private final ObjectMapper objectMapper;
 
     public OpsShipmentService(
             ShipmentRepository shipmentRepo,
@@ -72,7 +81,9 @@ public class OpsShipmentService {
             AiCostLedgerService costLedger,
             PiiProtectionService pii,
             ConversationLedger ledger,
-            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate
+            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
+            RedisScratchpadService redis,
+            ObjectMapper objectMapper
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
@@ -84,9 +95,33 @@ public class OpsShipmentService {
         this.pii = pii;
         this.ledger = ledger;
         this.jdbcTemplate = jdbcTemplate;
+        this.redis = redis;
+        this.objectMapper = objectMapper;
     }
 
     public Map<String, Object> getFilterOptions() {
+        if (redis != null && objectMapper != null) {
+            var cached = redis.getCachedJson(CACHE_KEY_FILTERS);
+            if (cached.isPresent()) {
+                try {
+                    return objectMapper.readValue(cached.get(), new TypeReference<>() {});
+                } catch (Exception ignored) {
+                    // Fall through and recompute from PostgreSQL
+                }
+            }
+        }
+        Map<String, Object> options = loadFilterOptionsFromDb();
+        if (redis != null && objectMapper != null) {
+            try {
+                redis.putCachedJson(CACHE_KEY_FILTERS, objectMapper.writeValueAsString(options), CACHE_TTL_FILTERS);
+            } catch (Exception ignored) {
+                // Non-fatal cache write failure
+            }
+        }
+        return options;
+    }
+
+    private Map<String, Object> loadFilterOptionsFromDb() {
         Set<String> brands = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         Set<String> reasonsSet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         Set<String> statusesSet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
