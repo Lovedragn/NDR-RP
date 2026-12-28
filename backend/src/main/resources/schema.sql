@@ -45,6 +45,7 @@ CREATE INDEX IF NOT EXISTS idx_shipments_reason_code ON shipments(reason_code);
 CREATE INDEX IF NOT EXISTS idx_shipments_status ON shipments(status);
 CREATE INDEX IF NOT EXISTS idx_shipments_language ON shipments(preferred_language);
 CREATE INDEX IF NOT EXISTS idx_shipments_created_at ON shipments(created_at);
+CREATE INDEX IF NOT EXISTS idx_shipments_updated_at ON shipments(updated_at DESC);
 
 CREATE TABLE IF NOT EXISTS conversations (
     id                        BIGSERIAL PRIMARY KEY,
@@ -71,6 +72,7 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE INDEX IF NOT EXISTS idx_conversations_awb ON conversations(awb);
 CREATE INDEX IF NOT EXISTS idx_conversations_shipment_id ON conversations(shipment_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_status ON conversations(status);
+CREATE INDEX IF NOT EXISTS idx_conversations_awb_created ON conversations(awb, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS messages (
     id                  BIGSERIAL PRIMARY KEY,
@@ -90,6 +92,8 @@ CREATE TABLE IF NOT EXISTS messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_conversation_id ON messages(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_messages_awb ON messages(awb);
+CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_direction_awb ON messages(direction, awb);
 
 CREATE TABLE IF NOT EXISTS shipment_events (
     id              BIGSERIAL PRIMARY KEY,
@@ -183,6 +187,7 @@ CREATE TABLE IF NOT EXISTS ndr_queue (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ndr_queue_status_created ON ndr_queue(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_ndr_queue_status_processed ON ndr_queue(status, processed_at DESC, id DESC);
 
 CREATE TABLE IF NOT EXISTS queue_control (
     id                   INTEGER PRIMARY KEY,

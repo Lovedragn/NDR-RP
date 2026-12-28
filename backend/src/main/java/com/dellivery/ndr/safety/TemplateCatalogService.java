@@ -116,7 +116,7 @@ public class TemplateCatalogService {
     );
 
     private static final LocalizedText SLA_REMINDER = new LocalizedText(
-            "Friendly nudge: your %s order (%s) is still waiting on your reply. Let us know how you'd like to move forward!",
+            "your %s order (%s) is still waiting on your reply. Let us know how you'd like to move forward!",
             "एक छोटा रिमाइंडर: %s से आपका ऑर्डर (%s) आपके जवाब का इंतज़ार कर रहा है। बताएं, हम आगे क्या करें?",
             "சிறு நினைவூட்டல்: உங்கள் %s ஆர்டர் (%s) உங்கள் பதிலுக்காகக் காத்திருக்கிறது. அடுத்து என்ன செய்யலாம் என்று சொல்லுங்கள்!"
     );
@@ -128,7 +128,7 @@ public class TemplateCatalogService {
     );
 
     private static final LocalizedText CLARIFICATION_FALLBACK = new LocalizedText(
-            "Let's get this sorted for you! Share a delivery date (today to +3 days, excluding Sundays) and slot (morning/afternoon/evening), or send your updated address with pincode.",
+            "Sorry, can you please repeat once more",
             "चलिए इसे आसान बनाते हैं! अपनी पसंदीदा डिलीवरी तारीख (आज से 3 दिन के भीतर, रविवार छोड़कर) और स्लॉट (morning/afternoon/evening) बताएं, या नया पता और पिनकोड भेजें।",
             "இதை எளிதாக முடிப்போம்! விருப்பமான தேதி (இன்று முதல் 3 நாட்களுக்குள், ஞாயிறு தவிர) மற்றும் நேரம் (morning/afternoon/evening), அல்லது புதிய முகவரி மற்றும் பின்கோடை பகிரவும்."
     );

@@ -3,7 +3,8 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.service.NdrPayloadParser.ParsedNdr;
 import com.dellivery.ndr.service.NdrPayloadParser.ParsedPage;
-import com.dellivery.ndr.service.NdrQueueService.EnqueueResult;
+import com.dellivery.ndr.service.NdrQueueService.BatchEnqueueResult;
+import com.dellivery.ndr.service.NdrQueueService.EnqueueCandidate;
 import com.dellivery.ndr.tms.TmsClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -12,6 +13,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.List;
 
 @Service
 public class TmsPollingService {
@@ -69,18 +71,13 @@ public class TmsPollingService {
         while (page != null && pagesRead < MAX_PAGES_PER_SYNC && enqueued < MAX_ENQUEUED_PER_SYNC) {
             String raw = tmsClient.listNdr("open", page, DEFAULT_PER_PAGE);
             ParsedPage parsedPage = parser.parseFeedPage(raw);
-            for (ParsedNdr item : parsedPage.items()) {
-                fetched++;
-                EnqueueResult r = queueService.enqueue(item.payload(), source, item.ndrId());
-                if (r.queued()) {
-                    enqueued++;
-                    if (enqueued >= MAX_ENQUEUED_PER_SYNC) {
-                        break;
-                    }
-                } else {
-                    duplicates++;
-                }
-            }
+            List<EnqueueCandidate> candidates = parsedPage.items().stream()
+                    .map(item -> new EnqueueCandidate(item.payload(), item.ndrId()))
+                    .toList();
+            BatchEnqueueResult batch = queueService.enqueueBatch(candidates, source, MAX_ENQUEUED_PER_SYNC - enqueued);
+            fetched += batch.fetched();
+            enqueued += batch.enqueued();
+            duplicates += batch.duplicates();
             page = parsedPage.nextPage();
             pagesRead++;
         }

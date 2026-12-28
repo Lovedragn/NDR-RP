@@ -60,6 +60,7 @@ public class OpsShipmentService {
     private final AiCostLedgerService costLedger;
     private final PiiProtectionService pii;
     private final ConversationLedger ledger;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     public OpsShipmentService(
             ShipmentRepository shipmentRepo,
@@ -70,7 +71,8 @@ public class OpsShipmentService {
             BrandConfigRepository brandRepo,
             AiCostLedgerService costLedger,
             PiiProtectionService pii,
-            ConversationLedger ledger
+            ConversationLedger ledger,
+            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
@@ -81,40 +83,49 @@ public class OpsShipmentService {
         this.costLedger = costLedger;
         this.pii = pii;
         this.ledger = ledger;
+        this.jdbcTemplate = jdbcTemplate;
     }
 
     public Map<String, Object> getFilterOptions() {
         Set<String> brands = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
-        shipmentRepo.findDistinctBrandNames().forEach(b -> {
-            if (!blank(b)) brands.add(b.trim());
-        });
-        brandRepo.findAll().forEach(bc -> {
-            if (bc.getBrandName() != null && !bc.getBrandName().isBlank() && !"DEFAULT".equalsIgnoreCase(bc.getBrandCode())) {
-                brands.add(bc.getBrandName().trim());
-            }
-        });
+        Set<String> reasonsSet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        Set<String> statusesSet = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        Set<String> rawLanguages = new TreeSet<>();
 
-        List<String> reasons = shipmentRepo.findDistinctReasonCodes().stream()
-                .filter(r -> !blank(r))
-                .sorted(String.CASE_INSENSITIVE_ORDER)
-                .toList();
-
-        List<String> statuses = shipmentRepo.findDistinctStatuses().stream()
-                .filter(st -> !blank(st))
-                .sorted(String.CASE_INSENSITIVE_ORDER)
-                .toList();
+        // Single round-trip UNION ALL instead of 5 separate sequential DB queries
+        jdbcTemplate.query(
+                """
+                SELECT 'brand' AS kind, TRIM(brand_name) AS val FROM shipments WHERE brand_name IS NOT NULL AND TRIM(brand_name) <> ''
+                UNION
+                SELECT 'brand' AS kind, TRIM(brand_name) AS val FROM brand_configs WHERE brand_name IS NOT NULL AND TRIM(brand_name) <> '' AND UPPER(brand_code) <> 'DEFAULT'
+                UNION
+                SELECT 'reason' AS kind, TRIM(reason_code) AS val FROM shipments WHERE reason_code IS NOT NULL AND TRIM(reason_code) <> ''
+                UNION
+                SELECT 'status' AS kind, TRIM(status) AS val FROM shipments WHERE status IS NOT NULL AND TRIM(status) <> ''
+                UNION
+                SELECT 'language' AS kind, TRIM(preferred_language) AS val FROM shipments WHERE preferred_language IS NOT NULL AND TRIM(preferred_language) <> ''
+                """,
+                rs -> {
+                    String kind = rs.getString("kind");
+                    String val = rs.getString("val");
+                    if (blank(val)) return;
+                    switch (kind) {
+                        case "brand" -> brands.add(val);
+                        case "reason" -> reasonsSet.add(val);
+                        case "status" -> statusesSet.add(val);
+                        case "language" -> rawLanguages.add(LanguageSupport.normalize(val));
+                        default -> {}
+                    }
+                }
+        );
 
         Map<String, LanguageSupport.LanguageOption> languagesMap = new LinkedHashMap<>();
-        shipmentRepo.findDistinctPreferredLanguages().stream()
-                .map(LanguageSupport::normalize)
-                .distinct()
-                .sorted()
-                .forEach(code -> languagesMap.put(code, LanguageSupport.toOption(code)));
+        rawLanguages.forEach(code -> languagesMap.put(code, LanguageSupport.toOption(code)));
 
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("brands", new ArrayList<>(brands));
-        body.put("reasons", reasons);
-        body.put("statuses", statuses);
+        body.put("reasons", new ArrayList<>(reasonsSet));
+        body.put("statuses", new ArrayList<>(statusesSet));
         body.put("languages", new ArrayList<>(languagesMap.values()));
         return body;
     }

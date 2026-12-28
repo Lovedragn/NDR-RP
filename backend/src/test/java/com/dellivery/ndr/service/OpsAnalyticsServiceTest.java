@@ -2,20 +2,16 @@ package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.ai.AiCostLedgerService;
 import com.dellivery.ndr.config.AppProperties;
-import com.dellivery.ndr.domain.entity.AiUsageLog;
-import com.dellivery.ndr.domain.entity.Message;
-import com.dellivery.ndr.domain.entity.RescueOutcome;
-import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.BrandConfigRepository;
-import com.dellivery.ndr.repository.MessageRepository;
-import com.dellivery.ndr.repository.RescueOutcomeRepository;
-import com.dellivery.ndr.repository.ShipmentRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -27,100 +23,84 @@ class OpsAnalyticsServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void aggregatesAnalyticsKpisAndExactTokenCostMathByModelAndBrand() {
-        ShipmentRepository shipmentRepo = mock(ShipmentRepository.class);
-        MessageRepository messageRepo = mock(MessageRepository.class);
-        RescueOutcomeRepository outcomeRepo = mock(RescueOutcomeRepository.class);
-        AiUsageLogRepository aiUsageRepo = mock(AiUsageLogRepository.class);
+        DriverManagerDataSource ds = new DriverManagerDataSource(
+                "jdbc:h2:mem:analytics_" + UUID.randomUUID() + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1",
+                "sa",
+                ""
+        );
+        JdbcTemplate jdbc = new JdbcTemplate(ds);
+
+        jdbc.execute("""
+                CREATE TABLE shipments (
+                    awb VARCHAR(64) PRIMARY KEY,
+                    brand_code VARCHAR(64),
+                    brand_name VARCHAR(128),
+                    reason_code VARCHAR(64),
+                    preferred_language VARCHAR(16),
+                    opted_out BOOLEAN DEFAULT FALSE
+                )
+                """);
+        jdbc.execute("""
+                CREATE TABLE messages (
+                    id BIGSERIAL PRIMARY KEY,
+                    awb VARCHAR(64),
+                    direction VARCHAR(16)
+                )
+                """);
+        jdbc.execute("""
+                CREATE TABLE rescue_outcomes (
+                    id BIGSERIAL PRIMARY KEY,
+                    awb VARCHAR(64),
+                    brand_code VARCHAR(64),
+                    outcome VARCHAR(48),
+                    resolution_seconds BIGINT
+                )
+                """);
+        jdbc.execute("""
+                CREATE TABLE ai_usage_logs (
+                    id BIGSERIAL PRIMARY KEY,
+                    model_name VARCHAR(64),
+                    prompt_tokens INTEGER DEFAULT 0,
+                    cached_input_tokens INTEGER DEFAULT 0,
+                    question_tokens INTEGER DEFAULT 0,
+                    output_tokens INTEGER DEFAULT 0,
+                    thought_tokens INTEGER DEFAULT 0,
+                    cost_usd NUMERIC(12, 8) DEFAULT 0.00000000
+                )
+                """);
+
+        jdbc.update("INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
+                "AWB-1", "WAKEFIT", "Wakefit", "CUSTOMER_UNAVAILABLE", "en", false);
+        jdbc.update("INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
+                "AWB-2", "WAKEFIT", "Wakefit", "ADDRESS_ISSUE", "hi", false);
+        jdbc.update("INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
+                "AWB-3", "BOAT", "boAt", "COD_NOT_READY", "ta", true);
+        jdbc.update("INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
+                "AWB-4", "NEW_BRAND", "Custom Dynamic Brand", "ADDRESS_ISSUE", "en", false);
+
+        jdbc.update("INSERT INTO messages (awb, direction) VALUES (?, ?)", "AWB-1", "OUTBOUND");
+        jdbc.update("INSERT INTO messages (awb, direction) VALUES (?, ?)", "AWB-2", "OUTBOUND");
+        jdbc.update("INSERT INTO messages (awb, direction) VALUES (?, ?)", "AWB-2", "INBOUND");
+
+        jdbc.update("INSERT INTO rescue_outcomes (awb, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
+                "AWB-1", "WAKEFIT", "RESCUED_REATTEMPT", 120L);
+        jdbc.update("INSERT INTO rescue_outcomes (awb, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
+                "AWB-2", "WAKEFIT", "RTO_CONFIRMED", 300L);
+        jdbc.update("INSERT INTO rescue_outcomes (awb, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
+                "AWB-3", "BOAT", "RESCUED_PREPAID", 180L);
+
+        jdbc.update("INSERT INTO ai_usage_logs (model_name, prompt_tokens, cached_input_tokens, question_tokens, output_tokens, thought_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "gemini-decision-2", 1000, 0, 200, 0, 0, new BigDecimal("0.00012000"));
+        jdbc.update("INSERT INTO ai_usage_logs (model_name, prompt_tokens, cached_input_tokens, question_tokens, output_tokens, thought_tokens, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "gemini-3.5-flash-lite", 2000, 500, 0, 300, 100, new BigDecimal("0.00146500"));
+
         BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
+        when(brandRepo.findAll()).thenReturn(List.of());
         AppProperties props = new AppProperties();
         props.getPricing().setUsdToInr(new BigDecimal("85.00"));
-        AiCostLedgerService costLedger = new AiCostLedgerService(props, aiUsageRepo);
+        AiCostLedgerService costLedger = new AiCostLedgerService(props, mock(AiUsageLogRepository.class));
 
-        OpsAnalyticsService analytics = new OpsAnalyticsService(
-                shipmentRepo, messageRepo, outcomeRepo, aiUsageRepo, brandRepo, costLedger
-        );
-
-        Shipment s1 = new Shipment();
-        s1.setAwb("AWB-1");
-        s1.setBrandCode("WAKEFIT");
-        s1.setBrandName("Wakefit");
-        s1.setReasonCode("CUSTOMER_UNAVAILABLE");
-        s1.setPreferredLanguage("en");
-
-        Shipment s2 = new Shipment();
-        s2.setAwb("AWB-2");
-        s2.setBrandCode("WAKEFIT");
-        s2.setBrandName("Wakefit");
-        s2.setReasonCode("ADDRESS_ISSUE");
-        s2.setPreferredLanguage("hi");
-
-        Shipment s3 = new Shipment();
-        s3.setAwb("AWB-3");
-        s3.setBrandCode("BOAT");
-        s3.setBrandName("boAt");
-        s3.setReasonCode("COD_NOT_READY");
-        s3.setPreferredLanguage("ta");
-        s3.setOptedOut(true);
-
-        Shipment s4 = new Shipment();
-        s4.setAwb("AWB-4");
-        s4.setBrandCode("NEW_BRAND");
-        s4.setBrandName("Custom Dynamic Brand");
-        s4.setReasonCode("ADDRESS_ISSUE");
-        s4.setPreferredLanguage("en");
-
-        when(shipmentRepo.findAll()).thenReturn(List.of(s1, s2, s3, s4));
-
-        Message m1 = new Message();
-        m1.setAwb("AWB-1");
-        m1.setDirection("OUTBOUND");
-        Message m2 = new Message();
-        m2.setAwb("AWB-2");
-        m2.setDirection("OUTBOUND");
-        Message m3 = new Message();
-        m3.setAwb("AWB-2");
-        m3.setDirection("INBOUND");
-        when(messageRepo.findAll()).thenReturn(List.of(m1, m2, m3));
-
-        RescueOutcome o1 = new RescueOutcome();
-        o1.setAwb("AWB-1");
-        o1.setBrandCode("WAKEFIT");
-        o1.setOutcome("RESCUED_REATTEMPT");
-        o1.setResolutionSeconds(120L);
-
-        RescueOutcome o2 = new RescueOutcome();
-        o2.setAwb("AWB-2");
-        o2.setBrandCode("WAKEFIT");
-        o2.setOutcome("RTO_CONFIRMED");
-        o2.setResolutionSeconds(300L);
-
-        RescueOutcome o3 = new RescueOutcome();
-        o3.setAwb("AWB-3");
-        o3.setBrandCode("BOAT");
-        o3.setOutcome("RESCUED_PREPAID");
-        o3.setResolutionSeconds(180L);
-
-        when(outcomeRepo.findAll()).thenReturn(List.of(o1, o2, o3));
-
-        AiUsageLog l1 = new AiUsageLog();
-        l1.setModelName("gemini-decision-2");
-        l1.setPromptTokens(1000);
-        l1.setQuestionTokens(200);
-        l1.setCachedInputTokens(0);
-        l1.setOutputTokens(0);
-        l1.setThoughtTokens(0);
-        l1.setCostUsd(new BigDecimal("0.00012000"));
-
-        AiUsageLog l2 = new AiUsageLog();
-        l2.setModelName("gemini-3.5-flash-lite");
-        l2.setPromptTokens(2000);
-        l2.setCachedInputTokens(500);
-        l2.setOutputTokens(300);
-        l2.setThoughtTokens(100);
-        l2.setCostUsd(new BigDecimal("0.00146500"));
-
-        when(aiUsageRepo.findAll()).thenReturn(List.of(l1, l2));
-        when(brandRepo.findAll()).thenReturn(List.of());
+        OpsAnalyticsService analytics = new OpsAnalyticsService(jdbc, brandRepo, costLedger);
 
         Map<String, Object> body = analytics.computeSummary();
         assertEquals(4L, body.get("totalNdrs"));

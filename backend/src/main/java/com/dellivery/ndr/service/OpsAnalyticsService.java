@@ -3,15 +3,8 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.ai.AiCostLedgerService;
 import com.dellivery.ndr.domain.LanguageSupport;
 import com.dellivery.ndr.domain.NdrReasonCode;
-import com.dellivery.ndr.domain.entity.AiUsageLog;
-import com.dellivery.ndr.domain.entity.Message;
-import com.dellivery.ndr.domain.entity.RescueOutcome;
-import com.dellivery.ndr.domain.entity.Shipment;
-import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.BrandConfigRepository;
-import com.dellivery.ndr.repository.MessageRepository;
-import com.dellivery.ndr.repository.RescueOutcomeRepository;
-import com.dellivery.ndr.repository.ShipmentRepository;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -26,84 +19,116 @@ import java.util.Map;
 @Service
 public class OpsAnalyticsService {
 
-    private final ShipmentRepository shipmentRepo;
-    private final MessageRepository messageRepo;
-    private final RescueOutcomeRepository outcomeRepo;
-    private final AiUsageLogRepository aiUsageRepo;
+    private final JdbcTemplate jdbcTemplate;
     private final BrandConfigRepository brandRepo;
     private final AiCostLedgerService costLedger;
 
     public OpsAnalyticsService(
-            ShipmentRepository shipmentRepo,
-            MessageRepository messageRepo,
-            RescueOutcomeRepository outcomeRepo,
-            AiUsageLogRepository aiUsageRepo,
+            JdbcTemplate jdbcTemplate,
             BrandConfigRepository brandRepo,
             AiCostLedgerService costLedger
     ) {
-        this.shipmentRepo = shipmentRepo;
-        this.messageRepo = messageRepo;
-        this.outcomeRepo = outcomeRepo;
-        this.aiUsageRepo = aiUsageRepo;
+        this.jdbcTemplate = jdbcTemplate;
         this.brandRepo = brandRepo;
         this.costLedger = costLedger;
     }
 
     public Map<String, Object> computeSummary() {
-        List<Shipment> shipments = shipmentRepo.findAll();
-        List<RescueOutcome> outcomes = outcomeRepo.findAll();
-        List<AiUsageLog> logs = aiUsageRepo.findAll();
+        long[] shipmentTotals = jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*) AS total_ndrs,
+                       COALESCE(SUM(CASE WHEN opted_out THEN 1 ELSE 0 END), 0) AS opt_out_count
+                FROM shipments
+                """,
+                (rs, rowNum) -> new long[]{rs.getLong("total_ndrs"), rs.getLong("opt_out_count")}
+        );
+        long totalNdrs = shipmentTotals == null ? 0L : shipmentTotals[0];
+        long optOutCount = shipmentTotals == null ? 0L : shipmentTotals[1];
 
-        long totalNdrs = shipments.size();
-        long reachedCount = messageRepo.findAll().stream()
-                .filter(m -> "OUTBOUND".equalsIgnoreCase(m.getDirection()))
-                .map(Message::getAwb)
-                .distinct()
-                .count();
-        long rescuedCount = outcomes.stream().filter(o -> o.getOutcome().startsWith("RESCUED_")).count();
-        long rtoCount = outcomes.stream().filter(o -> o.getOutcome().startsWith("RTO_")).count();
-        long optOutCount = shipments.stream().filter(Shipment::isOptedOut).count();
+        Long reachedRaw = jdbcTemplate.queryForObject(
+                "SELECT COUNT(DISTINCT awb) FROM messages WHERE direction = 'OUTBOUND'",
+                Long.class
+        );
+        long reachedCount = reachedRaw == null ? 0L : reachedRaw;
 
-        BigDecimal totalCostUsd = logs.stream().map(AiUsageLog::getCostUsd).reduce(BigDecimal.ZERO, BigDecimal::add);
-        BigDecimal costPerRescueUsd = rescuedCount == 0 ? BigDecimal.ZERO
-                : totalCostUsd.divide(BigDecimal.valueOf(rescuedCount), 8, RoundingMode.HALF_UP);
-
-        List<Long> resSecs = new ArrayList<>();
-        long resSum = 0L;
-        for (RescueOutcome o : outcomes) {
-            if (o.getResolutionSeconds() != null) {
-                resSecs.add(o.getResolutionSeconds());
-                resSum += o.getResolutionSeconds();
-            }
-        }
-        resSecs.sort(Long::compareTo);
-        long medianResolutionSeconds = resSecs.isEmpty() ? 0 : resSecs.get(resSecs.size() / 2);
-        double averageResolutionSeconds = resSecs.isEmpty() ? 0.0 : (resSum * 1.0) / resSecs.size();
-
+        // Aggregate shipment breakdowns directly in PostgreSQL (zero full-table findAll)
         Map<String, Long> byBrand = new HashMap<>();
-        Map<String, Long> byReason = new HashMap<>();
-        Map<String, Long> byLanguage = new HashMap<>();
-        Map<String, String> awbToBrand = new HashMap<>();
-        for (Shipment s : shipments) {
-            String brandLabel = !blank(s.getBrandName()) ? s.getBrandName().trim()
-                    : (!blank(s.getBrandCode()) ? s.getBrandCode().trim() : "Unknown");
-            byBrand.merge(brandLabel, 1L, Long::sum);
-            byReason.merge(NdrReasonCode.normalize(s.getReasonCode()), 1L, Long::sum);
-            byLanguage.merge(LanguageSupport.normalize(s.getPreferredLanguage()), 1L, Long::sum);
-            awbToBrand.put(s.getAwb(), brandLabel);
-        }
+        jdbcTemplate.query(
+                """
+                SELECT CASE
+                           WHEN brand_name IS NOT NULL AND TRIM(brand_name) <> '' THEN TRIM(brand_name)
+                           WHEN brand_code IS NOT NULL AND TRIM(brand_code) <> '' THEN TRIM(brand_code)
+                           ELSE 'Unknown'
+                       END AS label,
+                       COUNT(*) AS cnt
+                FROM shipments
+                GROUP BY label
+                """,
+                rs -> {
+                    byBrand.merge(rs.getString("label"), rs.getLong("cnt"), Long::sum);
+                }
+        );
 
+        Map<String, Long> byReason = new HashMap<>();
+        jdbcTemplate.query(
+                "SELECT reason_code, COUNT(*) AS cnt FROM shipments GROUP BY reason_code",
+                rs -> {
+                    byReason.merge(NdrReasonCode.normalize(rs.getString("reason_code")), rs.getLong("cnt"), Long::sum);
+                }
+        );
+
+        Map<String, Long> byLanguage = new HashMap<>();
+        jdbcTemplate.query(
+                "SELECT preferred_language, COUNT(*) AS cnt FROM shipments GROUP BY preferred_language",
+                rs -> {
+                    byLanguage.merge(LanguageSupport.normalize(rs.getString("preferred_language")), rs.getLong("cnt"), Long::sum);
+                }
+        );
+
+        // Aggregate rescue_outcomes grouped by brand label and outcome prefix
+        long rescuedCount = 0L;
+        long rtoCount = 0L;
         Map<String, Long> rtoCountByBrand = new HashMap<>();
         Map<String, Long> rescuedCountByBrand = new HashMap<>();
-        for (RescueOutcome o : outcomes) {
-            String brandLabel = awbToBrand.getOrDefault(o.getAwb(),
-                    !blank(o.getBrandCode()) ? o.getBrandCode().trim() : "Unknown");
-            if (o.getOutcome() != null && o.getOutcome().startsWith("RTO_")) {
-                rtoCountByBrand.merge(brandLabel, 1L, Long::sum);
-            } else if (o.getOutcome() != null && o.getOutcome().startsWith("RESCUED_")) {
-                rescuedCountByBrand.merge(brandLabel, 1L, Long::sum);
+        List<Object[]> outcomeRows = jdbcTemplate.query(
+                """
+                SELECT CASE
+                           WHEN s.brand_name IS NOT NULL AND TRIM(s.brand_name) <> '' THEN TRIM(s.brand_name)
+                           WHEN o.brand_code IS NOT NULL AND TRIM(o.brand_code) <> '' THEN TRIM(o.brand_code)
+                           ELSE 'Unknown'
+                       END AS label,
+                       o.outcome AS outcome,
+                       COUNT(*) AS cnt
+                FROM rescue_outcomes o
+                LEFT JOIN shipments s ON s.awb = o.awb
+                GROUP BY label, o.outcome
+                """,
+                (rs, rowNum) -> new Object[]{rs.getString("label"), rs.getString("outcome"), rs.getLong("cnt")}
+        );
+        for (Object[] row : outcomeRows) {
+            String brandLabel = (String) row[0];
+            String outcome = (String) row[1];
+            long cnt = (Long) row[2];
+            if (outcome != null && outcome.startsWith("RESCUED_")) {
+                rescuedCount += cnt;
+                rescuedCountByBrand.merge(brandLabel, cnt, Long::sum);
+            } else if (outcome != null && outcome.startsWith("RTO_")) {
+                rtoCount += cnt;
+                rtoCountByBrand.merge(brandLabel, cnt, Long::sum);
             }
         }
+
+        // Resolution time stats: single ordered column fetch (only non-null values)
+        List<Long> resSecs = jdbcTemplate.queryForList(
+                "SELECT resolution_seconds FROM rescue_outcomes WHERE resolution_seconds IS NOT NULL ORDER BY resolution_seconds ASC",
+                Long.class
+        );
+        long resSum = 0L;
+        for (Long sec : resSecs) {
+            resSum += sec;
+        }
+        long medianResolutionSeconds = resSecs.isEmpty() ? 0 : resSecs.get(resSecs.size() / 2);
+        double averageResolutionSeconds = resSecs.isEmpty() ? 0.0 : (resSum * 1.0) / resSecs.size();
 
         Map<String, Map<String, Object>> rtoByBrand = new LinkedHashMap<>();
         List<Map<String, Object>> brandPerformance = new ArrayList<>();
@@ -188,34 +213,51 @@ public class OpsAnalyticsService {
                         .thenComparing(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER)))
                 .forEach(e -> sortedByBrand.put(e.getKey(), e.getValue()));
 
-        Map<String, long[]> modelTokens = new HashMap<>();
-        Map<String, BigDecimal> modelCostUsd = new HashMap<>();
-        for (AiUsageLog log : logs) {
-            String model = log.getModelName() == null ? "unknown" : log.getModelName();
-            long[] acc = modelTokens.computeIfAbsent(model, k -> new long[5]);
-            acc[0] += 1L;
-            acc[1] += log.getPromptTokens() + log.getQuestionTokens();
-            acc[2] += log.getCachedInputTokens();
-            acc[3] += log.getOutputTokens();
-            acc[4] += log.getThoughtTokens();
-            BigDecimal logCost = log.getCostUsd() == null ? BigDecimal.ZERO : log.getCostUsd();
-            modelCostUsd.merge(model, logCost, BigDecimal::add);
-        }
+        // Aggregate ai_usage_logs directly in PostgreSQL
+        long totalAiCalls = 0L;
+        BigDecimal totalCostUsd = BigDecimal.ZERO;
         Map<String, Map<String, Object>> byModel = new HashMap<>();
-        for (Map.Entry<String, long[]> e : modelTokens.entrySet()) {
-            long[] acc = e.getValue();
-            BigDecimal usd = modelCostUsd.getOrDefault(e.getKey(), BigDecimal.ZERO);
-            byModel.put(e.getKey(), Map.of(
-                    "calls", acc[0],
-                    "inputTokens", acc[1],
-                    "cachedTokens", acc[2],
-                    "outputTokens", acc[3],
-                    "thinkingTokens", acc[4],
+        List<Object[]> modelRows = jdbcTemplate.query(
+                """
+                SELECT COALESCE(model_name, 'unknown') AS model_name,
+                       COUNT(*) AS calls,
+                       COALESCE(SUM(prompt_tokens + question_tokens), 0) AS input_tokens,
+                       COALESCE(SUM(cached_input_tokens), 0) AS cached_tokens,
+                       COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                       COALESCE(SUM(thought_tokens), 0) AS thinking_tokens,
+                       COALESCE(SUM(cost_usd), 0) AS cost_usd
+                FROM ai_usage_logs
+                GROUP BY COALESCE(model_name, 'unknown')
+                """,
+                (rs, rowNum) -> new Object[]{
+                        rs.getString("model_name"),
+                        rs.getLong("calls"),
+                        rs.getLong("input_tokens"),
+                        rs.getLong("cached_tokens"),
+                        rs.getLong("output_tokens"),
+                        rs.getLong("thinking_tokens"),
+                        rs.getBigDecimal("cost_usd")
+                }
+        );
+        for (Object[] row : modelRows) {
+            String model = (String) row[0];
+            long calls = (Long) row[1];
+            BigDecimal usd = row[6] == null ? BigDecimal.ZERO : (BigDecimal) row[6];
+            totalAiCalls += calls;
+            totalCostUsd = totalCostUsd.add(usd);
+            byModel.put(model, Map.of(
+                    "calls", calls,
+                    "inputTokens", row[2],
+                    "cachedTokens", row[3],
+                    "outputTokens", row[4],
+                    "thinkingTokens", row[5],
                     "costUsd", usd,
                     "costInr", costLedger.toInr(usd)
             ));
         }
 
+        BigDecimal costPerRescueUsd = rescuedCount == 0 ? BigDecimal.ZERO
+                : totalCostUsd.divide(BigDecimal.valueOf(rescuedCount), 8, RoundingMode.HALF_UP);
         double rescueRatePct = totalNdrs == 0 ? 0.0 : (rescuedCount * 100.0) / totalNdrs;
 
         Map<String, Object> resp = new HashMap<>();
@@ -228,7 +270,7 @@ public class OpsAnalyticsService {
         resp.put("optOutCount", optOutCount);
         resp.put("medianResolutionSeconds", medianResolutionSeconds);
         resp.put("averageResolutionSeconds", Math.round(averageResolutionSeconds * 10.0) / 10.0);
-        resp.put("totalAiCalls", logs.size());
+        resp.put("totalAiCalls", totalAiCalls);
         resp.put("totalAiCostUsd", totalCostUsd);
         resp.put("totalAiCostInr", costLedger.toInr(totalCostUsd));
         resp.put("costPerRescueUsd", costPerRescueUsd);
@@ -244,9 +286,5 @@ public class OpsAnalyticsService {
         resp.put("languageBreakdown", languageBreakdown);
         resp.put("brands", brandRepo.findAll());
         return resp;
-    }
-
-    private static boolean blank(String s) {
-        return s == null || s.isBlank();
     }
 }

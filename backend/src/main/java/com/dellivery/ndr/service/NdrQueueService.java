@@ -10,18 +10,21 @@ import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
-import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.time.Instant;
+import java.util.stream.Collectors;
 
 @Service
 public class NdrQueueService {
@@ -82,34 +85,134 @@ public class NdrQueueService {
                 : payload.brandCode().trim().toUpperCase(Locale.ROOT);
         String dedupKey = computeDedupKey(payload, ndrId);
         String payloadJson = serializePayload(payload);
-        Instant now = Instant.now();
+        Timestamp now = Timestamp.from(Instant.now());
 
-        NdrQueueEntry entry = new NdrQueueEntry();
-        entry.setDedupKey(dedupKey);
-        entry.setSource(source);
-        entry.setAwb(awb);
-        entry.setAttemptNo(attemptNo);
-        entry.setReasonCode(reasonCode);
-        entry.setBrandCode(brandCode);
-        entry.setPayloadJson(payloadJson);
-        entry.setStatus(STATUS_QUEUED);
-        entry.setRetryCount(0);
-        entry.setCreatedAt(now);
-        entry.setUpdatedAt(now);
-
+        // Portable across PostgreSQL & H2: zero ERROR logs on duplicates, single round-trip.
+        // Catch DuplicateKeyException only for true same-millisecond concurrent races.
+        int inserted;
         try {
-            queueRepo.saveAndFlush(entry);
-            log.info("[QUEUE] Enqueued id={} awb={} source={} dedupKey={} reason={} attempt={}",
-                    entry.getId(), awb, source, dedupKey, reasonCode, attemptNo);
-            return new EnqueueResult(true, "queued", dedupKey, awb, source);
-        } catch (DataIntegrityViolationException dup) {
-            if (queueRepo.findByDedupKey(dedupKey).isPresent()) {
-                log.info("[QUEUE] Duplicate ignored awb={} source={} dedupKey={}", awb, source, dedupKey);
-                return new EnqueueResult(false, "duplicate", dedupKey, awb, source);
-            }
-            throw dup;
+            inserted = jdbcTemplate.update(
+                    """
+                    INSERT INTO ndr_queue (dedup_key, source, awb, attempt_no, reason_code, brand_code, payload_json, status, retry_count, created_at, updated_at)
+                    SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?
+                    WHERE NOT EXISTS (SELECT 1 FROM ndr_queue WHERE dedup_key = ?)
+                    """,
+                    dedupKey, source, awb, attemptNo, reasonCode, brandCode, payloadJson, STATUS_QUEUED, now, now, dedupKey
+            );
+        } catch (org.springframework.dao.DuplicateKeyException race) {
+            inserted = 0;
         }
+        if (inserted > 0) {
+            log.info("[QUEUE] Enqueued awb={} source={} dedupKey={} reason={} attempt={}",
+                    awb, source, dedupKey, reasonCode, attemptNo);
+            return new EnqueueResult(true, "queued", dedupKey, awb, source);
+        }
+        log.info("[QUEUE] Duplicate ignored awb={} source={} dedupKey={}", awb, source, dedupKey);
+        return new EnqueueResult(false, "duplicate", dedupKey, awb, source);
     }
+
+    /**
+     * Batch deduplicate + insert a whole page of NDRs in minimal DB round-trips
+     * (1 SELECT IN + 1 batch INSERT ON CONFLICT DO NOTHING).
+     */
+    public BatchEnqueueResult enqueueBatch(List<EnqueueCandidate> candidates, String source, int maxToEnqueue) {
+        if (candidates == null || candidates.isEmpty() || maxToEnqueue <= 0) {
+            return new BatchEnqueueResult(0, 0, 0);
+        }
+
+        // Pre-compute dedup keys and deduplicate within the batch itself
+        List<PreparedRow> prepared = new ArrayList<>(candidates.size());
+        Set<String> seenInBatch = new HashSet<>();
+        int intraBatchDuplicates = 0;
+        for (EnqueueCandidate c : candidates) {
+            String dedupKey = computeDedupKey(c.payload(), c.ndrId());
+            if (!seenInBatch.add(dedupKey)) {
+                intraBatchDuplicates++;
+                continue;
+            }
+            String awb = c.payload().awb().trim();
+            int attemptNo = c.payload().attemptNo() == null ? 1 : c.payload().attemptNo();
+            String reasonCode = NdrReasonCode.normalize(c.payload().reasonCode());
+            String brandCode = (c.payload().brandCode() == null || c.payload().brandCode().isBlank())
+                    ? "DEFAULT"
+                    : c.payload().brandCode().trim().toUpperCase(Locale.ROOT);
+            prepared.add(new PreparedRow(dedupKey, awb, attemptNo, reasonCode, brandCode, c.payload()));
+        }
+
+        // ONE round-trip to find all existing dedup keys on this page
+        Set<String> existingKeys = new HashSet<>();
+        if (!prepared.isEmpty()) {
+            String placeholders = prepared.stream().map(r -> "?").collect(Collectors.joining(","));
+            Object[] params = prepared.stream().map(PreparedRow::dedupKey).toArray();
+            List<String> found = jdbcTemplate.queryForList(
+                    "SELECT dedup_key FROM ndr_queue WHERE dedup_key IN (" + placeholders + ")",
+                    String.class,
+                    params
+            );
+            existingKeys.addAll(found);
+        }
+
+        int duplicates = intraBatchDuplicates;
+        List<PreparedRow> toInsert = new ArrayList<>();
+        for (PreparedRow row : prepared) {
+            if (existingKeys.contains(row.dedupKey())) {
+                duplicates++;
+            } else if (toInsert.size() < maxToEnqueue) {
+                toInsert.add(row);
+            }
+        }
+
+        int fetched = prepared.size() + intraBatchDuplicates - Math.max(0, prepared.size() - existingKeys.size() - toInsert.size());
+        int enqueued = 0;
+        if (!toInsert.isEmpty()) {
+            Timestamp now = Timestamp.from(Instant.now());
+            List<Object[]> batchArgs = new ArrayList<>(toInsert.size());
+            for (PreparedRow row : toInsert) {
+                batchArgs.add(new Object[]{
+                        row.dedupKey(),
+                        source,
+                        row.awb(),
+                        row.attemptNo(),
+                        row.reasonCode(),
+                        row.brandCode(),
+                        serializePayload(row.payload()),
+                        STATUS_QUEUED,
+                        now,
+                        now,
+                        row.dedupKey()
+                });
+            }
+            int[] results = jdbcTemplate.batchUpdate(
+                    """
+                    INSERT INTO ndr_queue (dedup_key, source, awb, attempt_no, reason_code, brand_code, payload_json, status, retry_count, created_at, updated_at)
+                    SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?
+                    WHERE NOT EXISTS (SELECT 1 FROM ndr_queue WHERE dedup_key = ?)
+                    """,
+                    batchArgs
+            );
+            for (int r : results) {
+                if (r > 0) {
+                    enqueued++;
+                } else {
+                    duplicates++;
+                }
+            }
+            log.info("[QUEUE] Batch enqueued {} new row(s), {} duplicate(s) skipped (source={})",
+                    enqueued, duplicates, source);
+        } else {
+            log.info("[QUEUE] Batch skipped all {} duplicate(s) in 1 query (source={})", duplicates, source);
+        }
+        return new BatchEnqueueResult(fetched, enqueued, duplicates);
+    }
+
+    private record PreparedRow(
+            String dedupKey,
+            String awb,
+            int attemptNo,
+            String reasonCode,
+            String brandCode,
+            NdrWebhookPayload payload
+    ) {}
 
     @Transactional
     public boolean isPaused() {
@@ -232,31 +335,77 @@ public class NdrQueueService {
         boolean paused = isPaused();
         int workerThreads = Math.max(1, props.getQueue().getWorkerThreads());
 
+        // Single GROUP BY instead of 4 separate countByStatus queries
         Map<String, Long> counts = new LinkedHashMap<>();
-        counts.put(STATUS_QUEUED, queueRepo.countByStatus(STATUS_QUEUED));
-        counts.put(STATUS_PROCESSING, queueRepo.countByStatus(STATUS_PROCESSING));
-        counts.put(STATUS_SENT, queueRepo.countByStatus(STATUS_SENT));
-        counts.put(STATUS_FAILED, queueRepo.countByStatus(STATUS_FAILED));
+        counts.put(STATUS_QUEUED, 0L);
+        counts.put(STATUS_PROCESSING, 0L);
+        counts.put(STATUS_SENT, 0L);
+        counts.put(STATUS_FAILED, 0L);
+        jdbcTemplate.query(
+                "SELECT status, COUNT(*) AS cnt FROM ndr_queue GROUP BY status",
+                rs -> {
+                    counts.put(rs.getString("status"), rs.getLong("cnt"));
+                }
+        );
 
-        List<QueueItemView> activeItems = queueRepo
-                .findTop100ByStatusInOrderByCreatedAtAscIdAsc(List.of(STATUS_QUEUED, STATUS_PROCESSING))
-                .stream()
-                .map(QueueItemView::from)
-                .toList();
+        // Project only view columns (skip heavy payload_json blobs!)
+        List<QueueItemView> activeItems = jdbcTemplate.query(
+                """
+                SELECT id, dedup_key, source, awb, attempt_no, reason_code, brand_code, status, retry_count, last_error, created_at, updated_at, processed_at
+                FROM ndr_queue
+                WHERE status IN (?, ?)
+                ORDER BY created_at ASC, id ASC
+                LIMIT 100
+                """,
+                NdrQueueService::mapQueueItemView,
+                STATUS_QUEUED, STATUS_PROCESSING
+        );
 
-        List<QueueItemView> failedItems = queueRepo
-                .findTop20ByStatusOrderByUpdatedAtDesc(STATUS_FAILED)
-                .stream()
-                .map(QueueItemView::from)
-                .toList();
+        List<QueueItemView> failedItems = jdbcTemplate.query(
+                """
+                SELECT id, dedup_key, source, awb, attempt_no, reason_code, brand_code, status, retry_count, last_error, created_at, updated_at, processed_at
+                FROM ndr_queue
+                WHERE status = ?
+                ORDER BY updated_at DESC
+                LIMIT 20
+                """,
+                NdrQueueService::mapQueueItemView,
+                STATUS_FAILED
+        );
 
-        List<Long> recentSentIds = queueRepo
-                .findTop100ByStatusOrderByProcessedAtDescIdDesc(STATUS_SENT)
-                .stream()
-                .map(NdrQueueEntry::getId)
-                .toList();
+        List<Long> recentSentIds = jdbcTemplate.queryForList(
+                """
+                SELECT id FROM ndr_queue
+                WHERE status = ?
+                ORDER BY processed_at DESC, id DESC
+                LIMIT 100
+                """,
+                Long.class,
+                STATUS_SENT
+        );
 
         return new QueueSnapshot(paused, workerThreads, counts, activeItems, failedItems, recentSentIds);
+    }
+
+    private static QueueItemView mapQueueItemView(java.sql.ResultSet rs, int rowNum) throws java.sql.SQLException {
+        Timestamp created = rs.getTimestamp("created_at");
+        Timestamp updated = rs.getTimestamp("updated_at");
+        Timestamp processed = rs.getTimestamp("processed_at");
+        return new QueueItemView(
+                rs.getLong("id"),
+                rs.getString("dedup_key"),
+                rs.getString("source"),
+                rs.getString("awb"),
+                rs.getInt("attempt_no"),
+                rs.getString("reason_code"),
+                rs.getString("brand_code"),
+                rs.getString("status"),
+                rs.getInt("retry_count"),
+                rs.getString("last_error"),
+                created == null ? null : created.toInstant(),
+                updated == null ? null : updated.toInstant(),
+                processed == null ? null : processed.toInstant()
+        );
     }
 
     private String serializePayload(NdrWebhookPayload payload) {
@@ -271,6 +420,10 @@ public class NdrQueueService {
         if (s == null) return "Unknown error";
         return s.length() <= maxLen ? s : s.substring(0, maxLen);
     }
+
+    public record EnqueueCandidate(NdrWebhookPayload payload, String ndrId) {}
+
+    public record BatchEnqueueResult(int fetched, int enqueued, int duplicates) {}
 
     public record EnqueueResult(
             boolean queued,

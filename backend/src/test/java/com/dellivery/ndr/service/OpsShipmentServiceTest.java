@@ -19,6 +19,7 @@ import com.dellivery.ndr.service.OpsShipmentService.ManualReplyResult;
 import com.dellivery.ndr.service.OpsShipmentService.MaskedConversation;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -51,7 +52,7 @@ class OpsShipmentServiceTest {
                 messageRepo, eventRepo, mock(RescueOutcomeRepository.class), aiUsageRepo, null);
         OpsShipmentService service = new OpsShipmentService(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo,
-                aiUsageRepo, brandRepo, costLedger, new PiiProtectionService(), ledger
+                aiUsageRepo, brandRepo, costLedger, new PiiProtectionService(), ledger, mock(JdbcTemplate.class)
         );
 
         Shipment s = new Shipment();
@@ -96,7 +97,7 @@ class OpsShipmentServiceTest {
         OpsShipmentService service = new OpsShipmentService(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo,
                 mock(AiUsageLogRepository.class), mock(BrandConfigRepository.class),
-                mock(AiCostLedgerService.class), new PiiProtectionService(), ledger
+                mock(AiCostLedgerService.class), new PiiProtectionService(), ledger, mock(JdbcTemplate.class)
         );
 
         Conversation conv = new Conversation();
@@ -136,7 +137,7 @@ class OpsShipmentServiceTest {
         OpsShipmentService service = new OpsShipmentService(
                 mock(ShipmentRepository.class), conversationRepo, mock(MessageRepository.class),
                 eventRepo, mock(AiUsageLogRepository.class), mock(BrandConfigRepository.class),
-                mock(AiCostLedgerService.class), new PiiProtectionService(), ledger
+                mock(AiCostLedgerService.class), new PiiProtectionService(), ledger, mock(JdbcTemplate.class)
         );
 
         Conversation conv = new Conversation();
