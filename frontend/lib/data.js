@@ -84,10 +84,10 @@ export const SORTABLE_COLUMNS = [
 ];
 
 export const DEMO_TELEMETRY_SERIES = [
-  { t: "00s", cpu: 18, ram: 42 },
-  { t: "10s", cpu: 24, ram: 43 },
-  { t: "20s", cpu: 21, ram: 44 },
+  { t: "00s", cpu: 8, ram: 12 },
+  { t: "10s", cpu: 24, ram: 33 },
+  { t: "20s", cpu: 9, ram: 64 },
   { t: "30s", cpu: 32, ram: 46 },
-  { t: "40s", cpu: 27, ram: 45 },
+  { t: "40s", cpu: 67, ram: 25 },
   { t: "50s", cpu: 22, ram: 44 }
 ];

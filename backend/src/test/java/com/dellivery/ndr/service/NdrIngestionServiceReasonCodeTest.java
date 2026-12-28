@@ -75,9 +75,13 @@ class NdrIngestionServiceReasonCodeTest {
             return c;
         });
 
+        ConversationLedger ledger = new ConversationLedger(
+                messageRepo, eventRepo, outcomeRepo,
+                mock(com.dellivery.ndr.repository.AiUsageLogRepository.class), redis
+        );
         service = new NdrIngestionService(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo,
-                brandRepo, redis, pii, templates, tmsClient, props
+                shipmentRepo, conversationRepo, brandRepo, ledger,
+                redis, pii, templates, tmsClient, props
         );
     }
 

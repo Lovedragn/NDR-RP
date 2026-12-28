@@ -7,15 +7,9 @@ import com.dellivery.ndr.domain.LanguageSupport;
 import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.BrandConfig;
 import com.dellivery.ndr.domain.entity.Conversation;
-import com.dellivery.ndr.domain.entity.Message;
-import com.dellivery.ndr.domain.entity.RescueOutcome;
 import com.dellivery.ndr.domain.entity.Shipment;
-import com.dellivery.ndr.domain.entity.ShipmentEvent;
 import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
-import com.dellivery.ndr.repository.MessageRepository;
-import com.dellivery.ndr.repository.RescueOutcomeRepository;
-import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.safety.TemplateCatalogService;
@@ -39,10 +33,8 @@ public class NdrIngestionService {
 
     private final ShipmentRepository shipmentRepo;
     private final ConversationRepository conversationRepo;
-    private final MessageRepository messageRepo;
-    private final ShipmentEventRepository eventRepo;
-    private final RescueOutcomeRepository outcomeRepo;
     private final BrandConfigRepository brandRepo;
+    private final ConversationLedger ledger;
     private final RedisScratchpadService redis;
     private final PiiProtectionService pii;
     private final TemplateCatalogService templates;
@@ -52,10 +44,8 @@ public class NdrIngestionService {
     public NdrIngestionService(
             ShipmentRepository shipmentRepo,
             ConversationRepository conversationRepo,
-            MessageRepository messageRepo,
-            ShipmentEventRepository eventRepo,
-            RescueOutcomeRepository outcomeRepo,
             BrandConfigRepository brandRepo,
+            ConversationLedger ledger,
             RedisScratchpadService redis,
             PiiProtectionService pii,
             TemplateCatalogService templates,
@@ -64,10 +54,8 @@ public class NdrIngestionService {
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
-        this.messageRepo = messageRepo;
-        this.eventRepo = eventRepo;
-        this.outcomeRepo = outcomeRepo;
         this.brandRepo = brandRepo;
+        this.ledger = ledger;
         this.redis = redis;
         this.pii = pii;
         this.templates = templates;
@@ -150,7 +138,7 @@ public class NdrIngestionService {
             ndrSummary += ", raw_reason=" + rawLabel;
         }
         ndrSummary += ")";
-        recordEvent(shipment.getId(), conv.getId(), awb, "NDR_CREATED", "WEBHOOK", ndrSummary);
+        ledger.recordEvent(shipment.getId(), conv.getId(), awb, "NDR_CREATED", "WEBHOOK", ndrSummary);
 
         // Deterministic max-attempts auto-RTO (attempt_no > 5, 0 AI calls)
         if (attemptNo > props.getNdr().getMaxAttempts()) {
@@ -166,22 +154,9 @@ public class NdrIngestionService {
             shipment.setUpdatedAt(Instant.now());
             shipmentRepo.save(shipment);
 
-            RescueOutcome outcome = new RescueOutcome();
-            outcome.setShipmentId(shipment.getId());
-            outcome.setConversationId(conv.getId());
-            outcome.setAwb(awb);
-            outcome.setBrandCode(shipment.getBrandCode());
-            outcome.setReasonCode(shipment.getReasonCode());
-            outcome.setLanguage(preferredLang);
-            outcome.setOutcome("RTO_AUTO_MAX_ATTEMPTS");
-            outcome.setActionTaken("RTO");
-            outcome.setIdempotencyKey(key);
-            outcome.setResolutionSeconds(0L);
-            outcome.setTotalAiCostUsd(BigDecimal.ZERO);
-            outcome.setTotalAiCalls(0);
-            outcomeRepo.save(outcome);
+            ledger.recordOutcome(shipment, conv, "RTO_AUTO_MAX_ATTEMPTS", "RTO", key);
 
-            recordEvent(shipment.getId(), conv.getId(), awb, "AUTO_RTO_MAX_ATTEMPTS", "POLICY_GATE",
+            ledger.recordEvent(shipment.getId(), conv.getId(), awb, "AUTO_RTO_MAX_ATTEMPTS", "POLICY_GATE",
                     "Auto-RTO executed (key=" + key + ", success=" + rtoResult.success() + ", zero AI calls)");
 
             // Zero outbound messages if already opted out
@@ -200,7 +175,7 @@ public class NdrIngestionService {
             conv.setStatus(ConversationStatus.OPTED_OUT);
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
-            recordEvent(shipment.getId(), conv.getId(), awb, "OUTREACH_BLOCKED_OPT_OUT", "POLICY_GATE",
+            ledger.recordEvent(shipment.getId(), conv.getId(), awb, "OUTREACH_BLOCKED_OPT_OUT", "POLICY_GATE",
                     "Starter outreach blocked because shipment is already opted out.");
             log.info("[INGEST] Starter outreach blocked (opted out) awb={} convId={}", awb, conv.getId());
             return new IngestionResult(false, awb, conv.getId(), "OPTED_OUT",
@@ -220,30 +195,7 @@ public class NdrIngestionService {
     }
 
     private void saveOutboundMessage(Conversation conv, String tplKey, String body) {
-        Message msg = new Message();
-        msg.setConversationId(conv.getId());
-        msg.setAwb(conv.getAwb());
-        msg.setDirection("OUTBOUND");
-        msg.setSenderType("BOT");
-        msg.setContentType("TEXT");
-        msg.setBodyMasked(body);
-        msg.setLanguage(conv.getLanguage());
-        msg.setTemplateKey(tplKey);
-        msg.setCreatedAt(Instant.now());
-        messageRepo.save(msg);
-        redis.appendConversationTurn(conv.getAwb(), conv.getId(), "BOT", body);
-    }
-
-    private void recordEvent(Long shipmentId, Long convId, String awb, String type, String source, String summary) {
-        ShipmentEvent ev = new ShipmentEvent();
-        ev.setShipmentId(shipmentId);
-        ev.setConversationId(convId);
-        ev.setAwb(awb);
-        ev.setEventType(type);
-        ev.setEventSource(source);
-        ev.setSummary(summary);
-        ev.setCreatedAt(Instant.now());
-        eventRepo.save(ev);
+        ledger.appendMessage(conv, "OUTBOUND", "BOT", "TEXT", body, tplKey, null, null);
     }
 
     private String resolveBrandCode(String raw) {

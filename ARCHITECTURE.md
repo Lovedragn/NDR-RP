@@ -12,6 +12,12 @@ Multilingual, policy-safe Cash-on-Delivery **NDR** rescue modular monolith (**Ja
 
 ## System Architecture Diagram
 
+### Minimal Architecture
+
+[Open minimal architecture on Miro](https://miro.com/app/live-embed/uXjVELh-VgM=/?focusWidget=3458764694375838389&embedMode=view_only_without_ui&embedId=328357339151)
+
+<iframe width="768" height="496" src="https://miro.com/app/live-embed/uXjVELh-VgM=/?focusWidget=3458764694375838389&embedMode=view_only_without_ui&embedId=328357339151" frameborder="0" scrolling="no" allow="fullscreen; clipboard-read; clipboard-write" allowfullscreen></iframe>
+
 ![alt text](<hackathon Resources/System Architecture Diagram.svg>)
 
 ## Inbound Turn Safety & Routing Pipeline
@@ -87,11 +93,11 @@ Both models operate over strict typed schemas; only deterministic Java executes 
 
 ## Key Architectural Trade-Offs (ADRs `0001`–`0005`)
 
-| ADR                                                                 | Decision                                                                                               | Trade-Off & Rationale                                                                                                                                                |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [0001](docs/adr/0001-dual-model-java-executes.md)                   | Dual Gemini AI recommends; Java validates & executes                                                   | Slight extra orchestration code vs zero hallucinated writes, strict PII firewall, and predictable state transitions.                                          |
-| [0002](docs/adr/0002-webhook-only-prod-no-flyway.md)                | Single canonical `schema.sql`; webhook-only prod default (`app.tms.polling.enabled=false`)             | Manual schema apply on Supabase keeps the 12-table schema simple and webhook-only prod preserves the 30 req/min TMS quota.                                    |
-| [0003](docs/adr/0003-real-token-cost-ledger.md)                     | Exact token-based USD ledger (`numeric(12,8)`) + dynamic `USD_TO_INR`                                  | More bookkeeping per call vs auditable, zero-mock cost-per-rescue metrics.                                                                                    |
-| [0004 (Queue)](docs/adr/0004-postgres-ndr-queue-virtual-threads.md) | Durable PostgreSQL `ndr_queue` + Java 21 virtual-thread workers (`FOR UPDATE SKIP LOCKED`)             | Minor DB polling overhead with minimal operational overhead while guaranteeing crash durability and operator pause persistence (`queue_control`).             |
-| [0004 (UI)](docs/adr/0004-monochrome-hairline-ui-redesign.md)       | Pure-white monochrome hairline console with single-page tab state                                      | Trades deep-link URLs for one unified distraction-free console with zero routing regression risk.                                                             |
-| [0005](docs/adr/0005-shared-context-window-and-system-two-gate.md)  | Bounded 12-message redacted shared window + System One `needs_generative_reply` gate                   | Modest System One input tokens per turn vs skipping unnecessary System Two calls while keeping short follow-ups grounded.                                            |
+| ADR                                                                 | Decision                                                                                   | Trade-Off & Rationale                                                                                                                             |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [0001](docs/adr/0001-dual-model-java-executes.md)                   | Dual Gemini AI recommends; Java validates & executes                                       | Slight extra orchestration code vs zero hallucinated writes, strict PII firewall, and predictable state transitions.                              |
+| [0002](docs/adr/0002-webhook-only-prod-no-flyway.md)                | Single canonical `schema.sql`; webhook-only prod default (`app.tms.polling.enabled=false`) | Manual schema apply on Supabase keeps the 12-table schema simple and webhook-only prod preserves the 30 req/min TMS quota.                        |
+| [0003](docs/adr/0003-real-token-cost-ledger.md)                     | Exact token-based USD ledger (`numeric(12,8)`) + dynamic `USD_TO_INR`                      | More bookkeeping per call vs auditable, zero-mock cost-per-rescue metrics.                                                                        |
+| [0004 (Queue)](docs/adr/0004-postgres-ndr-queue-virtual-threads.md) | Durable PostgreSQL `ndr_queue` + Java 21 virtual-thread workers (`FOR UPDATE SKIP LOCKED`) | Minor DB polling overhead with minimal operational overhead while guaranteeing crash durability and operator pause persistence (`queue_control`). |
+| [0004 (UI)](docs/adr/0004-monochrome-hairline-ui-redesign.md)       | Pure-white monochrome hairline console with single-page tab state                          | Trades deep-link URLs for one unified distraction-free console with zero routing regression risk.                                                 |
+| [0005](docs/adr/0005-shared-context-window-and-system-two-gate.md)  | Bounded 12-message redacted shared window + System One `needs_generative_reply` gate       | Modest System One input tokens per turn vs skipping unnecessary System Two calls while keeping short follow-ups grounded.                         |

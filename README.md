@@ -1,4 +1,8 @@
-# Dellivery NDR Rescue
+<p align="center">
+  <img src="hackathon%20Resources/Starter_logo.svg" alt="Dellivery NDR Rescue Logo" />
+</p>
+
+## Dellivery NDR Rescue
 
 Multilingual, policy-safe Cash-on-Delivery **NDR** rescue modular monolith (**Java 21 + Spring Boot 3.4.3**) with a **Next.js 15** Ops Console, Live Agent queue, dedicated Analytics tab, and text-only customer chat simulator.
 

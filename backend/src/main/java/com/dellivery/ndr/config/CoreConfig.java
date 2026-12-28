@@ -1,9 +1,11 @@
 package com.dellivery.ndr.config;
 
+import com.dellivery.ndr.api.OpsAuthInterceptor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.time.Clock;
@@ -23,7 +25,7 @@ public class CoreConfig {
     }
 
     @Bean
-    public WebMvcConfigurer corsConfigurer(AppProperties props) {
+    public WebMvcConfigurer corsConfigurer(AppProperties props, OpsAuthInterceptor opsAuthInterceptor) {
         return new WebMvcConfigurer() {
             @Override
             public void addCorsMappings(CorsRegistry registry) {
@@ -36,6 +38,11 @@ public class CoreConfig {
                         .allowedMethods("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
                         .allowedHeaders("*")
                         .allowCredentials(false);
+            }
+
+            @Override
+            public void addInterceptors(InterceptorRegistry registry) {
+                registry.addInterceptor(opsAuthInterceptor).addPathPatterns("/v1/ops/**");
             }
         };
     }

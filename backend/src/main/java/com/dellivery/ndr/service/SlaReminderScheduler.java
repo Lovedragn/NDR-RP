@@ -1,20 +1,14 @@
 package com.dellivery.ndr.service;
 
-import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
 import com.dellivery.ndr.domain.entity.Conversation;
-import com.dellivery.ndr.domain.entity.Message;
 import com.dellivery.ndr.domain.entity.Shipment;
-import com.dellivery.ndr.domain.entity.ShipmentEvent;
 import com.dellivery.ndr.repository.ConversationRepository;
-import com.dellivery.ndr.repository.MessageRepository;
-import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.TemplateCatalogService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,40 +29,22 @@ public class SlaReminderScheduler {
 
     private final ConversationRepository conversationRepo;
     private final ShipmentRepository shipmentRepo;
-    private final MessageRepository messageRepo;
-    private final ShipmentEventRepository eventRepo;
+    private final ConversationLedger ledger;
     private final TemplateCatalogService templates;
     private final AppProperties props;
-    private final RedisScratchpadService redis;
 
     public SlaReminderScheduler(
             ConversationRepository conversationRepo,
             ShipmentRepository shipmentRepo,
-            MessageRepository messageRepo,
-            ShipmentEventRepository eventRepo,
+            ConversationLedger ledger,
             TemplateCatalogService templates,
             AppProperties props
     ) {
-        this(conversationRepo, shipmentRepo, messageRepo, eventRepo, templates, props, null);
-    }
-
-    @Autowired
-    public SlaReminderScheduler(
-            ConversationRepository conversationRepo,
-            ShipmentRepository shipmentRepo,
-            MessageRepository messageRepo,
-            ShipmentEventRepository eventRepo,
-            TemplateCatalogService templates,
-            AppProperties props,
-            RedisScratchpadService redis
-    ) {
         this.conversationRepo = conversationRepo;
         this.shipmentRepo = shipmentRepo;
-        this.messageRepo = messageRepo;
-        this.eventRepo = eventRepo;
+        this.ledger = ledger;
         this.templates = templates;
         this.props = props;
-        this.redis = redis;
     }
 
     @Scheduled(fixedDelayString = "${app.ndr.sla.scan-interval-ms:30000}")
@@ -143,20 +119,7 @@ public class SlaReminderScheduler {
 
     private void sendReminder(Shipment shipment, Conversation conv, Instant now) {
         String text = templates.slaReminder(shipment.getBrandName(), shipment.getAwb(), conv.getLanguage());
-        Message msg = new Message();
-        msg.setConversationId(conv.getId());
-        msg.setAwb(conv.getAwb());
-        msg.setDirection("OUTBOUND");
-        msg.setSenderType("BOT");
-        msg.setContentType("TEXT");
-        msg.setBodyMasked(text);
-        msg.setLanguage(conv.getLanguage());
-        msg.setTemplateKey("TPL_SLA_REMINDER");
-        msg.setCreatedAt(now);
-        messageRepo.save(msg);
-        if (redis != null) {
-            redis.appendConversationTurn(conv.getAwb(), conv.getId(), "BOT", text);
-        }
+        ledger.appendMessage(conv, "OUTBOUND", "BOT", "TEXT", text, "TPL_SLA_REMINDER", null, null, now);
 
         conv.setSlaReminderSent(true);
         conv.setSlaReminderSentAt(now);
@@ -164,7 +127,7 @@ public class SlaReminderScheduler {
         conv.setUpdatedAt(now);
         conversationRepo.save(conv);
 
-        recordEvent(shipment.getId(), conv.getId(), conv.getAwb(), "SLA_REMINDER_SENT", "SLA_SCHEDULER",
+        ledger.recordEvent(shipment.getId(), conv.getId(), conv.getAwb(), "SLA_REMINDER_SENT", "SLA_SCHEDULER",
                 "Single SLA reminder sent (0 AI calls).");
         log.info("[SLA] Reminder sent awb={} convId={} lang={}", conv.getAwb(), conv.getId(), conv.getLanguage());
     }
@@ -179,20 +142,8 @@ public class SlaReminderScheduler {
         shipment.setUpdatedAt(now);
         shipmentRepo.save(shipment);
 
-        recordEvent(shipment.getId(), conv.getId(), conv.getAwb(), "SLA_TIMEOUT_ESCALATED", "SLA_SCHEDULER",
+        ledger.recordEvent(shipment.getId(), conv.getId(), conv.getAwb(), "SLA_TIMEOUT_ESCALATED", "SLA_SCHEDULER",
                 "Escalated after second SLA wait with no customer response (0 AI calls).");
         log.info("[SLA] Escalated timeout awb={} convId={}", conv.getAwb(), conv.getId());
-    }
-
-    private void recordEvent(Long shipmentId, Long convId, String awb, String type, String source, String summary) {
-        ShipmentEvent ev = new ShipmentEvent();
-        ev.setShipmentId(shipmentId);
-        ev.setConversationId(convId);
-        ev.setAwb(awb);
-        ev.setEventType(type);
-        ev.setEventSource(source);
-        ev.setSummary(summary);
-        ev.setCreatedAt(Instant.now());
-        eventRepo.save(ev);
     }
 }

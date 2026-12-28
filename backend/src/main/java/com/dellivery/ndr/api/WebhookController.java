@@ -2,11 +2,10 @@ package com.dellivery.ndr.api;
 
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
+import com.dellivery.ndr.service.NdrPayloadParser;
+import com.dellivery.ndr.service.NdrPayloadParser.ParsedNdr;
 import com.dellivery.ndr.service.NdrQueueService;
 import com.dellivery.ndr.service.NdrQueueService.EnqueueResult;
-import com.fasterxml.jackson.annotation.JsonAlias;
-import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,9 +24,7 @@ import javax.crypto.spec.SecretKeySpec;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.ArrayList;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Locale;
 
 @RestController
@@ -38,7 +35,7 @@ public class WebhookController {
 
     private final NdrQueueService queueService;
     private final AppProperties props;
-    private final ObjectMapper objectMapper;
+    private final NdrPayloadParser parser;
 
     public WebhookController(NdrQueueService queueService) {
         this(queueService, new AppProperties(), new ObjectMapper());
@@ -48,7 +45,7 @@ public class WebhookController {
     public WebhookController(NdrQueueService queueService, AppProperties props, ObjectMapper objectMapper) {
         this.queueService = queueService;
         this.props = props;
-        this.objectMapper = objectMapper;
+        this.parser = new NdrPayloadParser(objectMapper);
     }
 
     @PostMapping(value = "/ndr", consumes = MediaType.ALL_VALUE)
@@ -75,36 +72,36 @@ public class WebhookController {
             return ResponseEntity.badRequest().build();
         }
 
-        NdrWebhookRequest req;
+        ParsedNdr parsed;
         try {
-            req = parseFlexibleRequest(body);
+            parsed = parser.parseWebhook(body);
         } catch (Exception ex) {
             log.warn("[WEBHOOK] Failed to parse webhook body: {}", ex.getMessage());
             return ResponseEntity.badRequest().build();
         }
 
-        return onNdrCreated(req);
+        return enqueuePayload(parsed.payload(), parsed.ndrId());
     }
 
     public ResponseEntity<EnqueueResult> onNdrCreated(NdrWebhookRequest req) {
-        if (req == null || req.awb() == null || req.awb().isBlank()) {
-            log.warn("[WEBHOOK] Rejected webhook payload with missing AWB");
+        if (req == null) {
             return ResponseEntity.badRequest().build();
         }
-        EnqueueResult result = queueService.enqueue(req.toPayload(), "WEBHOOK", req.ndrId());
-        log.info("[WEBHOOK] Enqueued awb={} ndrId={} eventId={} attempt={} reason={} queued={} status={}",
-                req.awb(), req.ndrId(), req.eventId(), req.attemptNo(), req.reasonCode(), result.queued(), result.status());
-        return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
+        return enqueuePayload(req.toPayload(), req.ndrId());
     }
 
     public ResponseEntity<EnqueueResult> onNdrCreated(NdrWebhookPayload payload) {
+        return enqueuePayload(payload, null);
+    }
+
+    private ResponseEntity<EnqueueResult> enqueuePayload(NdrWebhookPayload payload, String ndrId) {
         if (payload == null || payload.awb() == null || payload.awb().isBlank()) {
             log.warn("[WEBHOOK] Rejected webhook payload with missing AWB");
             return ResponseEntity.badRequest().build();
         }
-        EnqueueResult result = queueService.enqueue(payload, "WEBHOOK", null);
-        log.info("[WEBHOOK] Enqueued awb={} eventId={} attempt={} reason={} queued={} status={}",
-                payload.awb(), payload.eventId(), payload.attemptNo(), payload.reasonCode(), result.queued(), result.status());
+        EnqueueResult result = queueService.enqueue(payload, "WEBHOOK", ndrId);
+        log.info("[WEBHOOK] Enqueued awb={} ndrId={} eventId={} attempt={} reason={} queued={} status={}",
+                payload.awb(), ndrId, payload.eventId(), payload.attemptNo(), payload.reasonCode(), result.queued(), result.status());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(result);
     }
 
@@ -153,141 +150,20 @@ public class WebhookController {
         }
     }
 
-    private NdrWebhookRequest parseFlexibleRequest(byte[] rawBody) throws Exception {
-        JsonNode root = objectMapper.readTree(rawBody);
-        if (root == null || !root.isObject()) {
-            throw new IllegalArgumentException("Webhook body must be a JSON object");
-        }
-
-        List<JsonNode> scopes = new ArrayList<>();
-        scopes.add(root);
-        JsonNode data = root.get("data");
-        if (data != null && data.isObject()) {
-            scopes.add(data);
-            collectSubScopes(scopes, data);
-        }
-        collectSubScopes(scopes, root);
-
-        String eventId = firstText(scopes, "event_id", "eventId");
-        String ndrId = firstText(scopes, "ndr_id", "ndrId");
-        if (ndrId == null) {
-            ndrId = firstText(scopes, "id");
-        }
-        String awb = firstText(scopes, "awb");
-        String brandCode = firstText(scopes, "brand_code", "brandCode");
-        String brandName = firstText(scopes, "brand_name", "brandName");
-        String customerName = firstText(scopes, "customer_name", "customerName", "name");
-        String customerPhone = firstText(scopes, "customer_phone", "customerPhone", "phone");
-        String preferredLanguage = firstText(scopes, "preferred_language", "preferredLanguage", "language");
-        String paymentMode = firstText(scopes, "payment_mode", "paymentMode");
-        BigDecimal codAmount = firstDecimal(scopes, "cod_amount", "codAmount");
-        Integer attemptNo = firstInt(scopes, "attempt_no", "attemptNo");
-        String reasonCode = firstText(scopes, "reason_code", "reasonCode");
-        String courierRemark = firstText(scopes, "courier_remark", "courierRemark", "remark");
-        String pincode = firstText(scopes, "pincode", "postal_code", "postalCode");
-        String city = firstText(scopes, "city");
-        String state = firstText(scopes, "state");
-
-        return new NdrWebhookRequest(
-                eventId, ndrId, awb, brandCode, brandName, customerName, customerPhone,
-                preferredLanguage, paymentMode, codAmount, attemptNo, reasonCode,
-                courierRemark, pincode, city, state
-        );
-    }
-
-    private static void collectSubScopes(List<JsonNode> scopes, JsonNode container) {
-        JsonNode shipment = container.get("shipment");
-        JsonNode customer = container.get("customer");
-        addIfObject(scopes, shipment);
-        addIfObject(scopes, customer);
-        addIfObject(scopes, container.get("address"));
-        if (shipment != null && shipment.isObject()) {
-            addIfObject(scopes, shipment.get("customer"));
-            addIfObject(scopes, shipment.get("address"));
-        }
-        if (customer != null && customer.isObject()) {
-            addIfObject(scopes, customer.get("address"));
-        }
-    }
-
-    private static void addIfObject(List<JsonNode> scopes, JsonNode node) {
-        if (node != null && node.isObject()) {
-            scopes.add(node);
-        }
-    }
-
-    private static String firstText(List<JsonNode> scopes, String... keys) {
-        for (JsonNode scope : scopes) {
-            for (String key : keys) {
-                JsonNode val = scope.get(key);
-                if (val != null && !val.isNull() && val.isValueNode()) {
-                    String text = val.asText();
-                    if (text != null && !text.isBlank()) {
-                        return text.trim();
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    private static BigDecimal firstDecimal(List<JsonNode> scopes, String... keys) {
-        for (JsonNode scope : scopes) {
-            for (String key : keys) {
-                JsonNode val = scope.get(key);
-                if (val != null && !val.isNull()) {
-                    if (val.isNumber()) {
-                        return val.decimalValue();
-                    }
-                    if (val.isTextual() && !val.asText().isBlank()) {
-                        try {
-                            return new BigDecimal(val.asText().trim());
-                        } catch (NumberFormatException ignored) {
-                            // continue searching
-                        }
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    private static Integer firstInt(List<JsonNode> scopes, String... keys) {
-        for (JsonNode scope : scopes) {
-            for (String key : keys) {
-                JsonNode val = scope.get(key);
-                if (val != null && !val.isNull()) {
-                    if (val.isIntegralNumber()) {
-                        return val.intValue();
-                    }
-                    if (val.isTextual() && !val.asText().isBlank()) {
-                        try {
-                            return Integer.parseInt(val.asText().trim());
-                        } catch (NumberFormatException ignored) {
-                            // continue searching
-                        }
-                    }
-                }
-            }
-        }
-        return null;
-    }
-
-    @JsonIgnoreProperties(ignoreUnknown = true)
     public record NdrWebhookRequest(
-            @JsonAlias({"event_id", "eventId"}) String eventId,
-            @JsonAlias({"ndr_id", "ndrId"}) String ndrId,
+            String eventId,
+            String ndrId,
             String awb,
-            @JsonAlias({"brand_code", "brandCode"}) String brandCode,
-            @JsonAlias({"brand_name", "brandName"}) String brandName,
-            @JsonAlias({"customer_name", "customerName"}) String customerName,
-            @JsonAlias({"customer_phone", "customerPhone"}) String customerPhone,
-            @JsonAlias({"preferred_language", "preferredLanguage"}) String preferredLanguage,
-            @JsonAlias({"payment_mode", "paymentMode"}) String paymentMode,
-            @JsonAlias({"cod_amount", "codAmount"}) BigDecimal codAmount,
-            @JsonAlias({"attempt_no", "attemptNo"}) Integer attemptNo,
-            @JsonAlias({"reason_code", "reasonCode"}) String reasonCode,
-            @JsonAlias({"courier_remark", "courierRemark"}) String courierRemark,
+            String brandCode,
+            String brandName,
+            String customerName,
+            String customerPhone,
+            String preferredLanguage,
+            String paymentMode,
+            BigDecimal codAmount,
+            Integer attemptNo,
+            String reasonCode,
+            String courierRemark,
             String pincode,
             String city,
             String state

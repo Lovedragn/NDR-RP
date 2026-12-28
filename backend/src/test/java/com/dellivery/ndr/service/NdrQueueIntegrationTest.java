@@ -174,7 +174,7 @@ class NdrQueueIntegrationTest {
         );
         webhookController.onNdrCreated(payload);
 
-        ResponseEntity<?> pauseResp = opsQueueController.togglePause(authHeader, Map.of("paused", true));
+        ResponseEntity<?> pauseResp = opsQueueController.togglePause(Map.of("paused", true));
         assertEquals(200, pauseResp.getStatusCode().value());
         assertTrue(queueService.isPaused());
 
@@ -182,7 +182,7 @@ class NdrQueueIntegrationTest {
         assertFalse(queueService.drainOne());
         verify(ingestionService, times(0)).ingestNdrCreated(any());
 
-        ResponseEntity<?> snapResp = opsQueueController.getQueueSnapshot(authHeader);
+        ResponseEntity<?> snapResp = opsQueueController.getQueueSnapshot();
         assertEquals(200, snapResp.getStatusCode().value());
         QueueSnapshot snap = (QueueSnapshot) snapResp.getBody();
         assertTrue(snap.paused());
@@ -191,7 +191,7 @@ class NdrQueueIntegrationTest {
         assertEquals(1, snap.activeItems().size());
 
         // Resume and drain
-        opsQueueController.togglePause(authHeader, Map.of("paused", false));
+        opsQueueController.togglePause(Map.of("paused", false));
         assertTrue(queueService.drainOne());
         verify(ingestionService, times(1)).ingestNdrCreated(any());
 
@@ -232,14 +232,14 @@ class NdrQueueIntegrationTest {
                 }
                 """);
 
-        ResponseEntity<?> firstSync = opsQueueController.manualSync(authHeader);
+        ResponseEntity<?> firstSync = opsQueueController.manualSync();
         assertEquals(200, firstSync.getStatusCode().value());
         SyncResult res1 = (SyncResult) firstSync.getBody();
         assertEquals(2, res1.fetched());
         assertEquals(2, res1.enqueued());
         assertEquals(0, res1.duplicates());
 
-        ResponseEntity<?> secondSync = opsQueueController.manualSync(authHeader);
+        ResponseEntity<?> secondSync = opsQueueController.manualSync();
         assertEquals(200, secondSync.getStatusCode().value());
         SyncResult res2 = (SyncResult) secondSync.getBody();
         assertEquals(2, res2.fetched());
@@ -344,7 +344,7 @@ class NdrQueueIntegrationTest {
                 )
         );
 
-        ResponseEntity<?> resp = opsQueueController.manualSync(authHeader);
+        ResponseEntity<?> resp = opsQueueController.manualSync();
         assertEquals(503, resp.getStatusCode().value());
         Map<String, Object> body = (Map<String, Object>) resp.getBody();
         assertNotNull(body);
@@ -367,7 +367,7 @@ class NdrQueueIntegrationTest {
                 {"items":[{"ndr_id":"cap-51","awb":"AWB-CAP-51","attempt_no":1,"reason_code":"CUSTOMER_UNAVAILABLE"}],"next_page":null}
                 """);
 
-        ResponseEntity<?> resp = opsQueueController.manualSync(authHeader);
+        ResponseEntity<?> resp = opsQueueController.manualSync();
         assertEquals(200, resp.getStatusCode().value());
         SyncResult res = (SyncResult) resp.getBody();
         assertEquals(50, res.enqueued());

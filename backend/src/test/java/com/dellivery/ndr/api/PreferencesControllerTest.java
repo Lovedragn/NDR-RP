@@ -1,6 +1,5 @@
 package com.dellivery.ndr.api;
 
-import com.dellivery.ndr.auth.AdminAuthService;
 import com.dellivery.ndr.domain.entity.UserPreference;
 import com.dellivery.ndr.repository.UserPreferenceRepository;
 import org.junit.jupiter.api.Test;
@@ -19,13 +18,11 @@ class PreferencesControllerTest {
 
     @Test
     void returnsDefaultsWhenNoPreferenceSaved() {
-        AdminAuthService auth = mock(AdminAuthService.class);
         UserPreferenceRepository repo = mock(UserPreferenceRepository.class);
-        when(auth.extractEmail("Bearer ok")).thenReturn(Optional.of("admin@dellivery.demo"));
         when(repo.findById("admin@dellivery.demo")).thenReturn(Optional.empty());
 
-        PreferencesController controller = new PreferencesController(auth, repo);
-        ResponseEntity<?> resp = controller.getPreferences("Bearer ok");
+        PreferencesController controller = new PreferencesController(repo);
+        ResponseEntity<?> resp = controller.getPreferences("admin@dellivery.demo");
         assertEquals(200, resp.getStatusCode().value());
 
         PreferencesController.PreferenceResponse body =
@@ -37,14 +34,12 @@ class PreferencesControllerTest {
 
     @Test
     void savesAndValidatesCountryCurrencyAndInspectorToggle() {
-        AdminAuthService auth = mock(AdminAuthService.class);
         UserPreferenceRepository repo = mock(UserPreferenceRepository.class);
-        when(auth.extractEmail("Bearer ok")).thenReturn(Optional.of("admin@dellivery.demo"));
         when(repo.findById("admin@dellivery.demo")).thenReturn(Optional.empty());
         when(repo.save(any(UserPreference.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        PreferencesController controller = new PreferencesController(auth, repo);
-        ResponseEntity<?> resp = controller.updatePreferences("Bearer ok",
+        PreferencesController controller = new PreferencesController(repo);
+        ResponseEntity<?> resp = controller.updatePreferences("admin@dellivery.demo",
                 new PreferencesController.PreferenceRequest("us", "usd", false));
         assertEquals(200, resp.getStatusCode().value());
 
@@ -54,20 +49,8 @@ class PreferencesControllerTest {
         assertEquals("USD", body.currency());
         assertFalse(body.showRoutingInspector());
 
-        ResponseEntity<?> bad = controller.updatePreferences("Bearer ok",
+        ResponseEntity<?> bad = controller.updatePreferences("admin@dellivery.demo",
                 new PreferencesController.PreferenceRequest("ZZ", null, null));
         assertEquals(400, bad.getStatusCode().value());
-    }
-
-    @Test
-    void rejectsUnauthenticatedRequests() {
-        AdminAuthService auth = mock(AdminAuthService.class);
-        UserPreferenceRepository repo = mock(UserPreferenceRepository.class);
-        when(auth.extractEmail(any())).thenReturn(Optional.empty());
-
-        PreferencesController controller = new PreferencesController(auth, repo);
-        assertEquals(401, controller.getPreferences("Bearer bad").getStatusCode().value());
-        assertEquals(401, controller.updatePreferences("Bearer bad",
-                new PreferencesController.PreferenceRequest("IN", "INR", true)).getStatusCode().value());
     }
 }

@@ -68,6 +68,7 @@ class InboundTurnOrchestratorTest {
     @Autowired private ShipmentEventRepository eventRepo;
     @Autowired private RescueOutcomeRepository outcomeRepo;
     @Autowired private AiUsageLogRepository aiUsageRepo;
+    @Autowired private ConversationLedger ledger;
     @Autowired private DeliveryPolicyValidator policyValidator;
     @Autowired private StopDetectionService stopDetector;
     @Autowired private PiiProtectionService pii;
@@ -341,9 +342,9 @@ class InboundTurnOrchestratorTest {
 
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                shipmentRepo, conversationRepo, ledger,
                 stopDetector, pii, policyValidator, templates,
-                mockedDecision, conversationService, tmsClient, redis, objectMapper, defaultProps
+                mockedDecision, conversationService, tmsClient, objectMapper, defaultProps
         );
 
         String awb80 = uniqueAwb();
@@ -376,9 +377,9 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                shipmentRepo, conversationRepo, ledger,
                 stopDetector, pii, policyValidator, templates,
-                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
+                mockedDecision, mockedGen, tmsClient, objectMapper, customProps
         );
 
         String awb = uniqueAwb();
@@ -414,9 +415,9 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                shipmentRepo, conversationRepo, ledger,
                 stopDetector, pii, policyValidator, templates,
-                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
+                mockedDecision, mockedGen, tmsClient, objectMapper, customProps
         );
 
         String awb = uniqueAwb();
@@ -438,9 +439,9 @@ class InboundTurnOrchestratorTest {
 
         GeminiDecisionService realDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                shipmentRepo, conversationRepo, ledger,
                 stopDetector, pii, policyValidator, templates,
-                realDecision, conversationService, tmsClient, redis, objectMapper, customProps
+                realDecision, conversationService, tmsClient, objectMapper, customProps
         );
 
         // Case 1: Immediate payment URL returned in POST response
@@ -498,9 +499,9 @@ class InboundTurnOrchestratorTest {
     void staysLockedToPreferredLanguageWithoutRegexDetectionAndSwitchesOnlyWhenModelRequests() {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                shipmentRepo, conversationRepo, ledger,
                 stopDetector, pii, policyValidator, templates,
-                mockedDecision, conversationService, tmsClient, redis, objectMapper, props
+                mockedDecision, conversationService, tmsClient, objectMapper, props
         );
 
         String awb = uniqueAwb();
@@ -561,9 +562,9 @@ class InboundTurnOrchestratorTest {
             DeliveryPolicyValidator validator
     ) {
         return new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, messageRepo, eventRepo, outcomeRepo, aiUsageRepo,
+                shipmentRepo, conversationRepo, ledger,
                 stopDetector, pii, validator, templates,
-                mockedDecision, mockedGen, tmsClient, redis, objectMapper, customProps
+                mockedDecision, mockedGen, tmsClient, objectMapper, customProps
         );
     }
 

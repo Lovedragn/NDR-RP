@@ -345,7 +345,7 @@ public class TmsClient {
         }
     }
 
-    private static String sha256(String input) {
+    public static String sha256(String input) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(md.digest(input.getBytes(StandardCharsets.UTF_8)));

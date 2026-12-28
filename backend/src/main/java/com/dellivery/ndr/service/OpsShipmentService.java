@@ -1,0 +1,317 @@
+package com.dellivery.ndr.service;
+
+import com.dellivery.ndr.ai.AiCostLedgerService;
+import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.LanguageSupport;
+import com.dellivery.ndr.domain.entity.AiUsageLog;
+import com.dellivery.ndr.domain.entity.Conversation;
+import com.dellivery.ndr.domain.entity.Message;
+import com.dellivery.ndr.domain.entity.Shipment;
+import com.dellivery.ndr.domain.entity.ShipmentEvent;
+import com.dellivery.ndr.repository.AiUsageLogRepository;
+import com.dellivery.ndr.repository.BrandConfigRepository;
+import com.dellivery.ndr.repository.ConversationRepository;
+import com.dellivery.ndr.repository.MessageRepository;
+import com.dellivery.ndr.repository.ShipmentEventRepository;
+import com.dellivery.ndr.repository.ShipmentRepository;
+import com.dellivery.ndr.safety.PiiProtectionService;
+import jakarta.persistence.criteria.Predicate;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+
+@Service
+public class OpsShipmentService {
+
+    private static final Map<String, String> SORT_FIELDS = Map.ofEntries(
+            Map.entry("updatedAt", "updatedAt"),
+            Map.entry("createdAt", "createdAt"),
+            Map.entry("awb", "awb"),
+            Map.entry("brandName", "brandName"),
+            Map.entry("brand", "brandName"),
+            Map.entry("reasonCode", "reasonCode"),
+            Map.entry("reason", "reasonCode"),
+            Map.entry("preferredLanguage", "preferredLanguage"),
+            Map.entry("language", "preferredLanguage"),
+            Map.entry("attemptNo", "attemptNo"),
+            Map.entry("status", "status")
+    );
+
+    private final ShipmentRepository shipmentRepo;
+    private final ConversationRepository conversationRepo;
+    private final MessageRepository messageRepo;
+    private final ShipmentEventRepository eventRepo;
+    private final AiUsageLogRepository aiUsageRepo;
+    private final BrandConfigRepository brandRepo;
+    private final AiCostLedgerService costLedger;
+    private final PiiProtectionService pii;
+    private final ConversationLedger ledger;
+
+    public OpsShipmentService(
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            MessageRepository messageRepo,
+            ShipmentEventRepository eventRepo,
+            AiUsageLogRepository aiUsageRepo,
+            BrandConfigRepository brandRepo,
+            AiCostLedgerService costLedger,
+            PiiProtectionService pii,
+            ConversationLedger ledger
+    ) {
+        this.shipmentRepo = shipmentRepo;
+        this.conversationRepo = conversationRepo;
+        this.messageRepo = messageRepo;
+        this.eventRepo = eventRepo;
+        this.aiUsageRepo = aiUsageRepo;
+        this.brandRepo = brandRepo;
+        this.costLedger = costLedger;
+        this.pii = pii;
+        this.ledger = ledger;
+    }
+
+    public Map<String, Object> getFilterOptions() {
+        Set<String> brands = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        shipmentRepo.findDistinctBrandNames().forEach(b -> {
+            if (!blank(b)) brands.add(b.trim());
+        });
+        brandRepo.findAll().forEach(bc -> {
+            if (bc.getBrandName() != null && !bc.getBrandName().isBlank() && !"DEFAULT".equalsIgnoreCase(bc.getBrandCode())) {
+                brands.add(bc.getBrandName().trim());
+            }
+        });
+
+        List<String> reasons = shipmentRepo.findDistinctReasonCodes().stream()
+                .filter(r -> !blank(r))
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+
+        List<String> statuses = shipmentRepo.findDistinctStatuses().stream()
+                .filter(st -> !blank(st))
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+
+        Map<String, LanguageSupport.LanguageOption> languagesMap = new LinkedHashMap<>();
+        shipmentRepo.findDistinctPreferredLanguages().stream()
+                .map(LanguageSupport::normalize)
+                .distinct()
+                .sorted()
+                .forEach(code -> languagesMap.put(code, LanguageSupport.toOption(code)));
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("brands", new ArrayList<>(brands));
+        body.put("reasons", reasons);
+        body.put("statuses", statuses);
+        body.put("languages", new ArrayList<>(languagesMap.values()));
+        return body;
+    }
+
+    public List<Shipment> listShipments(ShipmentFilter filter) {
+        Specification<Shipment> spec = (root, query, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (!blank(filter.q())) {
+                String pattern = "%" + filter.q().trim().toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("awb")), pattern),
+                        cb.like(cb.lower(root.get("brandName")), pattern),
+                        cb.like(cb.lower(root.get("reasonCode")), pattern),
+                        cb.like(cb.lower(root.get("status")), pattern),
+                        cb.like(cb.lower(cb.coalesce(root.get("customerPhoneMasked"), "")), pattern)
+                ));
+            }
+            if (!blank(filter.brand())) {
+                String b = filter.brand().trim().toLowerCase(Locale.ROOT);
+                predicates.add(cb.or(
+                        cb.equal(cb.lower(root.get("brandCode")), b),
+                        cb.like(cb.lower(root.get("brandName")), "%" + b + "%")
+                ));
+            }
+            if (!blank(filter.reason())) {
+                predicates.add(cb.equal(cb.lower(root.get("reasonCode")), filter.reason().trim().toLowerCase(Locale.ROOT)));
+            }
+            if (!blank(filter.status())) {
+                predicates.add(cb.equal(cb.lower(root.get("status")), filter.status().trim().toLowerCase(Locale.ROOT)));
+            }
+            if (!blank(filter.language())) {
+                String normalizedLang = LanguageSupport.normalize(filter.language());
+                predicates.add(cb.equal(cb.lower(root.get("preferredLanguage")), normalizedLang));
+            }
+            if (!blank(filter.date())) {
+                try {
+                    LocalDate localDate = LocalDate.parse(filter.date().trim());
+                    Instant start = localDate.atStartOfDay(ZoneOffset.UTC).toInstant();
+                    Instant end = localDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant();
+                    predicates.add(cb.greaterThanOrEqualTo(root.get("createdAt"), start));
+                    predicates.add(cb.lessThan(root.get("createdAt"), end));
+                } catch (Exception ignored) {
+                    // ignore malformed date filter
+                }
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+
+        String sortColumn = SORT_FIELDS.getOrDefault(filter.sortBy() == null ? "updatedAt" : filter.sortBy().trim(), "updatedAt");
+        Sort.Direction direction = "asc".equalsIgnoreCase(filter.sortDir()) ? Sort.Direction.ASC : Sort.Direction.DESC;
+        return shipmentRepo.findAll(spec, Sort.by(direction, sortColumn));
+    }
+
+    public Optional<Map<String, Object>> getShipmentDetail(String awb) {
+        Shipment shipment = shipmentRepo.findByAwb(awb).orElse(null);
+        if (shipment == null) {
+            return Optional.empty();
+        }
+        List<MaskedConversation> convs = conversationRepo.findByAwbOrderByCreatedAtDesc(awb).stream()
+                .map(OpsShipmentService::toMaskedConversation)
+                .toList();
+        MaskedConversation latest = convs.isEmpty() ? null : convs.get(0);
+        List<Message> messages = latest == null ? List.of() : messageRepo.findByConversationIdOrderByCreatedAtAsc(latest.id());
+        List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awb);
+        List<AiUsageLog> usage = aiUsageRepo.findByAwbOrderByCreatedAtAsc(awb);
+        BigDecimal totalUsd = usage.stream().map(AiUsageLog::getCostUsd).reduce(BigDecimal.ZERO, BigDecimal::add);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("shipment", shipment);
+        body.put("conversations", convs);
+        body.put("activeConversation", latest);
+        body.put("messages", messages);
+        body.put("events", events);
+        body.put("aiUsage", usage);
+        body.put("totalAiCostUsd", totalUsd);
+        body.put("totalAiCostInr", costLedger.toInr(totalUsd));
+        return Optional.of(body);
+    }
+
+    public Optional<Conversation> findConversation(Long conversationId) {
+        return conversationRepo.findById(conversationId);
+    }
+
+    public Optional<Conversation> setHumanTakeover(Long conversationId, boolean enabled) {
+        Conversation conv = conversationRepo.findById(conversationId).orElse(null);
+        if (conv == null) {
+            return Optional.empty();
+        }
+        conv.setHumanTakeover(enabled);
+        conv.setUpdatedAt(Instant.now());
+        conversationRepo.save(conv);
+
+        ledger.recordEvent(conv.getShipmentId(), conv.getId(), conv.getAwb(),
+                enabled ? "HUMAN_TAKEOVER_ON" : "HUMAN_TAKEOVER_OFF",
+                "OPERATOR",
+                enabled ? "Human operator paused automated replies." : "Human operator resumed automated replies.");
+        return Optional.of(conv);
+    }
+
+    public ManualReplyResult sendManualReply(Long conversationId, String rawText) {
+        Conversation conv = conversationRepo.findById(conversationId).orElse(null);
+        if (conv == null) {
+            return new ManualReplyResult.NotFound();
+        }
+        Shipment shipment = shipmentRepo.findById(conv.getShipmentId()).orElse(null);
+        if (shipment == null) {
+            return new ManualReplyResult.NotFound();
+        }
+        if (shipment.isOptedOut() || conv.getStatus() == ConversationStatus.OPTED_OUT) {
+            return new ManualReplyResult.OptedOut("Cannot send message: customer has permanently opted out.");
+        }
+        String text = rawText == null ? "" : rawText.trim();
+        if (text.isEmpty()) {
+            return new ManualReplyResult.Invalid("Message text required");
+        }
+
+        Message msg = ledger.appendMessage(
+                conv, "OUTBOUND", "OPERATOR", "TEXT",
+                pii.redactForAiAndLogs(text), null, null, null);
+
+        conv.setLastOutboundAt(Instant.now());
+        conv.setUpdatedAt(Instant.now());
+        conversationRepo.save(conv);
+        return new ManualReplyResult.Sent(msg);
+    }
+
+    static MaskedConversation toMaskedConversation(Conversation src) {
+        String payload = src.getPendingActionPayload();
+        if ("ADDRESS_UPDATE".equals(src.getPendingAction()) && payload != null && !payload.isBlank()) {
+            payload = payload
+                    .replaceAll("\"line1\"\\s*:\\s*\"[^\"]*\"", "\"line1\":\"[REDACTED_ADDRESS]\"")
+                    .replaceAll("\"landmark\"\\s*:\\s*\"[^\"]*\"", "\"landmark\":\"[REDACTED_ADDRESS]\"");
+        }
+        return new MaskedConversation(
+                src.getId(),
+                src.getShipmentId(),
+                src.getAwb(),
+                src.getAttemptNo(),
+                src.getStatus(),
+                src.getLanguage(),
+                src.isHumanTakeover(),
+                src.isSlaReminderSent(),
+                src.getSlaReminderSentAt(),
+                src.getLastCustomerMessageAt(),
+                src.getLastOutboundAt(),
+                src.getPendingAction(),
+                payload,
+                src.getLastAiClassification(),
+                src.getLastAiConfidence(),
+                src.getEscalationReason(),
+                src.getResolvedAt(),
+                src.getCreatedAt(),
+                src.getUpdatedAt()
+        );
+    }
+
+    private static boolean blank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    public record ShipmentFilter(
+            String q,
+            String brand,
+            String reason,
+            String status,
+            String language,
+            String date,
+            String sortBy,
+            String sortDir
+    ) {}
+
+    public record MaskedConversation(
+            Long id,
+            Long shipmentId,
+            String awb,
+            int attemptNo,
+            ConversationStatus status,
+            String language,
+            boolean humanTakeover,
+            boolean slaReminderSent,
+            Instant slaReminderSentAt,
+            Instant lastCustomerMessageAt,
+            Instant lastOutboundAt,
+            String pendingAction,
+            String pendingActionPayload,
+            String lastAiClassification,
+            BigDecimal lastAiConfidence,
+            String escalationReason,
+            Instant resolvedAt,
+            Instant createdAt,
+            Instant updatedAt
+    ) {}
+
+    public sealed interface ManualReplyResult {
+        record Sent(Message message) implements ManualReplyResult {}
+        record NotFound() implements ManualReplyResult {}
+        record OptedOut(String error) implements ManualReplyResult {}
+        record Invalid(String error) implements ManualReplyResult {}
+    }
+}

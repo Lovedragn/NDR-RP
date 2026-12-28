@@ -4,26 +4,18 @@ import com.dellivery.ndr.ai.DecisionModels.DecisionResult;
 import com.dellivery.ndr.ai.DecisionModels.Intent;
 import com.dellivery.ndr.ai.GeminiConversationService;
 import com.dellivery.ndr.ai.GeminiDecisionService;
-import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
 import com.dellivery.ndr.domain.PendingAction;
-import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.domain.entity.Conversation;
-import com.dellivery.ndr.domain.entity.Message;
-import com.dellivery.ndr.domain.entity.RescueOutcome;
 import com.dellivery.ndr.domain.entity.Shipment;
-import com.dellivery.ndr.domain.entity.ShipmentEvent;
-import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
-import com.dellivery.ndr.repository.MessageRepository;
-import com.dellivery.ndr.repository.RescueOutcomeRepository;
-import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.DeliveryPolicyValidator;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.safety.StopDetectionService;
 import com.dellivery.ndr.safety.TemplateCatalogService;
+import com.dellivery.ndr.safety.TurnEntityExtractor;
 import com.dellivery.ndr.tms.TmsClient;
 import com.dellivery.ndr.tms.TmsModels.AddressUpdateRequest;
 import com.dellivery.ndr.tms.TmsModels.OptOutRequest;
@@ -39,15 +31,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
-import java.time.DayOfWeek;
-import java.time.Duration;
 import java.time.Instant;
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Primary inbound turn orchestrator enforcing the exact safety routing precedence:
@@ -66,27 +53,9 @@ public class InboundTurnOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(InboundTurnOrchestrator.class);
 
-    private static final Pattern ISO_DATE = Pattern.compile("(20\\d{2}-\\d{2}-\\d{2})");
-    private static final Pattern PINCODE_INLINE = Pattern.compile("(?<!\\d)([1-9]\\d{5})(?!\\d)");
-    private static final Pattern PINCODE_ONLY = Pattern.compile("^\\s*([1-9]\\d{5})\\s*$");
-    private static final Pattern DAY_AFTER_TOMORROW_WORD = Pattern.compile(
-            "\\b(day\\s*after\\s*tomor+o+w?|parso|parsoon)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern TOMORROW_WORD = Pattern.compile("\\b(tomor+o+w?|kal)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern TODAY_WORD = Pattern.compile("\\b(today|aaj)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern NIGHT_WORD = Pattern.compile("\\b(night|noght|nite|raat)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern WEEKDAY_WORD = Pattern.compile(
-            "\\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern TIME_12H = Pattern.compile(
-            "\\b(1[0-2]|0?[1-9])(?::([0-5]\\d))?\\s*(am|pm)\\b", Pattern.CASE_INSENSITIVE);
-    private static final Pattern TIME_24H = Pattern.compile(
-            "\\b([01]?\\d|2[0-3]):([0-5]\\d)\\b");
-
     private final ShipmentRepository shipmentRepo;
     private final ConversationRepository conversationRepo;
-    private final MessageRepository messageRepo;
-    private final ShipmentEventRepository eventRepo;
-    private final RescueOutcomeRepository outcomeRepo;
-    private final AiUsageLogRepository aiUsageRepo;
+    private final ConversationLedger ledger;
     private final StopDetectionService stopDetector;
     private final PiiProtectionService pii;
     private final DeliveryPolicyValidator policyValidator;
@@ -94,17 +63,13 @@ public class InboundTurnOrchestrator {
     private final GeminiDecisionService decisionService;
     private final GeminiConversationService conversationService;
     private final TmsClient tmsClient;
-    private final RedisScratchpadService redis;
     private final ObjectMapper objectMapper;
     private final AppProperties props;
 
     public InboundTurnOrchestrator(
             ShipmentRepository shipmentRepo,
             ConversationRepository conversationRepo,
-            MessageRepository messageRepo,
-            ShipmentEventRepository eventRepo,
-            RescueOutcomeRepository outcomeRepo,
-            AiUsageLogRepository aiUsageRepo,
+            ConversationLedger ledger,
             StopDetectionService stopDetector,
             PiiProtectionService pii,
             DeliveryPolicyValidator policyValidator,
@@ -112,16 +77,12 @@ public class InboundTurnOrchestrator {
             GeminiDecisionService decisionService,
             GeminiConversationService conversationService,
             TmsClient tmsClient,
-            RedisScratchpadService redis,
             ObjectMapper objectMapper,
             AppProperties props
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
-        this.messageRepo = messageRepo;
-        this.eventRepo = eventRepo;
-        this.outcomeRepo = outcomeRepo;
-        this.aiUsageRepo = aiUsageRepo;
+        this.ledger = ledger;
         this.stopDetector = stopDetector;
         this.pii = pii;
         this.policyValidator = policyValidator;
@@ -129,7 +90,6 @@ public class InboundTurnOrchestrator {
         this.decisionService = decisionService;
         this.conversationService = conversationService;
         this.tmsClient = tmsClient;
-        this.redis = redis;
         this.objectMapper = objectMapper;
         this.props = props;
     }
@@ -359,18 +319,14 @@ public class InboundTurnOrchestrator {
 
         // Free-text address update intent -> if a 6-digit pincode is present, check serviceability and confirm immediately
         if (decision.intent() == Intent.ADDRESS_UPDATE) {
-            String inlinePincode = extractInlinePincode(rawText);
+            String inlinePincode = TurnEntityExtractor.extractInlinePincode(rawText);
             if (inlinePincode != null) {
-                return handlePincodeOnlySubmission(shipment, conv, inlinePincode, replyLang, aiCalls);
+                return verifyAndStageAddressUpdate(shipment, conv, "", "", null, inlinePincode, replyLang, aiCalls, false);
             }
             conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
-            String prompt = switch (replyLang) {
-                case "hi" -> "धन्यवाद! पता अपडेट करने के लिए कृपया 'Update Address' फॉर्म में घर/फ्लैट नंबर, लैंडमार्क, शहर और 6-अंकों का पिनकोड भरें ताकि हम पहले सेवा उपलब्धता जांच सकें।";
-                case "ta" -> "நன்றி! முகவரியை புதுப்பிக்க 'Update Address' படிவத்தில் வீடு/பிளாட் எண், அடையாளம், நகரம் மற்றும் 6 இலக்க பின்கோடை உள்ளிடவும்; முதலில் சேவையைச் சரிபார்ப்போம்.";
-                default -> "Thank you! To update your address safely, please submit your house/flat number, landmark, city, and 6-digit pincode using the Update Address form so we can check pincode serviceability first.";
-            };
+            String prompt = templates.addressDetailsPrompt(replyLang);
             saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_ADDRESS_DETAILS_PROMPT",
                     props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
@@ -379,8 +335,8 @@ public class InboundTurnOrchestrator {
 
         // Reattempt intent -> validate IST date (today..+3d, no Sunday) and slot before asking confirmation
         if (decision.intent() == Intent.REATTEMPT) {
-            String date = extractDate(rawText);
-            String slot = extractSlot(rawText);
+            String date = TurnEntityExtractor.extractDate(rawText, policyValidator.todayIst());
+            String slot = TurnEntityExtractor.extractSlot(rawText);
             if (date != null && slot != null) {
                 DeliveryPolicyValidator.ValidationResult vr = policyValidator.validateReattemptDateAndSlot(date, slot);
                 if (!vr.valid()) {
@@ -396,7 +352,7 @@ public class InboundTurnOrchestrator {
                 conv.setPendingActionPayload(writeJson(Map.of("reattempt_date", date, "slot", slot)));
                 conv.setUpdatedAt(Instant.now());
                 conversationRepo.save(conv);
-                String nightNote = NIGHT_WORD.matcher(rawText).find()
+                String nightNote = TurnEntityExtractor.mentionsNight(rawText)
                         ? "Note: night deliveries are not available (slots: morning, afternoon, evening). "
                         : "";
                 String prompt = nightNote + "Please confirm: reschedule shipment " + shipment.getAwb()
@@ -449,54 +405,30 @@ public class InboundTurnOrchestrator {
     }
 
     private TurnResponse handleAddressFormSubmission(Shipment shipment, Conversation conv, AddressForm form, String lang) {
-        DeliveryPolicyValidator.ValidationResult pinCheck = policyValidator.validatePincodeFormat(form.pincode());
-        if (!pinCheck.valid()) {
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", pinCheck.reason(), "TPL_INVALID_PINCODE", null, null);
-            return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
-                    pinCheck.reason(), "INVALID_PINCODE", 0, lang, false, null);
-        }
-
-        // Mandatory pincode serviceability check BEFORE any /address write!
-        PincodeServiceability serviceability = tmsClient.checkPincode(form.pincode().trim());
-        if (!serviceability.serviceable()) {
-            String warm = templates.unserviceablePincode(form.pincode().trim(), lang);
-            saveMessage(conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",
-                    "Address submitted for pincode " + form.pincode().trim() + " (street redacted)", null, null, null);
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", warm, "TPL_UNSERVICEABLE_PINCODE", null, null);
-            recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "PINCODE_UNSERVICEABLE", "POLICY_GATE",
-                    "Blocked /address write for unserviceable pincode " + form.pincode().trim());
-            conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
-            conv.setUpdatedAt(Instant.now());
-            conversationRepo.save(conv);
-            return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
-                    warm, "PINCODE_UNSERVICEABLE", 0, lang, false, null);
-        }
-
-        saveMessage(conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",
-                "Address form submitted [REDACTED_ADDRESS], pincode=" + form.pincode().trim(), null, null, null);
-        conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
-        conv.setPendingAction(PendingAction.ADDRESS_UPDATE.name());
-        conv.setPendingActionPayload(writeJson(Map.of(
-                "line1", form.line1(),
-                "landmark", form.landmark() == null ? "" : form.landmark(),
-                "city", form.city(),
-                "pincode", form.pincode().trim()
-        )));
-        conv.setUpdatedAt(Instant.now());
-        conversationRepo.save(conv);
-
-        String prompt = "Good news! Pincode " + form.pincode().trim()
-                + " is serviceable. Please reply YES to confirm updating delivery address for shipment "
-                + shipment.getAwb() + ".";
-        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_ADDRESS", null, null);
-        return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
-                prompt, "CONFIRM_ADDRESS", 0, lang, true, PendingAction.ADDRESS_UPDATE.name());
+        return verifyAndStageAddressUpdate(
+                shipment, conv,
+                form.line1(), form.landmark() == null ? "" : form.landmark(), form.city(),
+                form.pincode(), lang, 0, true);
     }
 
     private TurnResponse handlePincodeOnlySubmission(
             Shipment shipment, Conversation conv, String rawPincode, String lang, int aiCalls
     ) {
-        String pincode = rawPincode.trim();
+        return verifyAndStageAddressUpdate(shipment, conv, "", "", null, rawPincode, lang, aiCalls, false);
+    }
+
+    private TurnResponse verifyAndStageAddressUpdate(
+            Shipment shipment,
+            Conversation conv,
+            String line1,
+            String landmark,
+            String requestedCity,
+            String rawPincode,
+            String lang,
+            int aiCalls,
+            boolean fromForm
+    ) {
+        String pincode = rawPincode == null ? "" : rawPincode.trim();
         DeliveryPolicyValidator.ValidationResult pinCheck = policyValidator.validatePincodeFormat(pincode);
         if (!pinCheck.valid()) {
             saveMessage(conv, "OUTBOUND", "BOT", "TEXT", pinCheck.reason(), "TPL_INVALID_PINCODE", null, null);
@@ -508,6 +440,10 @@ public class InboundTurnOrchestrator {
         PincodeServiceability serviceability = tmsClient.checkPincode(pincode);
         if (!serviceability.serviceable()) {
             String warm = templates.unserviceablePincode(pincode, lang);
+            if (fromForm) {
+                saveMessage(conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",
+                        "Address submitted for pincode " + pincode + " (street redacted)", null, null, null);
+            }
             saveMessage(conv, "OUTBOUND", "BOT", "TEXT", warm, "TPL_UNSERVICEABLE_PINCODE", null, null);
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "PINCODE_UNSERVICEABLE", "POLICY_GATE",
                     "Blocked /address write for unserviceable pincode " + pincode);
@@ -518,31 +454,36 @@ public class InboundTurnOrchestrator {
                     warm, "PINCODE_UNSERVICEABLE", aiCalls, lang, false, null);
         }
 
-        String resolvedCity = (serviceability.city() != null && !serviceability.city().isBlank())
-                ? serviceability.city().trim()
-                : (shipment.getCity() == null ? "" : shipment.getCity());
+        String resolvedCity = (requestedCity != null && !requestedCity.isBlank())
+                ? requestedCity
+                : (serviceability.city() != null && !serviceability.city().isBlank()
+                    ? serviceability.city().trim()
+                    : (shipment.getCity() == null ? "" : shipment.getCity()));
 
+        if (fromForm) {
+            saveMessage(conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",
+                    "Address form submitted [REDACTED_ADDRESS], pincode=" + pincode, null, null, null);
+        }
         conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
         conv.setPendingAction(PendingAction.ADDRESS_UPDATE.name());
         conv.setPendingActionPayload(writeJson(Map.of(
-                "line1", "",
-                "landmark", "",
+                "line1", line1,
+                "landmark", landmark,
                 "city", resolvedCity,
                 "pincode", pincode
         )));
         conv.setUpdatedAt(Instant.now());
         conversationRepo.save(conv);
 
-        String cityLabel = resolvedCity.isBlank() ? "" : " (" + resolvedCity + ")";
-        String prompt = switch (lang) {
-            case "hi" -> "बढ़िया खबर! पिनकोड " + pincode + cityLabel + " पर डिलीवरी उपलब्ध है। शिपमेंट "
-                    + shipment.getAwb() + " का पिनकोड अपडेट करने की पुष्टि के लिए YES लिखें।";
-            case "ta" -> "நல்ல செய்தி! பின்கோடு " + pincode + cityLabel + " இல் டெலிவரி உள்ளது. பார்சல் "
-                    + shipment.getAwb() + " பின்கோடை புதுப்பிக்க YES என பதிலளிக்கவும்.";
-            default -> "Good news! Pincode " + pincode + cityLabel
-                    + " is serviceable. Please reply YES to confirm updating the pincode for shipment "
+        String prompt;
+        if (fromForm) {
+            prompt = "Good news! Pincode " + pincode
+                    + " is serviceable. Please reply YES to confirm updating delivery address for shipment "
                     + shipment.getAwb() + ".";
-        };
+        } else {
+            String cityLabel = resolvedCity.isBlank() ? "" : " (" + resolvedCity + ")";
+            prompt = templates.confirmPincodeUpdate(pincode, cityLabel, shipment.getAwb(), lang);
+        }
         saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_ADDRESS", null, null);
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                 prompt, "CONFIRM_ADDRESS", aiCalls, lang, true, PendingAction.ADDRESS_UPDATE.name());
@@ -552,20 +493,11 @@ public class InboundTurnOrchestrator {
         if ("ADDRESS_ISSUE".equalsIgnoreCase(shipment.getReasonCode())) {
             return true;
         }
-        return messageRepo.findTop12ByConversationIdOrderByCreatedAtDesc(conv.getId()).stream()
-                .anyMatch(m -> "TPL_ADDRESS_PINCODE".equals(m.getTemplateKey()));
+        return ledger.hasRecentTemplate(conv.getId(), "TPL_ADDRESS_PINCODE");
     }
 
     private static String extractBarePincode(String text) {
-        if (text == null) return null;
-        Matcher m = PINCODE_ONLY.matcher(text);
-        return m.matches() ? m.group(1) : null;
-    }
-
-    private static String extractInlinePincode(String text) {
-        if (text == null) return null;
-        Matcher m = PINCODE_INLINE.matcher(text);
-        return m.find() ? m.group(1) : null;
+        return TurnEntityExtractor.extractBarePincode(text);
     }
 
     private TurnResponse executeOptOut(Shipment shipment, Conversation conv, String sourceReason) {
@@ -691,137 +623,24 @@ public class InboundTurnOrchestrator {
     }
 
     private void saveOutcome(Shipment shipment, Conversation conv, String outcomeLabel, String actionTaken, String idempotencyKey) {
-        List<AiUsageLog> logs = aiUsageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId());
-        BigDecimal totalUsd = logs.stream()
-                .map(AiUsageLog::getCostUsd)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        RescueOutcome outcome = new RescueOutcome();
-        outcome.setShipmentId(shipment.getId());
-        outcome.setConversationId(conv.getId());
-        outcome.setAwb(shipment.getAwb());
-        outcome.setBrandCode(shipment.getBrandCode());
-        outcome.setReasonCode(shipment.getReasonCode());
-        outcome.setLanguage(conv.getLanguage());
-        outcome.setOutcome(outcomeLabel);
-        outcome.setActionTaken(actionTaken);
-        outcome.setIdempotencyKey(idempotencyKey);
-        outcome.setResolutionSeconds(Math.max(0L, Duration.between(conv.getCreatedAt(), Instant.now()).getSeconds()));
-        outcome.setTotalAiCostUsd(totalUsd);
-        outcome.setTotalAiCalls(logs.size());
-        outcomeRepo.save(outcome);
+        ledger.recordOutcome(shipment, conv, outcomeLabel, actionTaken, idempotencyKey);
     }
 
     private void saveMessage(Conversation conv, String dir, String sender, String contentType,
                              String bodyMasked, String tplKey, String model, BigDecimal conf) {
-        Message msg = new Message();
-        msg.setConversationId(conv.getId());
-        msg.setAwb(conv.getAwb());
-        msg.setDirection(dir);
-        msg.setSenderType(sender);
-        msg.setContentType(contentType);
-        msg.setBodyMasked(bodyMasked);
-        msg.setLanguage(conv.getLanguage());
-        msg.setTemplateKey(tplKey);
-        msg.setAiModel(model);
-        msg.setAiConfidence(conf);
-        msg.setCreatedAt(Instant.now());
-        messageRepo.save(msg);
-        redis.appendConversationTurn(conv.getAwb(), conv.getId(), sender, bodyMasked);
+        ledger.appendMessage(conv, dir, sender, contentType, bodyMasked, tplKey, model, conf);
     }
 
     private void recordEvent(Long shipmentId, Long convId, String awb, String type, String source, String summary) {
-        ShipmentEvent ev = new ShipmentEvent();
-        ev.setShipmentId(shipmentId);
-        ev.setConversationId(convId);
-        ev.setAwb(awb);
-        ev.setEventType(type);
-        ev.setEventSource(source);
-        ev.setSummary(summary);
-        ev.setCreatedAt(Instant.now());
-        eventRepo.save(ev);
+        ledger.recordEvent(shipmentId, convId, awb, type, source, summary);
     }
 
-    private String extractDate(String text) {
-        Matcher m = ISO_DATE.matcher(text);
-        if (m.find()) return m.group(1);
-        LocalDate today = policyValidator.todayIst();
-        if (DAY_AFTER_TOMORROW_WORD.matcher(text).find()) {
-            return today.plusDays(2).toString();
-        }
-        if (TOMORROW_WORD.matcher(text).find()) {
-            return today.plusDays(1).toString();
-        }
-        if (TODAY_WORD.matcher(text).find()) {
-            return today.toString();
-        }
-        Matcher weekdayMatcher = WEEKDAY_WORD.matcher(text);
-        if (weekdayMatcher.find()) {
-            DayOfWeek target = DayOfWeek.valueOf(weekdayMatcher.group(1).toUpperCase(Locale.ROOT));
-            int daysAhead = (target.getValue() - today.getDayOfWeek().getValue() + 7) % 7;
-            return today.plusDays(daysAhead).toString();
-        }
-        return null;
-    }
-
-    private static String extractSlot(String text) {
-        String lower = text.toLowerCase(Locale.ROOT);
-        if (lower.contains("morning") || lower.contains("subah")) return "morning";
-        if (lower.contains("afternoon") || lower.contains("dopahar")) return "afternoon";
-        if (lower.contains("evening") || lower.contains("shaam")) return "evening";
-
-        Matcher m12 = TIME_12H.matcher(lower);
-        if (m12.find()) {
-            int hour = Integer.parseInt(m12.group(1));
-            String meridiem = m12.group(3).toLowerCase(Locale.ROOT);
-            int hour24 = (hour % 12) + ("pm".equals(meridiem) ? 12 : 0);
-            return hourToSlot(hour24);
-        }
-
-        Matcher m24 = TIME_24H.matcher(lower);
-        if (m24.find()) {
-            int hour24 = Integer.parseInt(m24.group(1));
-            return hourToSlot(hour24);
-        }
-        return null;
-    }
-
-    private static String hourToSlot(int hour24) {
-        if (hour24 >= 6 && hour24 <= 11) return "morning";
-        if (hour24 >= 12 && hour24 <= 15) return "afternoon";
-        if (hour24 >= 16 && hour24 <= 21) return "evening";
-        return null;
-    }
-
-    private static String buildConfirmationPrompt(String action, String lang, String enDefault) {
-        return switch (lang) {
-            case "hi" -> "कृपया पुष्टि करें: क्या आप वाकई इस शिपमेंट को वापस (RTO) भेजना चाहते हैं? पुष्टि के लिए YES लिखें।";
-            case "ta" -> "தயவுசெய்து உறுதிப்படுத்தவும்: இந்த பார்சலை RTO செய்ய விரும்புகிறீர்களா? YES என பதிலளிக்கவும்.";
-            default -> enDefault + " Reply YES to confirm.";
-        };
+    private String buildConfirmationPrompt(String action, String lang, String enDefault) {
+        return templates.confirmRto(enDefault, lang);
     }
 
     private String buildRecentRedactedHistory(String awb, Long conversationId) {
-        var cached = redis.getRecentConversationTurns(awb, conversationId);
-        if (cached.isPresent() && !cached.get().isEmpty()) {
-            return String.join("\n", cached.get());
-        }
-        List<Message> recentDesc = messageRepo.findTop12ByConversationIdOrderByCreatedAtDesc(conversationId);
-        if (recentDesc == null || recentDesc.isEmpty()) {
-            return "";
-        }
-        List<String> chronological = new java.util.ArrayList<>(recentDesc.size());
-        for (int i = recentDesc.size() - 1; i >= 0; i--) {
-            Message m = recentDesc.get(i);
-            String formatted = RedisScratchpadService.formatConversationTurn(m.getSenderType(), m.getBodyMasked());
-            if (!formatted.isEmpty()) {
-                chronological.add(formatted);
-            }
-        }
-        if (!chronological.isEmpty()) {
-            redis.replaceConversationTurns(awb, conversationId, chronological);
-        }
-        return String.join("\n", chronological);
+        return ledger.recentRedactedHistory(awb, conversationId);
     }
 
     private String waitForPaymentUrl(String awb) {

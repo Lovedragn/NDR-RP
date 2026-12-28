@@ -145,6 +145,24 @@ public class TemplateCatalogService {
             "முடிந்தது! உங்கள் பார்சல் %s இப்போது ப்ரீபெய்ட் முறைக்கு மாற்றப்பட்டது. உங்கள் கட்டண இணைப்பு விரைவில் வரும்."
     );
 
+    private static final LocalizedText ADDRESS_DETAILS_PROMPT = new LocalizedText(
+            "Thank you! To update your address safely, please submit your house/flat number, landmark, city, and 6-digit pincode using the Update Address form so we can check pincode serviceability first.",
+            "धन्यवाद! पता अपडेट करने के लिए कृपया 'Update Address' फॉर्म में घर/फ्लैट नंबर, लैंडमार्क, शहर और 6-अंकों का पिनकोड भरें ताकि हम पहले सेवा उपलब्धता जांच सकें।",
+            "நன்றி! முகவரியை புதுப்பிக்க 'Update Address' படிவத்தில் வீடு/பிளாட் எண், அடையாளம், நகரம் மற்றும் 6 இலக்க பின்கோடை உள்ளிடவும்; முதலில் சேவையைச் சரிபார்ப்போம்."
+    );
+
+    private static final LocalizedText CONFIRM_PINCODE_UPDATE = new LocalizedText(
+            "Good news! Pincode %s%s is serviceable. Please reply YES to confirm updating the pincode for shipment %s.",
+            "बढ़िया खबर! पिनकोड %s%s पर डिलीवरी उपलब्ध है। शिपमेंट %s का पिनकोड अपडेट करने की पुष्टि के लिए YES लिखें।",
+            "நல்ல செய்தி! பின்கோடு %s%s இல் டெலிவரி உள்ளது. பார்சல் %s பின்கோடை புதுப்பிக்க YES என பதிலளிக்கவும்."
+    );
+
+    private static final LocalizedText CONFIRM_RTO = new LocalizedText(
+            "%s Reply YES to confirm.",
+            "कृपया पुष्टि करें: क्या आप वाकई इस शिपमेंट को वापस (RTO) भेजना चाहते हैं? पुष्टि के लिए YES लिखें।",
+            "தயவுசெய்து உறுதிப்படுத்தவும்: இந்த பார்சலை RTO செய்ய விரும்புகிறீர்களா? YES என பதிலளிக்கவும்."
+    );
+
     public String starterTemplateKey(String reasonCode, String courierRemark) {
         NdrReasonCode rc = NdrReasonCode.fromRaw(reasonCode);
         String rem = courierRemark == null ? "" : courierRemark.toLowerCase(Locale.ROOT);
@@ -214,6 +232,24 @@ public class TemplateCatalogService {
 
     public String prepaidConfirmedPendingLink(String awb, String language) {
         return PREPAID_PENDING_LINK.format(language, safeAwb(awb));
+    }
+
+    public String addressDetailsPrompt(String language) {
+        return ADDRESS_DETAILS_PROMPT.get(language);
+    }
+
+    public String confirmPincodeUpdate(String pincode, String cityLabel, String awb, String language) {
+        String safePin = pincode == null ? "" : pincode.trim();
+        String safeCityLabel = cityLabel == null ? "" : cityLabel;
+        return CONFIRM_PINCODE_UPDATE.format(language, safePin, safeCityLabel, safeAwb(awb));
+    }
+
+    public String confirmRto(String enDefault, String language) {
+        if ("hi".equals(com.dellivery.ndr.domain.LanguageSupport.normalize(language))
+                || "ta".equals(com.dellivery.ndr.domain.LanguageSupport.normalize(language))) {
+            return CONFIRM_RTO.get(language);
+        }
+        return CONFIRM_RTO.format(language, enDefault == null ? "" : enDefault);
     }
 
     private String safeBrand(String brandName) {

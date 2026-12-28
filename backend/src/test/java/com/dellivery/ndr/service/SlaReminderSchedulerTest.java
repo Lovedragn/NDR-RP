@@ -34,8 +34,7 @@ class SlaReminderSchedulerTest {
     @Autowired private NdrIngestionService ingestionService;
     @Autowired private ConversationRepository conversationRepo;
     @Autowired private ShipmentRepository shipmentRepo;
-    @Autowired private MessageRepository messageRepo;
-    @Autowired private ShipmentEventRepository eventRepo;
+    @Autowired private ConversationLedger ledger;
     @Autowired private TemplateCatalogService templates;
 
     private String uniqueAwb() {
@@ -76,7 +75,7 @@ class SlaReminderSchedulerTest {
 
         AppProperties devProps = loadDevProfileSlaProps();
         SlaReminderScheduler scheduler = new SlaReminderScheduler(
-                conversationRepo, shipmentRepo, messageRepo, eventRepo, templates, devProps);
+                conversationRepo, shipmentRepo, ledger, templates, devProps);
 
         Instant tenMinutesLater = Instant.now().plus(Duration.ofMinutes(10));
         // Two passes mirror the 30s tick: first pass could send reminder, second could escalate

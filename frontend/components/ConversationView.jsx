@@ -129,7 +129,7 @@ export default function ConversationView({
               )}
             </div>
             <span className="tabular-nums text-xs text-zinc-500">
-              Reminders sent: {conv?.slaReminderCount ?? 0}
+              Reminders sent: {conv?.slaReminderSent ? 1 : 0}
             </span>
           </div>
 

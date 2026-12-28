@@ -160,18 +160,6 @@ public class RedisScratchpadService {
         }
     }
 
-    /** @deprecated Use {@link #appendConversationTurn(String, Long, String, String)} for isolated list-backed memory. */
-    @Deprecated
-    public void cacheRecentRedactedTurns(String awb, String redactedJson) {
-        appendConversationTurn(awb, null, "CUSTOMER", redactedJson);
-    }
-
-    /** @deprecated Use {@link #getRecentConversationTurns(String, Long)} for isolated list-backed memory. */
-    @Deprecated
-    public Optional<String> getRecentRedactedTurns(String awb) {
-        return getRecentConversationTurns(awb, null).map(items -> String.join("\n", items));
-    }
-
     private Duration conversationTtl() {
         return Duration.ofMinutes(Math.max(1, props.getRedis().getConversationTtlMinutes()));
     }
