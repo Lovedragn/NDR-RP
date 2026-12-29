@@ -24,7 +24,7 @@ class ApplicationPropertiesConfigTest {
                 .withProperty("APP_REDIS_ENABLED", "true")
                 .withProperty("TMS_BASE_URL", "https://d2fx6o52qv8n2b.cloudfront.net")
                 .withProperty("TMS_API_KEY", "test-tms-key")
-                .withProperty("APP_TMS_POLLING_ENABLED", "false")
+                .withProperty("APP_TMS_POLLING_ENABLED", "true")
                 .withProperty("WEBHOOK_PUBLIC_URL", "https://api.example.com/webhooks/tms")
                 .withProperty("TMS_WEBHOOK_SECRET", "test-webhook-secret")
                 .withProperty("GEMINI_API_KEY", "test-gemini-key")

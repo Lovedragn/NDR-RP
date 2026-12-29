@@ -1,16 +1,21 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
+import com.dellivery.ndr.domain.entity.AiModel;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
+import com.dellivery.ndr.domain.entity.MessageTemplate;
 import com.dellivery.ndr.domain.entity.RescueOutcome;
 import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.domain.entity.ShipmentEvent;
+import com.dellivery.ndr.repository.AiModelRepository;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.MessageRepository;
+import com.dellivery.ndr.repository.MessageTemplateRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -18,6 +23,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Deep persistence + cache module owning the invariants:
@@ -33,6 +40,10 @@ public class ConversationLedger {
     private final RescueOutcomeRepository outcomeRepo;
     private final AiUsageLogRepository aiUsageRepo;
     private final RedisScratchpadService redis;
+    private final AiModelRepository aiModelRepo;
+    private final MessageTemplateRepository templateRepo;
+    private final Map<String, Short> templateIdCache = new ConcurrentHashMap<>();
+    private final Map<String, Short> modelIdCache = new ConcurrentHashMap<>();
 
     public ConversationLedger(
             MessageRepository messageRepo,
@@ -41,11 +52,48 @@ public class ConversationLedger {
             AiUsageLogRepository aiUsageRepo,
             RedisScratchpadService redis
     ) {
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null);
+    }
+
+    @Autowired
+    public ConversationLedger(
+            MessageRepository messageRepo,
+            ShipmentEventRepository eventRepo,
+            RescueOutcomeRepository outcomeRepo,
+            AiUsageLogRepository aiUsageRepo,
+            RedisScratchpadService redis,
+            AiModelRepository aiModelRepo,
+            MessageTemplateRepository templateRepo
+    ) {
         this.messageRepo = messageRepo;
         this.eventRepo = eventRepo;
         this.outcomeRepo = outcomeRepo;
         this.aiUsageRepo = aiUsageRepo;
         this.redis = redis;
+        this.aiModelRepo = aiModelRepo;
+        this.templateRepo = templateRepo;
+    }
+
+    private Short resolveTemplateId(String templateKey) {
+        if (templateRepo == null || templateKey == null || templateKey.isBlank()) {
+            return null;
+        }
+        return templateIdCache.computeIfAbsent(templateKey, key ->
+                templateRepo.findByTemplateKey(key)
+                        .orElseGet(() -> templateRepo.save(new MessageTemplate(key)))
+                        .getId()
+        );
+    }
+
+    private Short resolveModelId(String modelName) {
+        if (aiModelRepo == null || modelName == null || modelName.isBlank()) {
+            return null;
+        }
+        return modelIdCache.computeIfAbsent(modelName, name ->
+                aiModelRepo.findByModelName(name)
+                        .orElseGet(() -> aiModelRepo.save(new AiModel(name)))
+                        .getId()
+        );
     }
 
     public Message appendMessage(
@@ -80,8 +128,8 @@ public class ConversationLedger {
         msg.setContentType(contentType);
         msg.setBodyMasked(bodyMasked);
         msg.setLanguage(conv.getLanguage());
-        msg.setTemplateKey(templateKey);
-        msg.setAiModel(aiModel);
+        msg.setTemplateId(resolveTemplateId(templateKey));
+        msg.setAiModelId(resolveModelId(aiModel));
         msg.setAiConfidence(aiConfidence);
         msg.setCreatedAt(createdAt == null ? Instant.now() : createdAt);
         messageRepo.save(msg);
@@ -120,8 +168,12 @@ public class ConversationLedger {
         if (templateKey == null || templateKey.isBlank()) {
             return false;
         }
+        Short tplId = templateRepo == null ? null : templateRepo.findByTemplateKey(templateKey).map(MessageTemplate::getId).orElse(null);
+        if (tplId == null) {
+            return false;
+        }
         List<Message> recent = messageRepo.findTop12ByConversationIdOrderByCreatedAtDesc(conversationId);
-        return recent != null && recent.stream().anyMatch(m -> templateKey.equals(m.getTemplateKey()));
+        return recent != null && recent.stream().anyMatch(m -> tplId.equals(m.getTemplateId()));
     }
 
     public ShipmentEvent recordEvent(
@@ -151,15 +203,6 @@ public class ConversationLedger {
             String actionTaken,
             String idempotencyKey
     ) {
-        List<AiUsageLog> logs = aiUsageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId());
-        if (logs == null) {
-            logs = List.of();
-        }
-        BigDecimal totalUsd = logs.stream()
-                .map(AiUsageLog::getCostUsd)
-                .filter(c -> c != null)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
         RescueOutcome outcome = new RescueOutcome();
         outcome.setShipmentId(shipment.getId());
         outcome.setConversationId(conv.getId());
@@ -173,8 +216,6 @@ public class ConversationLedger {
         long resSeconds = conv.getCreatedAt() == null ? 0L
                 : Math.max(0L, Duration.between(conv.getCreatedAt(), Instant.now()).getSeconds());
         outcome.setResolutionSeconds(resSeconds);
-        outcome.setTotalAiCostUsd(totalUsd);
-        outcome.setTotalAiCalls(logs.size());
         outcomeRepo.save(outcome);
         return outcome;
     }

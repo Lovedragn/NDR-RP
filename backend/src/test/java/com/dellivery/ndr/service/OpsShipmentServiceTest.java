@@ -3,14 +3,19 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.ai.AiCostLedgerService;
 import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.entity.AiModel;
+import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
+import com.dellivery.ndr.domain.entity.MessageTemplate;
 import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.domain.entity.ShipmentEvent;
+import com.dellivery.ndr.repository.AiModelRepository;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.MessageRepository;
+import com.dellivery.ndr.repository.MessageTemplateRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
@@ -153,5 +158,82 @@ class OpsShipmentServiceTest {
         verify(eventRepo).save(evCaptor.capture());
         assertEquals("HUMAN_TAKEOVER_ON", evCaptor.getValue().getEventType());
         assertEquals("OPERATOR", evCaptor.getValue().getEventSource());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getShipmentDetailEnrichesModelNameAndTemplateKeyFromLookupTables() {
+        ShipmentRepository shipmentRepo = mock(ShipmentRepository.class);
+        ConversationRepository conversationRepo = mock(ConversationRepository.class);
+        MessageRepository messageRepo = mock(MessageRepository.class);
+        ShipmentEventRepository eventRepo = mock(ShipmentEventRepository.class);
+        AiUsageLogRepository aiUsageRepo = mock(AiUsageLogRepository.class);
+        AiModelRepository aiModelRepo = mock(AiModelRepository.class);
+        MessageTemplateRepository templateRepo = mock(MessageTemplateRepository.class);
+        AiCostLedgerService costLedger = mock(AiCostLedgerService.class);
+
+        ConversationLedger ledger = new ConversationLedger(
+                messageRepo, eventRepo, mock(RescueOutcomeRepository.class), aiUsageRepo, null);
+        OpsShipmentService service = new OpsShipmentService(
+                shipmentRepo, conversationRepo, messageRepo, eventRepo,
+                aiUsageRepo, mock(BrandConfigRepository.class), costLedger,
+                new PiiProtectionService(), ledger, mock(JdbcTemplate.class), null, null,
+                aiModelRepo, templateRepo
+        );
+
+        Shipment s = new Shipment();
+        s.setId(4L);
+        s.setAwb("AWB-ENRICH-1");
+        when(shipmentRepo.findByAwb("AWB-ENRICH-1")).thenReturn(Optional.of(s));
+
+        Conversation conv = new Conversation();
+        conv.setId(40L);
+        conv.setAwb("AWB-ENRICH-1");
+        conv.setStatus(ConversationStatus.WAITING_FOR_CUSTOMER);
+        when(conversationRepo.findByAwbOrderByCreatedAtDesc("AWB-ENRICH-1")).thenReturn(List.of(conv));
+
+        MessageTemplate tpl = new MessageTemplate("NDR_STARTER_EN");
+        tpl.setId((short) 7);
+        when(templateRepo.findAll()).thenReturn(List.of(tpl));
+
+        Message botMsg = new Message();
+        botMsg.setId(100L);
+        botMsg.setConversationId(40L);
+        botMsg.setAwb("AWB-ENRICH-1");
+        botMsg.setDirection("OUTBOUND");
+        botMsg.setSenderType("BOT");
+        botMsg.setBodyMasked("Hi, delivery failed.");
+        botMsg.setTemplateId((short) 7);
+        when(messageRepo.findByConversationIdOrderByCreatedAtAsc(40L)).thenReturn(List.of(botMsg));
+        when(eventRepo.findByAwbOrderByCreatedAtAsc("AWB-ENRICH-1")).thenReturn(List.of());
+
+        AiModel model = new AiModel("gemini-2.5-flash");
+        model.setId((short) 3);
+        when(aiModelRepo.findAll()).thenReturn(List.of(model));
+
+        AiUsageLog log = new AiUsageLog();
+        log.setId(200L);
+        log.setConversationId(40L);
+        log.setAwb("AWB-ENRICH-1");
+        log.setAiModelId((short) 3);
+        log.setTotalTokens(120);
+        log.setCostUsd(new BigDecimal("0.00010000"));
+        when(aiUsageRepo.findByAwbOrderByCreatedAtAsc("AWB-ENRICH-1")).thenReturn(List.of(log));
+        when(costLedger.toInr(new BigDecimal("0.00010000"))).thenReturn(new BigDecimal("0.0084"));
+
+        Map<String, Object> body = service.getShipmentDetail("AWB-ENRICH-1").orElseThrow();
+        List<OpsShipmentService.EnrichedMessage> messages =
+                (List<OpsShipmentService.EnrichedMessage>) body.get("messages");
+        List<OpsShipmentService.EnrichedAiUsage> usage =
+                (List<OpsShipmentService.EnrichedAiUsage>) body.get("aiUsage");
+
+        assertEquals(1, messages.size());
+        assertEquals("NDR_STARTER_EN", messages.get(0).templateKey());
+        assertEquals((short) 7, messages.get(0).templateId());
+
+        assertEquals(1, usage.size());
+        assertEquals("gemini-2.5-flash", usage.get(0).modelName());
+        assertEquals((short) 3, usage.get(0).aiModelId());
+        assertEquals(120, usage.get(0).totalTokens());
     }
 }

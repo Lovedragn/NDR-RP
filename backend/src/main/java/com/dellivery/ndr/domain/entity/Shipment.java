@@ -31,9 +31,6 @@ public class Shipment {
     @Column(name = "customer_name", length = 160)
     private String customerName;
 
-    @Column(name = "customer_phone_hash", length = 128)
-    private String customerPhoneHash;
-
     @Column(name = "customer_phone_masked", length = 32)
     private String customerPhoneMasked;
 
@@ -58,11 +55,8 @@ public class Shipment {
     @Column(name = "pincode", length = 16)
     private String pincode;
 
-    @Column(name = "city", length = 100)
-    private String city;
-
-    @Column(name = "state", length = 100)
-    private String state;
+    @Column(name = "city_id")
+    private Short cityId;
 
     @Column(name = "opted_out", nullable = false)
     private boolean optedOut = false;
@@ -91,8 +85,6 @@ public class Shipment {
     public void setBrandName(String brandName) { this.brandName = brandName; }
     public String getCustomerName() { return customerName; }
     public void setCustomerName(String customerName) { this.customerName = customerName; }
-    public String getCustomerPhoneHash() { return customerPhoneHash; }
-    public void setCustomerPhoneHash(String customerPhoneHash) { this.customerPhoneHash = customerPhoneHash; }
     public String getCustomerPhoneMasked() { return customerPhoneMasked; }
     public void setCustomerPhoneMasked(String customerPhoneMasked) { this.customerPhoneMasked = customerPhoneMasked; }
     public String getPreferredLanguage() { return preferredLanguage; }
@@ -110,10 +102,8 @@ public class Shipment {
     public void setCourierRemark(String courierRemark) { this.courierRemark = courierRemark; }
     public String getPincode() { return pincode; }
     public void setPincode(String pincode) { this.pincode = pincode; }
-    public String getCity() { return city; }
-    public void setCity(String city) { this.city = city; }
-    public String getState() { return state; }
-    public void setState(String state) { this.state = state; }
+    public Short getCityId() { return cityId; }
+    public void setCityId(Short cityId) { this.cityId = cityId; }
     public boolean isOptedOut() { return optedOut; }
     public void setOptedOut(boolean optedOut) { this.optedOut = optedOut; }
     public String getStatus() { return status; }

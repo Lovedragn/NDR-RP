@@ -4,6 +4,7 @@ import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.entity.OpsUser;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import org.junit.jupiter.api.Test;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 
 import java.util.Optional;
 
@@ -21,10 +22,12 @@ class AdminAuthServiceTest {
         return new AdminAuthService(props, repo);
     }
 
+    private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder(10);
+
     @Test
     void authenticateSucceedsWhenEmailAndPasswordMatchDbRow() {
         OpsUserRepository repo = mock(OpsUserRepository.class);
-        OpsUser user = new OpsUser("admin@dellivery.demo", "demo-admin-2026", "Demo Ops Admin", "ADMIN", true);
+        OpsUser user = new OpsUser("admin@dellivery.demo", ENCODER.encode("demo-admin-2026"), "Demo Ops Admin", "ADMIN", true);
         when(repo.findByEmailIgnoreCaseAndActiveTrue("admin@dellivery.demo")).thenReturn(Optional.of(user));
 
         AdminAuthService service = createService(repo);
@@ -38,7 +41,7 @@ class AdminAuthServiceTest {
     @Test
     void authenticateRejectsWrongPassword() {
         OpsUserRepository repo = mock(OpsUserRepository.class);
-        OpsUser user = new OpsUser("admin@dellivery.demo", "demo-admin-2026", "Demo Ops Admin", "ADMIN", true);
+        OpsUser user = new OpsUser("admin@dellivery.demo", ENCODER.encode("demo-admin-2026"), "Demo Ops Admin", "ADMIN", true);
         when(repo.findByEmailIgnoreCaseAndActiveTrue("admin@dellivery.demo")).thenReturn(Optional.of(user));
 
         AdminAuthService service = createService(repo);

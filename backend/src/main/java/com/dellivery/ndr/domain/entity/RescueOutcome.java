@@ -48,12 +48,6 @@ public class RescueOutcome {
     @Column(name = "resolution_seconds")
     private Long resolutionSeconds;
 
-    @Column(name = "total_ai_cost_usd", nullable = false, precision = 12, scale = 8)
-    private BigDecimal totalAiCostUsd = BigDecimal.ZERO;
-
-    @Column(name = "total_ai_calls", nullable = false)
-    private int totalAiCalls = 0;
-
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -81,10 +75,6 @@ public class RescueOutcome {
     public void setIdempotencyKey(String idempotencyKey) { this.idempotencyKey = idempotencyKey; }
     public Long getResolutionSeconds() { return resolutionSeconds; }
     public void setResolutionSeconds(Long resolutionSeconds) { this.resolutionSeconds = resolutionSeconds; }
-    public BigDecimal getTotalAiCostUsd() { return totalAiCostUsd; }
-    public void setTotalAiCostUsd(BigDecimal totalAiCostUsd) { this.totalAiCostUsd = totalAiCostUsd; }
-    public int getTotalAiCalls() { return totalAiCalls; }
-    public void setTotalAiCalls(int totalAiCalls) { this.totalAiCalls = totalAiCalls; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

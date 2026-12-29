@@ -35,9 +35,6 @@ public class ShipmentEvent {
     @Column(name = "summary", nullable = false, columnDefinition = "TEXT")
     private String summary;
 
-    @Column(name = "metadata_json", columnDefinition = "TEXT")
-    private String metadataJson;
-
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -57,8 +54,6 @@ public class ShipmentEvent {
     public void setEventSource(String eventSource) { this.eventSource = eventSource; }
     public String getSummary() { return summary; }
     public void setSummary(String summary) { this.summary = summary; }
-    public String getMetadataJson() { return metadataJson; }
-    public void setMetadataJson(String metadataJson) { this.metadataJson = metadataJson; }
     public Instant getCreatedAt() { return createdAt; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

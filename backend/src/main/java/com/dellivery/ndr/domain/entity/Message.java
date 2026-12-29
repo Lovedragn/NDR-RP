@@ -39,14 +39,11 @@ public class Message {
     @Column(name = "language", nullable = false, length = 16)
     private String language = "en";
 
-    @Column(name = "template_key", length = 80)
-    private String templateKey;
+    @Column(name = "template_id")
+    private Short templateId;
 
-    @Column(name = "ai_model", length = 64)
-    private String aiModel;
-
-    @Column(name = "ai_intent", length = 64)
-    private String aiIntent;
+    @Column(name = "ai_model_id")
+    private Short aiModelId;
 
     @Column(name = "ai_confidence", precision = 5, scale = 4)
     private BigDecimal aiConfidence;
@@ -72,12 +69,10 @@ public class Message {
     public void setBodyMasked(String bodyMasked) { this.bodyMasked = bodyMasked; }
     public String getLanguage() { return language; }
     public void setLanguage(String language) { this.language = language; }
-    public String getTemplateKey() { return templateKey; }
-    public void setTemplateKey(String templateKey) { this.templateKey = templateKey; }
-    public String getAiModel() { return aiModel; }
-    public void setAiModel(String aiModel) { this.aiModel = aiModel; }
-    public String getAiIntent() { return aiIntent; }
-    public void setAiIntent(String aiIntent) { this.aiIntent = aiIntent; }
+    public Short getTemplateId() { return templateId; }
+    public void setTemplateId(Short templateId) { this.templateId = templateId; }
+    public Short getAiModelId() { return aiModelId; }
+    public void setAiModelId(Short aiModelId) { this.aiModelId = aiModelId; }
     public BigDecimal getAiConfidence() { return aiConfidence; }
     public void setAiConfidence(BigDecimal aiConfidence) { this.aiConfidence = aiConfidence; }
     public Instant getCreatedAt() { return createdAt; }

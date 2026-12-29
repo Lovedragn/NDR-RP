@@ -29,11 +29,12 @@ public interface ShipmentRepository extends JpaRepository<Shipment, Long>, JpaSp
             SELECT s FROM Shipment s
             WHERE s.status = :status
               AND EXISTS (
-                SELECT 1 FROM Message m
+                SELECT 1 FROM Message m, MessageTemplate t
                 WHERE m.awb = s.awb
                   AND m.direction = 'OUTBOUND'
                   AND m.senderType = 'BOT'
-                  AND m.templateKey IN (
+                  AND m.templateId = t.id
+                  AND t.templateKey IN (
                       'TPL_ADDRESS_LANDMARK',
                       'TPL_ADDRESS_PINCODE',
                       'TPL_ADDRESS_INCOMPLETE',

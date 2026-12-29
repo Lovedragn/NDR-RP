@@ -83,7 +83,13 @@ class NdrQueueIntegrationTest {
         queueService.setPaused(false);
         reset(tmsClient, ingestionService);
         if (!opsUserRepo.existsById("admin@dellivery.demo")) {
-            opsUserRepo.save(new OpsUser("admin@dellivery.demo", "demo-admin-2026", "Demo Ops Admin", "ADMIN", true));
+            opsUserRepo.save(new OpsUser(
+                    "admin@dellivery.demo",
+                    "$2a$10$3NlrfCDhweANYK8d7aZ3i.SY5jAGanUYBZ2VXqMdW8SdDMl5uPcnW",
+                    "Demo Ops Admin",
+                    "ADMIN",
+                    true
+            ));
         }
         authHeader = "Bearer " + authService.authenticate("admin@dellivery.demo", "demo-admin-2026")
                 .orElseThrow().token();

@@ -13,7 +13,7 @@ A physical COD parcel tracked by a unique AWB across delivery attempts and rescu
 _Avoid_: Order, package, ticket
 
 **Brand**:
-The D2C merchant shipping a **Shipment** (e.g., Wakefit, boAt, Mamaearth), carrying its own per-brand policy defaults.
+The D2C merchant shipping a **Shipment** (e.g., Wakefit, boAt, Mamaearth), identified by `brand_code` and `brand_name`; policy defaults are enforced globally in application configuration rather than per-brand.
 _Avoid_: Tenant, client, seller
 
 **Rescued Shipment**:

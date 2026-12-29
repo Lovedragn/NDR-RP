@@ -5,6 +5,7 @@ import com.dellivery.ndr.domain.entity.OpsUser;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
@@ -22,6 +23,7 @@ public class AdminAuthService {
 
     private final AppProperties props;
     private final OpsUserRepository opsUserRepository;
+    private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder(10);
 
     public AdminAuthService(AppProperties props, OpsUserRepository opsUserRepository) {
         this.props = props;
@@ -40,7 +42,11 @@ public class AdminAuthService {
             return Optional.empty();
         }
         OpsUser user = maybeUser.get();
-        if (!constantTimeEquals(password, user.getPassword())) {
+        String storedPassword = user.getPassword();
+        boolean matches = storedPassword != null && (storedPassword.startsWith("$2a$") || storedPassword.startsWith("$2b$") || storedPassword.startsWith("$2y$"))
+                ? passwordEncoder.matches(password, storedPassword)
+                : false;
+        if (!matches) {
             log.warn("[AUTH] Invalid password for email={}", normalizedEmail);
             return Optional.empty();
         }

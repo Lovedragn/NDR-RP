@@ -6,11 +6,16 @@ import com.dellivery.ndr.domain.ConversationStatus;
 import com.dellivery.ndr.domain.LanguageSupport;
 import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.domain.entity.BrandConfig;
+import com.dellivery.ndr.domain.entity.City;
 import com.dellivery.ndr.domain.entity.Conversation;
+import com.dellivery.ndr.domain.entity.NdrReason;
 import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.repository.BrandConfigRepository;
+import com.dellivery.ndr.repository.CityRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
+import com.dellivery.ndr.repository.NdrReasonRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import com.dellivery.ndr.safety.TemplateCatalogService;
 import com.dellivery.ndr.tms.TmsClient;
@@ -40,6 +45,8 @@ public class NdrIngestionService {
     private final TemplateCatalogService templates;
     private final TmsClient tmsClient;
     private final AppProperties props;
+    private final CityRepository cityRepo;
+    private final NdrReasonRepository reasonRepo;
 
     public NdrIngestionService(
             ShipmentRepository shipmentRepo,
@@ -52,6 +59,23 @@ public class NdrIngestionService {
             TmsClient tmsClient,
             AppProperties props
     ) {
+        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, null, null);
+    }
+
+    @Autowired
+    public NdrIngestionService(
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            BrandConfigRepository brandRepo,
+            ConversationLedger ledger,
+            RedisScratchpadService redis,
+            PiiProtectionService pii,
+            TemplateCatalogService templates,
+            TmsClient tmsClient,
+            AppProperties props,
+            CityRepository cityRepo,
+            NdrReasonRepository reasonRepo
+    ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
         this.brandRepo = brandRepo;
@@ -61,6 +85,24 @@ public class NdrIngestionService {
         this.templates = templates;
         this.tmsClient = tmsClient;
         this.props = props;
+        this.cityRepo = cityRepo;
+        this.reasonRepo = reasonRepo;
+    }
+
+    private Short resolveCityId(String cityName) {
+        if (cityRepo == null || cityName == null || cityName.isBlank()) {
+            return null;
+        }
+        String trimmed = cityName.trim();
+        return cityRepo.findByNameIgnoreCase(trimmed)
+                .orElseGet(() -> cityRepo.save(new City(trimmed)))
+                .getId();
+    }
+
+    private void ensureReasonExists(NdrReasonCode code) {
+        if (reasonRepo != null && !reasonRepo.existsById(code.name())) {
+            reasonRepo.save(new NdrReason(code.name(), code.name().replace('_', ' ')));
+        }
     }
 
     @Transactional
@@ -102,7 +144,6 @@ public class NdrIngestionService {
                 ? payload.brandName() : brand.getBrandName());
         if (payload.customerName() != null) shipment.setCustomerName(payload.customerName());
         if (payload.customerPhone() != null) {
-            shipment.setCustomerPhoneHash(pii.hashPhone(payload.customerPhone()));
             shipment.setCustomerPhoneMasked(pii.maskPhone(payload.customerPhone()));
         }
         shipment.setPreferredLanguage(preferredLang);
@@ -111,11 +152,11 @@ public class NdrIngestionService {
         shipment.setAttemptNo(attemptNo);
         String rawReason = payload.reasonCode();
         NdrReasonCode canonicalReason = NdrReasonCode.fromRaw(rawReason);
+        ensureReasonExists(canonicalReason);
         shipment.setReasonCode(canonicalReason.name());
         shipment.setCourierRemark(payload.courierRemark());
         shipment.setPincode(payload.pincode());
-        shipment.setCity(payload.city());
-        shipment.setState(payload.state());
+        shipment.setCityId(resolveCityId(payload.city()));
         shipment.setLastNdrEventId(eventId);
         shipment.setStatus("NDR_OPEN");
         shipment.setUpdatedAt(Instant.now());

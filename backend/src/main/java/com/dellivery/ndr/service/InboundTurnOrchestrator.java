@@ -7,8 +7,10 @@ import com.dellivery.ndr.ai.GeminiDecisionService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
 import com.dellivery.ndr.domain.PendingAction;
+import com.dellivery.ndr.domain.entity.City;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Shipment;
+import com.dellivery.ndr.repository.CityRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.DeliveryPolicyValidator;
@@ -27,6 +29,7 @@ import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -65,6 +68,7 @@ public class InboundTurnOrchestrator {
     private final TmsClient tmsClient;
     private final ObjectMapper objectMapper;
     private final AppProperties props;
+    private final CityRepository cityRepo;
 
     public InboundTurnOrchestrator(
             ShipmentRepository shipmentRepo,
@@ -80,6 +84,26 @@ public class InboundTurnOrchestrator {
             ObjectMapper objectMapper,
             AppProperties props
     ) {
+        this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
+                templates, decisionService, conversationService, tmsClient, objectMapper, props, null);
+    }
+
+    @Autowired
+    public InboundTurnOrchestrator(
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            ConversationLedger ledger,
+            StopDetectionService stopDetector,
+            PiiProtectionService pii,
+            DeliveryPolicyValidator policyValidator,
+            TemplateCatalogService templates,
+            GeminiDecisionService decisionService,
+            GeminiConversationService conversationService,
+            TmsClient tmsClient,
+            ObjectMapper objectMapper,
+            AppProperties props,
+            CityRepository cityRepo
+    ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
         this.ledger = ledger;
@@ -92,6 +116,7 @@ public class InboundTurnOrchestrator {
         this.tmsClient = tmsClient;
         this.objectMapper = objectMapper;
         this.props = props;
+        this.cityRepo = cityRepo;
     }
 
     @Transactional
@@ -454,11 +479,14 @@ public class InboundTurnOrchestrator {
                     warm, "PINCODE_UNSERVICEABLE", aiCalls, lang, false, null);
         }
 
+        String fallbackCity = (cityRepo != null && shipment.getCityId() != null)
+                ? cityRepo.findById(shipment.getCityId()).map(City::getName).orElse("")
+                : "";
         String resolvedCity = (requestedCity != null && !requestedCity.isBlank())
                 ? requestedCity
                 : (serviceability.city() != null && !serviceability.city().isBlank()
                     ? serviceability.city().trim()
-                    : (shipment.getCity() == null ? "" : shipment.getCity()));
+                    : fallbackCity);
 
         if (fromForm) {
             saveMessage(conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",

@@ -5,11 +5,14 @@ import com.dellivery.ndr.domain.entity.Message;
 import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.MessageRepository;
+import com.dellivery.ndr.repository.MessageTemplateRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.service.InboundTurnOrchestrator;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.TurnRequest;
+import com.dellivery.ndr.service.OpsShipmentService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +37,7 @@ public class ChatController {
     private final ShipmentRepository shipmentRepo;
     private final ConversationRepository conversationRepo;
     private final MessageRepository messageRepo;
+    private final MessageTemplateRepository templateRepo;
 
     public ChatController(
             InboundTurnOrchestrator orchestrator,
@@ -41,10 +45,22 @@ public class ChatController {
             ConversationRepository conversationRepo,
             MessageRepository messageRepo
     ) {
+        this(orchestrator, shipmentRepo, conversationRepo, messageRepo, null);
+    }
+
+    @Autowired
+    public ChatController(
+            InboundTurnOrchestrator orchestrator,
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            MessageRepository messageRepo,
+            MessageTemplateRepository templateRepo
+    ) {
         this.orchestrator = orchestrator;
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
         this.messageRepo = messageRepo;
+        this.templateRepo = templateRepo;
     }
 
     @GetMapping("/threads")
@@ -104,7 +120,7 @@ public class ChatController {
         body.put("languageLabel", com.dellivery.ndr.domain.LanguageSupport.label(activeLang));
         body.put("humanTakeover", conv != null && conv.isHumanTakeover());
         body.put("pendingAction", conv == null || conv.getPendingAction() == null ? "" : conv.getPendingAction());
-        body.put("messages", messages);
+        body.put("messages", OpsShipmentService.enrichMessages(messages, templateRepo));
         return ResponseEntity.ok(body);
     }
 }

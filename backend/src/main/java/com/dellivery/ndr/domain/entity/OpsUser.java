@@ -18,9 +18,6 @@ public class OpsUser {
     @Column(name = "password", nullable = false, length = 255)
     private String password;
 
-    @Column(name = "full_name", nullable = false, length = 128)
-    private String fullName = "Ops Admin";
-
     @Column(name = "role", nullable = false, length = 32)
     private String role = "ADMIN";
 
@@ -38,7 +35,6 @@ public class OpsUser {
     public OpsUser(String email, String password, String fullName, String role, boolean active) {
         this.email = email;
         this.password = password;
-        this.fullName = fullName;
         this.role = role;
         this.active = active;
         this.createdAt = Instant.now();
@@ -49,8 +45,6 @@ public class OpsUser {
     public void setEmail(String email) { this.email = email; }
     public String getPassword() { return password; }
     public void setPassword(String password) { this.password = password; }
-    public String getFullName() { return fullName; }
-    public void setFullName(String fullName) { this.fullName = fullName; }
     public String getRole() { return role; }
     public void setRole(String role) { this.role = role; }
     public boolean isActive() { return active; }

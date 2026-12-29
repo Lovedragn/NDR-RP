@@ -153,17 +153,18 @@ public class OpsAnalyticsService {
             }
         }
 
-        // Resolution time stats: single ordered column fetch (only non-null values)
-        List<Long> resSecs = jdbcTemplate.queryForList(
-                "SELECT resolution_seconds FROM rescue_outcomes WHERE resolution_seconds IS NOT NULL ORDER BY resolution_seconds ASC",
-                Long.class
+        // Resolution time stats: single-row SQL aggregate (avoids loading all rows into JVM)
+        double[] resStats = jdbcTemplate.queryForObject(
+                """
+                SELECT COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY resolution_seconds), 0) AS median_sec,
+                       COALESCE(AVG(resolution_seconds), 0) AS avg_sec
+                FROM rescue_outcomes
+                WHERE resolution_seconds IS NOT NULL
+                """,
+                (rs, rowNum) -> new double[]{rs.getDouble("median_sec"), rs.getDouble("avg_sec")}
         );
-        long resSum = 0L;
-        for (Long sec : resSecs) {
-            resSum += sec;
-        }
-        long medianResolutionSeconds = resSecs.isEmpty() ? 0 : resSecs.get(resSecs.size() / 2);
-        double averageResolutionSeconds = resSecs.isEmpty() ? 0.0 : (resSum * 1.0) / resSecs.size();
+        long medianResolutionSeconds = resStats == null ? 0L : Math.round(resStats[0]);
+        double averageResolutionSeconds = resStats == null ? 0.0 : resStats[1];
 
         Map<String, Map<String, Object>> rtoByBrand = new LinkedHashMap<>();
         List<Map<String, Object>> brandPerformance = new ArrayList<>();
@@ -248,21 +249,21 @@ public class OpsAnalyticsService {
                         .thenComparing(Map.Entry.comparingByKey(String.CASE_INSENSITIVE_ORDER)))
                 .forEach(e -> sortedByBrand.put(e.getKey(), e.getValue()));
 
-        // Aggregate ai_usage_logs directly in PostgreSQL
+        // Aggregate ai_usage_logs joined to normalized ai_models table
         long totalAiCalls = 0L;
         BigDecimal totalCostUsd = BigDecimal.ZERO;
         Map<String, Map<String, Object>> byModel = new HashMap<>();
         List<Object[]> modelRows = jdbcTemplate.query(
                 """
-                SELECT COALESCE(model_name, 'unknown') AS model_name,
+                SELECT COALESCE(m.model_name, 'unknown') AS model_name,
                        COUNT(*) AS calls,
-                       COALESCE(SUM(prompt_tokens + question_tokens), 0) AS input_tokens,
-                       COALESCE(SUM(cached_input_tokens), 0) AS cached_tokens,
-                       COALESCE(SUM(output_tokens), 0) AS output_tokens,
-                       COALESCE(SUM(thought_tokens), 0) AS thinking_tokens,
-                       COALESCE(SUM(cost_usd), 0) AS cost_usd
-                FROM ai_usage_logs
-                GROUP BY COALESCE(model_name, 'unknown')
+                       COALESCE(SUM(l.prompt_tokens + l.question_tokens), 0) AS input_tokens,
+                       COALESCE(SUM(l.cached_input_tokens), 0) AS cached_tokens,
+                       COALESCE(SUM(l.output_tokens), 0) AS output_tokens,
+                       COALESCE(SUM(l.cost_usd), 0) AS cost_usd
+                FROM ai_usage_logs l
+                LEFT JOIN ai_models m ON m.id = l.ai_model_id
+                GROUP BY COALESCE(m.model_name, 'unknown')
                 """,
                 (rs, rowNum) -> new Object[]{
                         rs.getString("model_name"),
@@ -270,14 +271,13 @@ public class OpsAnalyticsService {
                         rs.getLong("input_tokens"),
                         rs.getLong("cached_tokens"),
                         rs.getLong("output_tokens"),
-                        rs.getLong("thinking_tokens"),
                         rs.getBigDecimal("cost_usd")
                 }
         );
         for (Object[] row : modelRows) {
             String model = (String) row[0];
             long calls = (Long) row[1];
-            BigDecimal usd = row[6] == null ? BigDecimal.ZERO : (BigDecimal) row[6];
+            BigDecimal usd = row[5] == null ? BigDecimal.ZERO : (BigDecimal) row[5];
             totalAiCalls += calls;
             totalCostUsd = totalCostUsd.add(usd);
             byModel.put(model, Map.of(
@@ -285,7 +285,6 @@ public class OpsAnalyticsService {
                     "inputTokens", row[2],
                     "cachedTokens", row[3],
                     "outputTokens", row[4],
-                    "thinkingTokens", row[5],
                     "costUsd", usd,
                     "costInr", costLedger.toInr(usd)
             ));

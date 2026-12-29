@@ -7,19 +7,24 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import com.dellivery.ndr.domain.LanguageSupport;
+import com.dellivery.ndr.domain.entity.AiModel;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
+import com.dellivery.ndr.domain.entity.MessageTemplate;
 import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.domain.entity.ShipmentEvent;
+import com.dellivery.ndr.repository.AiModelRepository;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.MessageRepository;
+import com.dellivery.ndr.repository.MessageTemplateRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.PiiProtectionService;
 import jakarta.persistence.criteria.Predicate;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
@@ -70,6 +75,8 @@ public class OpsShipmentService {
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
     private final RedisScratchpadService redis;
     private final ObjectMapper objectMapper;
+    private final AiModelRepository aiModelRepo;
+    private final MessageTemplateRepository templateRepo;
 
     public OpsShipmentService(
             ShipmentRepository shipmentRepo,
@@ -85,6 +92,27 @@ public class OpsShipmentService {
             RedisScratchpadService redis,
             ObjectMapper objectMapper
     ) {
+        this(shipmentRepo, conversationRepo, messageRepo, eventRepo, aiUsageRepo, brandRepo,
+                costLedger, pii, ledger, jdbcTemplate, redis, objectMapper, null, null);
+    }
+
+    @Autowired
+    public OpsShipmentService(
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            MessageRepository messageRepo,
+            ShipmentEventRepository eventRepo,
+            AiUsageLogRepository aiUsageRepo,
+            BrandConfigRepository brandRepo,
+            AiCostLedgerService costLedger,
+            PiiProtectionService pii,
+            ConversationLedger ledger,
+            org.springframework.jdbc.core.JdbcTemplate jdbcTemplate,
+            RedisScratchpadService redis,
+            ObjectMapper objectMapper,
+            AiModelRepository aiModelRepo,
+            MessageTemplateRepository templateRepo
+    ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
         this.messageRepo = messageRepo;
@@ -97,6 +125,8 @@ public class OpsShipmentService {
         this.jdbcTemplate = jdbcTemplate;
         this.redis = redis;
         this.objectMapper = objectMapper;
+        this.aiModelRepo = aiModelRepo;
+        this.templateRepo = templateRepo;
     }
 
     public Map<String, Object> getFilterOptions() {
@@ -228,13 +258,16 @@ public class OpsShipmentService {
         List<AiUsageLog> usage = aiUsageRepo.findByAwbOrderByCreatedAtAsc(awb);
         BigDecimal totalUsd = usage.stream().map(AiUsageLog::getCostUsd).reduce(BigDecimal.ZERO, BigDecimal::add);
 
+        List<EnrichedMessage> enrichedMessages = enrichMessages(messages, templateRepo);
+        List<EnrichedAiUsage> enrichedUsage = enrichAiUsage(usage, aiModelRepo);
+
         Map<String, Object> body = new HashMap<>();
         body.put("shipment", shipment);
         body.put("conversations", convs);
         body.put("activeConversation", latest);
-        body.put("messages", messages);
+        body.put("messages", enrichedMessages);
         body.put("events", events);
-        body.put("aiUsage", usage);
+        body.put("aiUsage", enrichedUsage);
         body.put("totalAiCostUsd", totalUsd);
         body.put("totalAiCostInr", costLedger.toInr(totalUsd));
         return Optional.of(body);
@@ -352,6 +385,98 @@ public class OpsShipmentService {
             Instant resolvedAt,
             Instant createdAt,
             Instant updatedAt
+    ) {}
+
+    public static List<EnrichedMessage> enrichMessages(List<Message> messages, MessageTemplateRepository templateRepo) {
+        if (messages == null || messages.isEmpty()) {
+            return List.of();
+        }
+        Map<Short, String> templateKeys = new HashMap<>();
+        if (templateRepo != null) {
+            for (MessageTemplate tpl : templateRepo.findAll()) {
+                templateKeys.put(tpl.getId(), tpl.getTemplateKey());
+            }
+        }
+        return messages.stream()
+                .map(m -> new EnrichedMessage(
+                        m.getId(),
+                        m.getConversationId(),
+                        m.getAwb(),
+                        m.getDirection(),
+                        m.getSenderType(),
+                        m.getContentType(),
+                        m.getBodyMasked(),
+                        m.getLanguage(),
+                        m.getTemplateId(),
+                        m.getTemplateId() == null ? null : templateKeys.get(m.getTemplateId()),
+                        m.getAiModelId(),
+                        m.getAiConfidence(),
+                        m.getCreatedAt()
+                ))
+                .toList();
+    }
+
+    public static List<EnrichedAiUsage> enrichAiUsage(List<AiUsageLog> usage, AiModelRepository aiModelRepo) {
+        if (usage == null || usage.isEmpty()) {
+            return List.of();
+        }
+        Map<Short, String> modelNames = new HashMap<>();
+        if (aiModelRepo != null) {
+            for (AiModel model : aiModelRepo.findAll()) {
+                modelNames.put(model.getId(), model.getModelName());
+            }
+        }
+        return usage.stream()
+                .map(u -> new EnrichedAiUsage(
+                        u.getId(),
+                        u.getConversationId(),
+                        u.getAwb(),
+                        u.getAiModelId(),
+                        u.getAiModelId() == null ? null : modelNames.get(u.getAiModelId()),
+                        u.getPromptTokens(),
+                        u.getCachedInputTokens(),
+                        u.getQuestionTokens(),
+                        u.getOutputTokens(),
+                        u.getTotalTokens(),
+                        u.getCostUsd(),
+                        u.isFallbackMode(),
+                        u.getLatencyMs(),
+                        u.getCreatedAt()
+                ))
+                .toList();
+    }
+
+    public record EnrichedMessage(
+            Long id,
+            Long conversationId,
+            String awb,
+            String direction,
+            String senderType,
+            String contentType,
+            String bodyMasked,
+            String language,
+            Short templateId,
+            String templateKey,
+            Short aiModelId,
+            BigDecimal aiConfidence,
+            Instant createdAt
+    ) {}
+
+    public record EnrichedAiUsage(
+            Long id,
+            Long conversationId,
+            String awb,
+            Short aiModelId,
+            String modelName,
+            int promptTokens,
+            int cachedInputTokens,
+            int questionTokens,
+            int outputTokens,
+            int totalTokens,
+            BigDecimal costUsd,
+            boolean fallbackMode,
+            int latencyMs,
+            Instant createdAt
     ) {}
 
     public sealed interface ManualReplyResult {

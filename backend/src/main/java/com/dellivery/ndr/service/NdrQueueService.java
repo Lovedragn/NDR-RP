@@ -94,7 +94,7 @@ public class NdrQueueService {
             inserted = jdbcTemplate.update(
                     """
                     INSERT INTO ndr_queue (dedup_key, source, awb, attempt_no, reason_code, brand_code, payload_json, status, retry_count, created_at, updated_at)
-                    SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?
+                    SELECT ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, 0, ?, ?
                     WHERE NOT EXISTS (SELECT 1 FROM ndr_queue WHERE dedup_key = ?)
                     """,
                     dedupKey, source, awb, attemptNo, reasonCode, brandCode, payloadJson, STATUS_QUEUED, now, now, dedupKey
@@ -185,7 +185,7 @@ public class NdrQueueService {
             int[] results = jdbcTemplate.batchUpdate(
                     """
                     INSERT INTO ndr_queue (dedup_key, source, awb, attempt_no, reason_code, brand_code, payload_json, status, retry_count, created_at, updated_at)
-                    SELECT ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?
+                    SELECT ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, 0, ?, ?
                     WHERE NOT EXISTS (SELECT 1 FROM ndr_queue WHERE dedup_key = ?)
                     """,
                     batchArgs
@@ -288,7 +288,11 @@ public class NdrQueueService {
         NdrQueueEntry entry = claimedOpt.get();
         int maxRetries = Math.max(1, props.getQueue().getMaxRetries());
         try {
-            NdrWebhookPayload payload = objectMapper.readValue(entry.getPayloadJson(), NdrWebhookPayload.class);
+            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(entry.getPayloadJson());
+            if (node != null && node.isTextual()) {
+                node = objectMapper.readTree(node.asText());
+            }
+            NdrWebhookPayload payload = objectMapper.treeToValue(node, NdrWebhookPayload.class);
             log.info("[QUEUE] Processing dequeued id={} awb={} source={} retryCount={}",
                     entry.getId(), entry.getAwb(), entry.getSource(), entry.getRetryCount());
             ingestionService.ingestNdrCreated(payload);

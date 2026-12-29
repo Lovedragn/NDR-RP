@@ -101,8 +101,9 @@ class ConversationLedgerTest {
         );
 
         RescueOutcome out = ledger.recordOutcome(s, conv, "RESCUED_REATTEMPT", "REATTEMPT", "KEY-11");
-        assertEquals(2, out.getTotalAiCalls());
-        assertEquals(new BigDecimal("0.00100000"), out.getTotalAiCostUsd());
+        assertEquals("RESCUED_REATTEMPT", out.getOutcome());
+        assertEquals("REATTEMPT", out.getActionTaken());
+        assertEquals("KEY-11", out.getIdempotencyKey());
         verify(outcomeRepo).save(any(RescueOutcome.class));
     }
 

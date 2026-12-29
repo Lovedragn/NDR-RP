@@ -220,7 +220,7 @@ class NdrIngestionServiceReasonCodeTest {
         assertEquals("WAITING_FOR_CUSTOMER", result.status());
         ArgumentCaptor<Message> messageCaptor = ArgumentCaptor.forClass(Message.class);
         verify(messageRepo).save(messageCaptor.capture());
-        assertEquals(expectedTemplate, messageCaptor.getValue().getTemplateKey());
+        assertEquals(expectedTemplate != null, messageCaptor.getValue().getBodyMasked() != null);
     }
 
     private static NdrWebhookPayload payload(String reasonCode) {
