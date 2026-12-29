@@ -45,6 +45,7 @@ public class ConversationLedger {
     private final AiModelRepository aiModelRepo;
     private final MessageTemplateRepository templateRepo;
     private final LanguageRepository languageRepo;
+    private final CodeLookupService codeLookup;
     private final Map<String, Short> templateIdCache = new ConcurrentHashMap<>();
     private final Map<String, Short> modelIdCache = new ConcurrentHashMap<>();
 
@@ -55,7 +56,7 @@ public class ConversationLedger {
             AiUsageLogRepository aiUsageRepo,
             RedisScratchpadService redis
     ) {
-        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null, null);
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null, null, null);
     }
 
     public ConversationLedger(
@@ -67,7 +68,7 @@ public class ConversationLedger {
             AiModelRepository aiModelRepo,
             MessageTemplateRepository templateRepo
     ) {
-        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, aiModelRepo, templateRepo, null);
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, aiModelRepo, templateRepo, null, null);
     }
 
     @Autowired
@@ -79,7 +80,8 @@ public class ConversationLedger {
             RedisScratchpadService redis,
             AiModelRepository aiModelRepo,
             MessageTemplateRepository templateRepo,
-            LanguageRepository languageRepo
+            LanguageRepository languageRepo,
+            CodeLookupService codeLookup
     ) {
         this.messageRepo = messageRepo;
         this.eventRepo = eventRepo;
@@ -89,6 +91,7 @@ public class ConversationLedger {
         this.aiModelRepo = aiModelRepo;
         this.templateRepo = templateRepo;
         this.languageRepo = languageRepo;
+        this.codeLookup = codeLookup;
     }
 
     private void ensureLanguageExists(String code) {
@@ -208,6 +211,9 @@ public class ConversationLedger {
             String source,
             String summary
     ) {
+        if (codeLookup != null) {
+            codeLookup.ensureEventType(type);
+        }
         ShipmentEvent ev = new ShipmentEvent();
         ev.setShipmentId(shipmentId);
         ev.setConversationId(convId);
@@ -227,6 +233,10 @@ public class ConversationLedger {
             String actionTaken,
             String idempotencyKey
     ) {
+        if (codeLookup != null) {
+            codeLookup.ensureOutcomeType(outcomeLabel);
+            codeLookup.ensureActionType(actionTaken);
+        }
         RescueOutcome outcome = new RescueOutcome();
         outcome.setShipmentId(shipment.getId());
         outcome.setConversationId(conv.getId());

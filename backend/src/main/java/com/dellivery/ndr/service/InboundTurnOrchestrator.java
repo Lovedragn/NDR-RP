@@ -72,6 +72,7 @@ public class InboundTurnOrchestrator {
     private final AppProperties props;
     private final CityRepository cityRepo;
     private final LanguageRepository languageRepo;
+    private final CodeLookupService codeLookup;
 
     public InboundTurnOrchestrator(
             ShipmentRepository shipmentRepo,
@@ -88,7 +89,7 @@ public class InboundTurnOrchestrator {
             AppProperties props
     ) {
         this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
-                templates, decisionService, conversationService, tmsClient, objectMapper, props, null, null);
+                templates, decisionService, conversationService, tmsClient, objectMapper, props, null, null, null);
     }
 
     public InboundTurnOrchestrator(
@@ -107,7 +108,7 @@ public class InboundTurnOrchestrator {
             CityRepository cityRepo
     ) {
         this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
-                templates, decisionService, conversationService, tmsClient, objectMapper, props, cityRepo, null);
+                templates, decisionService, conversationService, tmsClient, objectMapper, props, cityRepo, null, null);
     }
 
     @Autowired
@@ -125,7 +126,8 @@ public class InboundTurnOrchestrator {
             ObjectMapper objectMapper,
             AppProperties props,
             CityRepository cityRepo,
-            LanguageRepository languageRepo
+            LanguageRepository languageRepo,
+            CodeLookupService codeLookup
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
@@ -141,6 +143,7 @@ public class InboundTurnOrchestrator {
         this.props = props;
         this.cityRepo = cityRepo;
         this.languageRepo = languageRepo;
+        this.codeLookup = codeLookup;
     }
 
     @Transactional
@@ -268,6 +271,7 @@ public class InboundTurnOrchestrator {
             }
             conv.setLanguage(replyLang);
         }
+        ensureAiClassification(decision.intent().name());
         conv.setLastAiClassification(decision.intent().name());
         conv.setLastAiConfidence(BigDecimal.valueOf(decision.confidence()));
 
@@ -279,7 +283,7 @@ public class InboundTurnOrchestrator {
             if (decision.optOutProbability() >= props.getAi().getOptOutUncertainThreshold()) {
                 String prompt = templates.optOutDisambiguation(replyLang);
                 conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
-                conv.setPendingAction(PendingAction.OPT_OUT_DISAMBIGUATION.name());
+                setPendingAction(conv, PendingAction.OPT_OUT_DISAMBIGUATION.name());
                 conv.setUpdatedAt(Instant.now());
                 conversationRepo.save(conv);
                 saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_OPT_OUT_DISAMBIGUATION",
@@ -294,6 +298,7 @@ public class InboundTurnOrchestrator {
             String reason = decision.intent() == Intent.ABUSIVE_OR_ANGRY ? "ABUSIVE_OR_ANGRY" : "CUSTOMER_REQUESTED_HUMAN";
             String closing = templates.escalationClosing(replyLang);
             conv.setStatus(ConversationStatus.ESCALATED);
+            ensureEscalationReason(reason);
             conv.setEscalationReason(reason);
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
@@ -328,7 +333,7 @@ public class InboundTurnOrchestrator {
         // Natural-language refusal -> distinct from OPT_OUT -> ask explicit confirmation before /rto
         if (decision.intent() == Intent.REFUSE_DELIVERY) {
             conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
-            conv.setPendingAction(PendingAction.RTO.name());
+            setPendingAction(conv, PendingAction.RTO.name());
             conv.setPendingActionPayload(writeJson(Map.of("reason", "CUSTOMER_REFUSED")));
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
@@ -343,7 +348,7 @@ public class InboundTurnOrchestrator {
         // Not ordered -> polite family check, never argue, ask confirmation before RTO
         if (decision.intent() == Intent.NOT_ORDERED) {
             conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
-            conv.setPendingAction(PendingAction.RTO.name());
+            setPendingAction(conv, PendingAction.RTO.name());
             conv.setPendingActionPayload(writeJson(Map.of("reason", "NOT_ORDERED")));
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
@@ -358,7 +363,7 @@ public class InboundTurnOrchestrator {
         // Prepaid switch -> ask explicit confirmation before /payment-mode
         if (decision.intent() == Intent.PREPAID_SWITCH) {
             conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
-            conv.setPendingAction(PendingAction.PREPAID_SWITCH.name());
+            setPendingAction(conv, PendingAction.PREPAID_SWITCH.name());
             conv.setPendingActionPayload(writeJson(Map.of("mode", "prepaid")));
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
@@ -400,7 +405,7 @@ public class InboundTurnOrchestrator {
                             vr.reason(), "INVALID_DATE_OR_SLOT", aiCalls, replyLang, false, null);
                 }
                 conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
-                conv.setPendingAction(PendingAction.REATTEMPT.name());
+                setPendingAction(conv, PendingAction.REATTEMPT.name());
                 conv.setPendingActionPayload(writeJson(Map.of("reattempt_date", date, "slot", slot)));
                 conv.setUpdatedAt(Instant.now());
                 conversationRepo.save(conv);
@@ -520,7 +525,7 @@ public class InboundTurnOrchestrator {
                     "Address form submitted [REDACTED_ADDRESS], pincode=" + pincode, null, null, null);
         }
         conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
-        conv.setPendingAction(PendingAction.ADDRESS_UPDATE.name());
+        setPendingAction(conv, PendingAction.ADDRESS_UPDATE.name());
         conv.setPendingActionPayload(writeJson(Map.of(
                 "line1", line1,
                 "landmark", landmark,
@@ -675,6 +680,25 @@ public class InboundTurnOrchestrator {
 
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                 replyMsg, route, aiCalls, lang, false, null);
+    }
+
+    private void setPendingAction(Conversation conv, String pendingAction) {
+        if (codeLookup != null) {
+            codeLookup.ensurePendingAction(pendingAction);
+        }
+        conv.setPendingAction(pendingAction);
+    }
+
+    private void ensureAiClassification(String classification) {
+        if (codeLookup != null) {
+            codeLookup.ensureAiClassification(classification);
+        }
+    }
+
+    private void ensureEscalationReason(String reason) {
+        if (codeLookup != null) {
+            codeLookup.ensureEscalationReason(reason);
+        }
     }
 
     private void saveOutcome(Shipment shipment, Conversation conv, String outcomeLabel, String actionTaken, String idempotencyKey) {

@@ -36,6 +36,7 @@ public class SlaReminderScheduler {
     private final TemplateCatalogService templates;
     private final AppProperties props;
     private final BrandConfigRepository brandRepo;
+    private final CodeLookupService codeLookup;
 
     public SlaReminderScheduler(
             ConversationRepository conversationRepo,
@@ -44,7 +45,7 @@ public class SlaReminderScheduler {
             TemplateCatalogService templates,
             AppProperties props
     ) {
-        this(conversationRepo, shipmentRepo, ledger, templates, props, null);
+        this(conversationRepo, shipmentRepo, ledger, templates, props, null, null);
     }
 
     @Autowired
@@ -54,7 +55,8 @@ public class SlaReminderScheduler {
             ConversationLedger ledger,
             TemplateCatalogService templates,
             AppProperties props,
-            BrandConfigRepository brandRepo
+            BrandConfigRepository brandRepo,
+            CodeLookupService codeLookup
     ) {
         this.conversationRepo = conversationRepo;
         this.shipmentRepo = shipmentRepo;
@@ -62,6 +64,7 @@ public class SlaReminderScheduler {
         this.templates = templates;
         this.props = props;
         this.brandRepo = brandRepo;
+        this.codeLookup = codeLookup;
     }
 
     @Scheduled(fixedDelayString = "${app.ndr.sla.scan-interval-ms:30000}")
@@ -156,6 +159,9 @@ public class SlaReminderScheduler {
 
     private void escalateTimeout(Shipment shipment, Conversation conv, Instant now) {
         conv.setStatus(ConversationStatus.ESCALATED);
+        if (codeLookup != null) {
+            codeLookup.ensureEscalationReason("SLA_NO_RESPONSE_TIMEOUT");
+        }
         conv.setEscalationReason("SLA_NO_RESPONSE_TIMEOUT");
         conv.setUpdatedAt(now);
         conversationRepo.save(conv);

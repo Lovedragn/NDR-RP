@@ -38,6 +38,34 @@ CREATE TABLE IF NOT EXISTS message_templates (
     template_key VARCHAR(80) NOT NULL UNIQUE
 );
 
+CREATE TABLE IF NOT EXISTS event_types (
+    code VARCHAR(64) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS outcome_types (
+    code VARCHAR(48) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS action_types (
+    code VARCHAR(48) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS pending_actions (
+    code VARCHAR(40) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS operation_types (
+    code VARCHAR(64) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS escalation_reasons (
+    code VARCHAR(128) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS ai_classifications (
+    code VARCHAR(64) PRIMARY KEY
+);
+
 -- =====================================================================
 -- Core Operational Tables
 -- =====================================================================
@@ -82,11 +110,11 @@ CREATE TABLE IF NOT EXISTS conversations (
     sla_reminder_sent_at      TIMESTAMPTZ,
     last_customer_message_at  TIMESTAMPTZ,
     last_outbound_at          TIMESTAMPTZ,
-    pending_action            VARCHAR(40),
+    pending_action            VARCHAR(40) REFERENCES pending_actions(code),
     pending_action_payload    JSONB,
-    last_ai_classification    VARCHAR(64),
+    last_ai_classification    VARCHAR(64) REFERENCES ai_classifications(code),
     last_ai_confidence        NUMERIC(5, 4),
-    escalation_reason         VARCHAR(128),
+    escalation_reason         VARCHAR(128) REFERENCES escalation_reasons(code),
     resolved_at               TIMESTAMPTZ,
     created_at                TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at                TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -123,7 +151,7 @@ CREATE TABLE IF NOT EXISTS shipment_events (
     shipment_id     BIGINT NOT NULL REFERENCES shipments(id),
     conversation_id BIGINT REFERENCES conversations(id),
     awb             VARCHAR(64) NOT NULL,
-    event_type      VARCHAR(64) NOT NULL,
+    event_type      VARCHAR(64) NOT NULL REFERENCES event_types(code),
     event_source    VARCHAR(32) NOT NULL CHECK (event_source IN ('WEBHOOK', 'SLA_SCHEDULER', 'OPERATOR', 'POLICY_GATE', 'TMS_CLIENT', 'CUSTOMER')),
     summary         TEXT NOT NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -141,8 +169,8 @@ CREATE TABLE IF NOT EXISTS rescue_outcomes (
     brand_code          VARCHAR(64) NOT NULL,
     reason_code         VARCHAR(64) NOT NULL,
     language            VARCHAR(16) NOT NULL REFERENCES languages(code),
-    outcome             VARCHAR(48) NOT NULL,
-    action_taken        VARCHAR(48),
+    outcome             VARCHAR(48) NOT NULL REFERENCES outcome_types(code),
+    action_taken        VARCHAR(48) REFERENCES action_types(code),
     idempotency_key     VARCHAR(160),
     resolution_seconds  BIGINT,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -153,7 +181,7 @@ CREATE INDEX IF NOT EXISTS idx_rescue_outcomes_shipment_id ON rescue_outcomes(sh
 CREATE TABLE IF NOT EXISTS idempotency_records (
     id                BIGSERIAL PRIMARY KEY,
     idempotency_key   VARCHAR(160) NOT NULL UNIQUE,
-    operation_type    VARCHAR(64) NOT NULL,
+    operation_type    VARCHAR(64) NOT NULL REFERENCES operation_types(code),
     awb               VARCHAR(64) NOT NULL,
     request_hash      VARCHAR(128),
     response_status   INTEGER,
