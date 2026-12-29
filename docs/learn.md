@@ -94,22 +94,23 @@ A: Every live Gemini call stores raw token counts and exact USD cost (`numeric(1
 ## 5. Database (PostgreSQL — ADR 0002)
 
 **Q: How many tables are in PostgreSQL and what are they for?**  
-A: **12 canonical tables** defined in `backend/src/main/resources/schema.sql`:
-1. `brand_configs` — per-brand defaults (10 TMS brands + `DEFAULT`)
-2. `shipments` — COD parcel state (`awb` unique, masked/hashed phone, `opted_out`)
-3. `conversations` — state machine per attempt (`human_takeover`, `pending_action`)
-4. `messages` — inbound/outbound log (`body_masked`, template key, AI model/intent)
-5. `shipment_events` — immutable audit timeline
-6. `rescue_outcomes` — resolution + exact `total_ai_cost_usd`
-7. `idempotency_records` — outbound TMS write deduplication
-8. `ai_usage_logs` — per-call raw token & exact USD ledger
-9. `ndr_queue` — durable intake queue (`FOR UPDATE SKIP LOCKED`)
-10. `queue_control` — single-row (`id = 1`) persistent **NDR Intake Pause** flag
-11. `user_preferences` — operator console settings
-12. `ops_users` — Ops Console accounts (demo admin seeded idempotently)
+A: **24 canonical tables** defined in `backend/src/main/resources/schema.sql` (13 lookup/reference + 11 operational):
+- **Lookup / reference (13):** `brand_configs` (dynamically upserted on NDR ingestion — no forced SQL seed rows), `ndr_reasons` (6 seeded codes), `languages` (`en`, `hi`, `ta`), `cities`, `ai_models`, `message_templates`, `event_types`, `outcome_types`, `action_types`, `pending_actions`, `operation_types`, `escalation_reasons`, `ai_classifications`.
+- **Operational (11):**
+  1. `shipments` — COD parcel state (`awb` unique, `brand_code` FK, masked phone, `opted_out`)
+  2. `conversations` — state machine per attempt (`shipment_id` FK, `human_takeover`, `pending_action` FK)
+  3. `messages` — inbound/outbound log (`conversation_id` FK, `body_masked`, template/AI model FKs)
+  4. `shipment_events` — immutable audit timeline (`shipment_id` FK, `event_type` FK)
+  5. `rescue_outcomes` — resolution snapshot (`shipment_id`, `conversation_id`, `brand_code`, `reason_code`, `language`, `outcome`, `action_taken` FKs)
+  6. `idempotency_records` — outbound TMS write deduplication (`operation_type` FK)
+  7. `ai_usage_logs` — per-call raw token & exact USD ledger (`ai_model_id` FK)
+  8. `ndr_queue` — durable intake queue (`FOR UPDATE SKIP LOCKED`)
+  9. `queue_control` — single-row (`id = 1`) persistent **NDR Intake Pause** flag
+  10. `user_preferences` — operator console settings
+  11. `ops_users` — Ops Console accounts (demo admin seeded idempotently)
 
 **Q: Why is there no Flyway?**  
-A: One idempotent `schema.sql` is applied to both local dev Postgres and Supabase Postgres, and Hibernate runs with `spring.jpa.hibernate.ddl-auto=validate` in production. That keeps the 12-table schema simple and transparent with zero migration drift.
+A: One idempotent `schema.sql` is applied to both local dev Postgres and Supabase Postgres, and Hibernate runs with `spring.jpa.hibernate.ddl-auto=validate` in production. That keeps the 24-table schema simple and transparent with zero migration drift.
 
 **Q: Why use Supabase Session Pooler port `5432` instead of `6543`?**  
 A: Port `5432` is IPv4-compatible session pooling that works cleanly with Spring Boot + Hikari (`maximum-pool-size=5` tuned for the 512 MB Render container), avoiding transaction-pooler issues and IPv6-only direct host failures.

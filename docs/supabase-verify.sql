@@ -1,12 +1,26 @@
 -- Dellivery NDR Rescue — Supabase Schema Verification Query
 -- Run in Supabase SQL Editor AFTER running backend/src/main/resources/schema.sql.
--- Expected: 12 tables present, queue_control row id=1, brand_configs >= 11 rows, ops_users >= 1 row.
+-- Expected: 24 tables present (13 lookup + 11 operational), queue_control row id=1,
+-- languages = 3 rows, ndr_reasons = 6 rows, ops_users >= 1 row.
+-- brand_configs starts empty (0 rows) and fills dynamically on NDR ingestion.
 
 SELECT table_name
 FROM information_schema.tables
 WHERE table_schema = 'public'
   AND table_name IN (
       'brand_configs',
+      'ndr_reasons',
+      'languages',
+      'cities',
+      'ai_models',
+      'message_templates',
+      'event_types',
+      'outcome_types',
+      'action_types',
+      'pending_actions',
+      'operation_types',
+      'escalation_reasons',
+      'ai_classifications',
       'shipments',
       'conversations',
       'messages',
@@ -23,6 +37,8 @@ ORDER BY table_name;
 
 SELECT
     (SELECT COUNT(*) FROM brand_configs) AS brand_configs_count,
+    (SELECT COUNT(*) FROM languages) AS languages_count,
+    (SELECT COUNT(*) FROM ndr_reasons) AS ndr_reasons_count,
     (SELECT COUNT(*) FROM queue_control WHERE id = 1) AS queue_control_row,
     (SELECT COUNT(*) FROM ops_users) AS ops_users_count,
     (SELECT COUNT(*) FROM information_schema.columns
