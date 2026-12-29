@@ -268,13 +268,7 @@ export default function LiveAgentView({
         <section className="overflow-hidden rounded-md border border-zinc-200 bg-white lg:col-span-8">
           <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-3.5">
             <div>
-              <h2 className="text-sm font-semibold text-zinc-950">
-                PostgreSQL NDR queue
-              </h2>
-              <p className="mt-0.5 text-xs text-zinc-500">
-                Completed items slide right and clear once their Starter Message
-                is dispatched.
-              </p>
+              <h2 className="text-sm font-semibold text-zinc-950">NDR queue</h2>
             </div>
             <span className="tabular-nums text-xs font-medium text-zinc-500">
               {visibleRows.length} active
@@ -296,7 +290,7 @@ export default function LiveAgentView({
                         {item.awb}
                       </span>
                       <span className="text-xs text-zinc-600">
-                        {item.brandCode || "DEFAULT"}
+                        {item.brandName || "Dellivery Partner Brand"}
                       </span>
                       <StatusPill className="border-zinc-200 bg-white text-zinc-600">
                         {item.source}
@@ -344,23 +338,6 @@ export default function LiveAgentView({
             <h2 className="text-sm font-semibold text-zinc-950">
               CPU &amp; RAM workload
             </h2>
-          </div>
-
-          <div className="mt-3 flex items-center gap-4 text-xs">
-            <span className="inline-flex items-center gap-1.5 text-zinc-700">
-              <span
-                className="h-2 w-2 rounded-full bg-blue-600"
-                aria-hidden="true"
-              />
-              CPU: <strong className="tabular-nums text-zinc-950">22%</strong>
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-zinc-700">
-              <span
-                className="h-2 w-2 rounded-full bg-emerald-600"
-                aria-hidden="true"
-              />
-              RAM: <strong className="tabular-nums text-zinc-950">44%</strong>
-            </span>
           </div>
 
           <ChartContainer
@@ -429,7 +406,7 @@ export default function LiveAgentView({
                   <p className="font-mono-data text-xs font-semibold text-zinc-950">
                     {item.awb}{" "}
                     <span className="font-sans font-normal text-zinc-500">
-                      · {item.brandCode} · retries {item.retryCount}
+                      · {item.brandName} · retries {item.retryCount}
                     </span>
                   </p>
                   <p className="mt-0.5 truncate text-xs text-rose-700">

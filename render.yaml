@@ -34,7 +34,7 @@ services:
       - key: TMS_API_KEY
         sync: false
       - key: APP_TMS_POLLING_ENABLED
-        value: "false"
+        value: "true"
       - key: WEBHOOK_PUBLIC_URL
         sync: false
       - key: TMS_WEBHOOK_SECRET
