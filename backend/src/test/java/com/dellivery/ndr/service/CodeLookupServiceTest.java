@@ -250,8 +250,56 @@ class CodeLookupServiceTest {
 
         ledger.recordOutcome(shipment, conv, "NEW_OUTCOME", "NEW_ACTION", "KEY-1");
         var outOrder = inOrder(lookupMock, outcomeRepo);
+        outOrder.verify(lookupMock).ensureBrandCode("WAKEFIT");
+        outOrder.verify(lookupMock).ensureNdrReason("ADDRESS_ISSUE");
         outOrder.verify(lookupMock).ensureOutcomeType("NEW_OUTCOME");
         outOrder.verify(lookupMock).ensureActionType("NEW_ACTION");
         outOrder.verify(outcomeRepo).save(any(RescueOutcome.class));
+    }
+
+    @Test
+    void rescueOutcomesSnapshotColumnsEnforceForeignKeysAndEnsureHelpersAreIdempotent() {
+        lookupService.ensureOutcomeType("RESCUED_REATTEMPT");
+
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome)
+                VALUES (?, ?, 'AWB-LK-1', 'UNKNOWN_BRAND', 'ADDRESS_ISSUE', 'en', 'RESCUED_REATTEMPT')
+                """, shipmentId, conversationId));
+
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome)
+                VALUES (?, ?, 'AWB-LK-1', 'WAKEFIT', 'UNKNOWN_REASON', 'en', 'RESCUED_REATTEMPT')
+                """, shipmentId, conversationId));
+
+        assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome)
+                VALUES (?, ?, 'AWB-LK-1', 'WAKEFIT', 'ADDRESS_ISSUE', 'xx', 'RESCUED_REATTEMPT')
+                """, shipmentId, conversationId));
+
+        lookupService.ensureBrandCode("WAKEFIT");
+        assertEquals("Wakefit", jdbc.queryForObject(
+                "SELECT brand_name FROM brand_configs WHERE brand_code = 'WAKEFIT'", String.class));
+
+        lookupService.ensureBrandCode("CUSTOM_BRAND");
+        lookupService.ensureBrandCode("CUSTOM_BRAND");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM brand_configs WHERE brand_code = 'CUSTOM_BRAND'", Integer.class));
+
+        lookupService.ensureNdrReason("ADDRESS_ISSUE");
+        assertEquals("Address Issue", jdbc.queryForObject(
+                "SELECT label FROM ndr_reasons WHERE code = 'ADDRESS_ISSUE'", String.class));
+
+        lookupService.ensureNdrReason("GATE_LOCKED");
+        lookupService.ensureNdrReason("GATE_LOCKED");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ndr_reasons WHERE code = 'GATE_LOCKED'", Integer.class));
+
+        jdbc.update("""
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome)
+                VALUES (?, ?, 'AWB-LK-1', 'CUSTOM_BRAND', 'GATE_LOCKED', 'en', 'RESCUED_REATTEMPT')
+                """, shipmentId, conversationId);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM rescue_outcomes WHERE brand_code = 'CUSTOM_BRAND' AND reason_code = 'GATE_LOCKED'",
+                Integer.class));
     }
 }

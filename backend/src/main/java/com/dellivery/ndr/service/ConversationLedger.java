@@ -234,6 +234,8 @@ public class ConversationLedger {
             String idempotencyKey
     ) {
         if (codeLookup != null) {
+            codeLookup.ensureBrandCode(shipment.getBrandCode());
+            codeLookup.ensureNdrReason(shipment.getReasonCode());
             codeLookup.ensureOutcomeType(outcomeLabel);
             codeLookup.ensureActionType(actionTaken);
         }

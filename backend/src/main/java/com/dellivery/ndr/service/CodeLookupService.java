@@ -46,6 +46,52 @@ public class CodeLookupService {
         ensureCode("ai_classifications", code);
     }
 
+    public void ensureBrandCode(String brandCode) {
+        if (brandCode == null || brandCode.isBlank()) {
+            return;
+        }
+        String value = brandCode.trim();
+        String label = defaultLabel(value);
+        try {
+            jdbcTemplate.update(
+                    "INSERT INTO brand_configs (brand_code, brand_name) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM brand_configs WHERE brand_code = ?)",
+                    value, label, value
+            );
+        } catch (DuplicateKeyException ignored) {
+            // Concurrent insert registered the same brand first.
+        }
+    }
+
+    public void ensureNdrReason(String reasonCode) {
+        if (reasonCode == null || reasonCode.isBlank()) {
+            return;
+        }
+        String value = reasonCode.trim();
+        String label = defaultLabel(value);
+        try {
+            jdbcTemplate.update(
+                    "INSERT INTO ndr_reasons (code, label) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM ndr_reasons WHERE code = ?)",
+                    value, label, value
+            );
+        } catch (DuplicateKeyException ignored) {
+            // Concurrent insert registered the same reason code first.
+        }
+    }
+
+    private static String defaultLabel(String code) {
+        String[] parts = code.split("_");
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (part.isEmpty()) continue;
+            if (!sb.isEmpty()) sb.append(' ');
+            sb.append(Character.toUpperCase(part.charAt(0)));
+            if (part.length() > 1) {
+                sb.append(part.substring(1).toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        return sb.isEmpty() ? code : sb.toString();
+    }
+
     private void ensureCode(String table, String code) {
         if (code == null || code.isBlank()) {
             return;
