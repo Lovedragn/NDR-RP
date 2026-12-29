@@ -12,10 +12,7 @@ import java.time.Instant;
 public class BrandConfig {
 
     @Id
-    @Column(name = "brand_code", length = 64)
-    private String brandCode;
-
-    @Column(name = "brand_name", nullable = false, length = 128)
+    @Column(name = "brand_name", length = 128)
     private String brandName;
 
     @Column(name = "created_at", nullable = false)
@@ -26,19 +23,16 @@ public class BrandConfig {
 
     public BrandConfig() {}
 
-    public BrandConfig(String brandCode, String brandName) {
-        this.brandCode = brandCode;
+    public BrandConfig(String brandName) {
         this.brandName = brandName;
         this.createdAt = Instant.now();
         this.updatedAt = this.createdAt;
     }
 
-    public BrandConfig(String brandCode, String brandName, String defaultLanguage, String supportLabel) {
-        this(brandCode, brandName);
+    public BrandConfig(String brandName, String defaultLanguage, String supportLabel) {
+        this(brandName);
     }
 
-    public String getBrandCode() { return brandCode; }
-    public void setBrandCode(String brandCode) { this.brandCode = brandCode; }
     public String getBrandName() { return brandName; }
     public void setBrandName(String brandName) { this.brandName = brandName; }
     public Instant getCreatedAt() { return createdAt; }

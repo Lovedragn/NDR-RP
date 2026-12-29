@@ -43,7 +43,7 @@ class SlaReminderSchedulerTest {
 
     private void ingestActiveNdr(String awb) {
         ingestionService.ingestNdrCreated(new NdrWebhookPayload(
-                "evt-" + awb, awb, "WAKEFIT", "Wakefit",
+                "evt-" + awb, awb, "Wakefit",
                 "Test User", "9876543210", "en", "COD", new BigDecimal("1299.00"),
                 1, "CUSTOMER_UNAVAILABLE", "Door locked", "560034", "Bengaluru", "Karnataka"
         ));

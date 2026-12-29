@@ -48,12 +48,11 @@ class ChatControllerTest {
         Shipment shipment = new Shipment();
         shipment.setId(5L);
         shipment.setAwb("AWB-CHAT-1");
-        shipment.setBrandCode("WAKEFIT");
+        shipment.setBrandName("Wakefit");
         shipment.setReasonCode("ADDRESS_ISSUE");
         shipment.setAttemptNo(1);
         shipment.setPreferredLanguage("en");
         when(shipmentRepo.findByAwb("AWB-CHAT-1")).thenReturn(Optional.of(shipment));
-        when(brandRepo.findById("WAKEFIT")).thenReturn(Optional.of(new BrandConfig("WAKEFIT", "Wakefit")));
 
         Conversation conv = new Conversation();
         conv.setId(50L);

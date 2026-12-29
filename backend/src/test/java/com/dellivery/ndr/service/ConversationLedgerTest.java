@@ -87,7 +87,7 @@ class ConversationLedgerTest {
         Shipment s = new Shipment();
         s.setId(1L);
         s.setAwb("AWB-11");
-        s.setBrandCode("WAKEFIT");
+        s.setBrandName("Wakefit");
         s.setReasonCode("ADDRESS_ISSUE");
         Conversation conv = new Conversation();
         conv.setId(11L);

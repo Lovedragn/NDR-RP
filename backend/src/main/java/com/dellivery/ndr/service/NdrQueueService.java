@@ -81,9 +81,7 @@ public class NdrQueueService {
         String awb = payload.awb().trim();
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
         String reasonCode = NdrReasonCode.normalize(payload.reasonCode());
-        String brandCode = (payload.brandCode() == null || payload.brandCode().isBlank())
-                ? "DEFAULT"
-                : payload.brandCode().trim().toUpperCase(Locale.ROOT);
+        String brandName = NdrIngestionService.normalizeBrandName(payload.brandName());
         String dedupKey = computeDedupKey(payload, ndrId);
         String payloadJson = serializePayload(payload);
         Timestamp now = Timestamp.from(Instant.now());
@@ -94,11 +92,11 @@ public class NdrQueueService {
         try {
             inserted = jdbcTemplate.update(
                     """
-                    INSERT INTO ndr_queue (dedup_key, source, awb, attempt_no, reason_code, brand_code, payload_json, status, retry_count, created_at, updated_at)
+                    INSERT INTO ndr_queue (dedup_key, source, awb, attempt_no, reason_code, brand_name, payload_json, status, retry_count, created_at, updated_at)
                     SELECT ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, 0, ?, ?
                     WHERE NOT EXISTS (SELECT 1 FROM ndr_queue WHERE dedup_key = ?)
                     """,
-                    dedupKey, source, awb, attemptNo, reasonCode, brandCode, payloadJson, STATUS_QUEUED, now, now, dedupKey
+                    dedupKey, source, awb, attemptNo, reasonCode, brandName, payloadJson, STATUS_QUEUED, now, now, dedupKey
             );
         } catch (org.springframework.dao.DuplicateKeyException race) {
             inserted = 0;
@@ -134,10 +132,8 @@ public class NdrQueueService {
             String awb = c.payload().awb().trim();
             int attemptNo = c.payload().attemptNo() == null ? 1 : c.payload().attemptNo();
             String reasonCode = NdrReasonCode.normalize(c.payload().reasonCode());
-            String brandCode = (c.payload().brandCode() == null || c.payload().brandCode().isBlank())
-                    ? "DEFAULT"
-                    : c.payload().brandCode().trim().toUpperCase(Locale.ROOT);
-            prepared.add(new PreparedRow(dedupKey, awb, attemptNo, reasonCode, brandCode, c.payload()));
+            String brandName = NdrIngestionService.normalizeBrandName(c.payload().brandName());
+            prepared.add(new PreparedRow(dedupKey, awb, attemptNo, reasonCode, brandName, c.payload()));
         }
 
         // ONE round-trip to find all existing dedup keys on this page
@@ -175,7 +171,7 @@ public class NdrQueueService {
                         row.awb(),
                         row.attemptNo(),
                         row.reasonCode(),
-                        row.brandCode(),
+                        row.brandName(),
                         serializePayload(row.payload()),
                         STATUS_QUEUED,
                         now,
@@ -185,7 +181,7 @@ public class NdrQueueService {
             }
             int[] results = jdbcTemplate.batchUpdate(
                     """
-                    INSERT INTO ndr_queue (dedup_key, source, awb, attempt_no, reason_code, brand_code, payload_json, status, retry_count, created_at, updated_at)
+                    INSERT INTO ndr_queue (dedup_key, source, awb, attempt_no, reason_code, brand_name, payload_json, status, retry_count, created_at, updated_at)
                     SELECT ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, 0, ?, ?
                     WHERE NOT EXISTS (SELECT 1 FROM ndr_queue WHERE dedup_key = ?)
                     """,
@@ -211,7 +207,7 @@ public class NdrQueueService {
             String awb,
             int attemptNo,
             String reasonCode,
-            String brandCode,
+            String brandName,
             NdrWebhookPayload payload
     ) {}
 
@@ -357,7 +353,7 @@ public class NdrQueueService {
         // Project only view columns (skip heavy payload_json blobs!)
         List<QueueItemView> activeItems = jdbcTemplate.query(
                 """
-                SELECT id, dedup_key, source, awb, attempt_no, reason_code, brand_code, status, retry_count, last_error, created_at, updated_at, processed_at
+                SELECT id, dedup_key, source, awb, attempt_no, reason_code, brand_name, status, retry_count, last_error, created_at, updated_at, processed_at
                 FROM ndr_queue
                 WHERE status IN (?, ?)
                 ORDER BY created_at ASC, id ASC
@@ -369,7 +365,7 @@ public class NdrQueueService {
 
         List<QueueItemView> failedItems = jdbcTemplate.query(
                 """
-                SELECT id, dedup_key, source, awb, attempt_no, reason_code, brand_code, status, retry_count, last_error, created_at, updated_at, processed_at
+                SELECT id, dedup_key, source, awb, attempt_no, reason_code, brand_name, status, retry_count, last_error, created_at, updated_at, processed_at
                 FROM ndr_queue
                 WHERE status = ?
                 ORDER BY updated_at DESC
@@ -404,7 +400,7 @@ public class NdrQueueService {
                 rs.getString("awb"),
                 rs.getInt("attempt_no"),
                 rs.getString("reason_code"),
-                rs.getString("brand_code"),
+                rs.getString("brand_name"),
                 rs.getString("status"),
                 rs.getInt("retry_count"),
                 rs.getString("last_error"),
@@ -446,7 +442,7 @@ public class NdrQueueService {
             String awb,
             int attemptNo,
             String reasonCode,
-            String brandCode,
+            String brandName,
             String status,
             int retryCount,
             String lastError,
@@ -462,7 +458,7 @@ public class NdrQueueService {
                     e.getAwb(),
                     e.getAttemptNo(),
                     e.getReasonCode(),
-                    e.getBrandCode(),
+                    e.getBrandName(),
                     e.getStatus(),
                     e.getRetryCount(),
                     e.getLastError(),

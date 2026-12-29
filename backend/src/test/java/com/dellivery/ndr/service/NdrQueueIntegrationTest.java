@@ -100,7 +100,7 @@ class NdrQueueIntegrationTest {
     @Test
     void webhookReturns202AndDeduplicatesUsingFallbackChain() {
         NdrWebhookPayload withEventId = new NdrWebhookPayload(
-                "evt-100", "AWB-100", "WAKEFIT", "Wakefit", "Aarav", "9876543210",
+                "evt-100", "AWB-100", "Wakefit", "Aarav", "9876543210",
                 "en", "COD", new BigDecimal("1000.00"), 1, "CUSTOMER_UNAVAILABLE",
                 "No answer", "560034", "Bengaluru", "Karnataka"
         );
@@ -131,7 +131,7 @@ class NdrQueueIntegrationTest {
 
         // Fallback to ndr_id when event_id is blank
         NdrWebhookPayload noEventId = new NdrWebhookPayload(
-                null, "AWB-101", "BOAT", "boAt", "Riya", "9876543211",
+                null, "AWB-101", "boAt", "Riya", "9876543211",
                 "en", "COD", new BigDecimal("500.00"), 1, "ADDRESS_ISSUE",
                 "Bad address", "560034", "Bengaluru", "Karnataka"
         );
@@ -150,7 +150,7 @@ class NdrQueueIntegrationTest {
 
         // New attempt on same AWB enqueues normally
         NdrWebhookPayload attempt2 = new NdrWebhookPayload(
-                null, "AWB-101", "BOAT", "boAt", "Riya", "9876543211",
+                null, "AWB-101", "boAt", "Riya", "9876543211",
                 "en", "COD", new BigDecimal("500.00"), 2, "ADDRESS_ISSUE",
                 "Second attempt", "560034", "Bengaluru", "Karnataka"
         );
@@ -160,7 +160,7 @@ class NdrQueueIntegrationTest {
 
         // Missing or legacy reason_code normalizes to OTHERS_REASON in dedup key and stored queue row
         NdrWebhookPayload legacyReason = new NdrWebhookPayload(
-                null, "AWB-102", "BOAT", "boAt", "Riya", "9876543211",
+                null, "AWB-102", "boAt", "Riya", "9876543211",
                 "en", "COD", new BigDecimal("500.00"), 1, "CUSTOMER_UNAVAILABLE",
                 "Legacy alias", "560034", "Bengaluru", "Karnataka"
         );
@@ -174,7 +174,7 @@ class NdrQueueIntegrationTest {
     @SuppressWarnings("unchecked")
     void pauseStopsDrainingAndSnapshotReflectsState() {
         NdrWebhookPayload payload = new NdrWebhookPayload(
-                "evt-pause-1", "AWB-PAUSE", "WAKEFIT", "Wakefit", "Dev", "9876543212",
+                "evt-pause-1", "AWB-PAUSE", "Wakefit", "Dev", "9876543212",
                 "en", "COD", new BigDecimal("999.00"), 1, "CUSTOMER_UNAVAILABLE",
                 "Paused test", "560034", "Bengaluru", "Karnataka"
         );
@@ -259,7 +259,7 @@ class NdrQueueIntegrationTest {
                 .thenThrow(new RuntimeException("Downstream boom"));
 
         queueService.enqueue(new NdrWebhookPayload(
-                "evt-fail-1", "AWB-FAIL", "WAKEFIT", "Wakefit", "Sam", "9876543213",
+                "evt-fail-1", "AWB-FAIL", "Wakefit", "Sam", "9876543213",
                 "en", "COD", new BigDecimal("700.00"), 1, "CUSTOMER_UNAVAILABLE",
                 "Retry test", "560034", "Bengaluru", "Karnataka"
         ), "WEBHOOK", null);
@@ -290,7 +290,7 @@ class NdrQueueIntegrationTest {
         stuck.setAwb("AWB-STUCK");
         stuck.setAttemptNo(1);
         stuck.setReasonCode("CUSTOMER_UNAVAILABLE");
-        stuck.setBrandCode("WAKEFIT");
+        stuck.setBrandName("Wakefit");
         stuck.setPayloadJson("{\"awb\":\"AWB-STUCK\",\"attemptNo\":1}");
         stuck.setStatus("PROCESSING");
         stuck.setCreatedAt(Instant.now());
@@ -307,7 +307,7 @@ class NdrQueueIntegrationTest {
     @Test
     void concurrentWorkersProcessEachRowExactlyOnce() throws Exception {
         queueService.enqueue(new NdrWebhookPayload(
-                "evt-conc-1", "AWB-CONC-1", "WAKEFIT", "Wakefit", "A", "9876543214",
+                "evt-conc-1", "AWB-CONC-1", "Wakefit", "A", "9876543214",
                 "en", "COD", new BigDecimal("500.00"), 1, "CUSTOMER_UNAVAILABLE",
                 "Conc", "560034", "Bengaluru", "Karnataka"
         ), "WEBHOOK", null);

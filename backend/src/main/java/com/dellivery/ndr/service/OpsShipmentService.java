@@ -52,7 +52,7 @@ public class OpsShipmentService {
             Map.entry("updatedAt", "updatedAt"),
             Map.entry("createdAt", "createdAt"),
             Map.entry("awb", "awb"),
-            Map.entry("brandCode", "brandCode"),
+            Map.entry("brandName", "brandName"),
             Map.entry("reasonCode", "reasonCode"),
             Map.entry("reason", "reasonCode"),
             Map.entry("preferredLanguage", "preferredLanguage"),
@@ -161,9 +161,9 @@ public class OpsShipmentService {
         // Single round-trip UNION ALL instead of 5 separate sequential DB queries
         jdbcTemplate.query(
                 """
-                SELECT 'brand' AS kind, TRIM(b.brand_name) AS val FROM shipments s JOIN brand_configs b ON b.brand_code = s.brand_code WHERE b.brand_name IS NOT NULL AND TRIM(b.brand_name) <> ''
+                SELECT 'brand' AS kind, TRIM(brand_name) AS val FROM shipments WHERE brand_name IS NOT NULL AND TRIM(brand_name) <> ''
                 UNION
-                SELECT 'brand' AS kind, TRIM(brand_name) AS val FROM brand_configs WHERE brand_name IS NOT NULL AND TRIM(brand_name) <> '' AND UPPER(brand_code) <> 'DEFAULT'
+                SELECT 'brand' AS kind, TRIM(brand_name) AS val FROM brand_configs WHERE brand_name IS NOT NULL AND TRIM(brand_name) <> ''
                 UNION
                 SELECT 'reason' AS kind, TRIM(reason_code) AS val FROM shipments WHERE reason_code IS NOT NULL AND TRIM(reason_code) <> ''
                 UNION
@@ -197,36 +197,23 @@ public class OpsShipmentService {
     }
 
     public List<EnrichedShipment> listShipments(ShipmentFilter filter) {
-        Map<String, String> brandNamesByCode = loadBrandNames(brandRepo);
         Specification<Shipment> spec = (root, query, cb) -> {
             List<Predicate> predicates = new ArrayList<>();
             if (!blank(filter.q())) {
                 String qLower = filter.q().trim().toLowerCase(Locale.ROOT);
                 String pattern = "%" + qLower + "%";
-                List<String> matchingBrandCodes = matchingBrandCodes(brandNamesByCode, qLower);
                 List<Predicate> qPredicates = new ArrayList<>(List.of(
                         cb.like(cb.lower(root.get("awb")), pattern),
-                        cb.like(cb.lower(root.get("brandCode")), pattern),
+                        cb.like(cb.lower(root.get("brandName")), pattern),
                         cb.like(cb.lower(root.get("reasonCode")), pattern),
                         cb.like(cb.lower(root.get("status")), pattern),
                         cb.like(cb.lower(cb.coalesce(root.get("customerPhoneMasked"), "")), pattern)
                 ));
-                if (!matchingBrandCodes.isEmpty()) {
-                    qPredicates.add(root.get("brandCode").in(matchingBrandCodes));
-                }
                 predicates.add(cb.or(qPredicates.toArray(Predicate[]::new)));
             }
             if (!blank(filter.brand())) {
                 String b = filter.brand().trim().toLowerCase(Locale.ROOT);
-                List<String> matchingBrandCodes = matchingBrandCodes(brandNamesByCode, b);
-                if (matchingBrandCodes.isEmpty()) {
-                    predicates.add(cb.equal(cb.lower(root.get("brandCode")), b));
-                } else {
-                    predicates.add(cb.or(
-                            cb.equal(cb.lower(root.get("brandCode")), b),
-                            root.get("brandCode").in(matchingBrandCodes)
-                    ));
-                }
+                predicates.add(cb.equal(cb.lower(root.get("brandName")), b));
             }
             if (!blank(filter.reason())) {
                 predicates.add(cb.equal(cb.lower(root.get("reasonCode")), filter.reason().trim().toLowerCase(Locale.ROOT)));
@@ -253,24 +240,15 @@ public class OpsShipmentService {
         };
 
         String requestedSort = filter.sortBy() == null ? "updatedAt" : filter.sortBy().trim();
-        boolean sortByBrandName = "brandName".equals(requestedSort) || "brand".equals(requestedSort);
         boolean ascending = "asc".equalsIgnoreCase(filter.sortDir());
         Sort.Direction direction = ascending ? Sort.Direction.ASC : Sort.Direction.DESC;
-        String sortColumn = sortByBrandName ? "updatedAt" : SORT_FIELDS.getOrDefault(requestedSort, "updatedAt");
+        String sortColumn = "brand".equals(requestedSort)
+                ? "brandName"
+                : SORT_FIELDS.getOrDefault(requestedSort, "updatedAt");
 
         List<EnrichedShipment> results = shipmentRepo.findAll(spec, Sort.by(direction, sortColumn)).stream()
-                .map(s -> toEnrichedShipment(s, brandNamesByCode))
+                .map(OpsShipmentService::toEnrichedShipment)
                 .toList();
-
-        if (sortByBrandName) {
-            Comparator<EnrichedShipment> cmp = Comparator.comparing(
-                    s -> s.brandName() == null ? "" : s.brandName(),
-                    String.CASE_INSENSITIVE_ORDER
-            );
-            results = results.stream()
-                    .sorted(ascending ? cmp : cmp.reversed())
-                    .toList();
-        }
         return results;
     }
 
@@ -419,73 +397,24 @@ public class OpsShipmentService {
             Instant updatedAt
     ) {}
 
-    public static Map<String, String> loadBrandNames(BrandConfigRepository brandRepo) {
-        Map<String, String> map = new HashMap<>();
-        if (brandRepo != null) {
-            for (BrandConfig cfg : brandRepo.findAll()) {
-                if (cfg.getBrandCode() != null && cfg.getBrandName() != null) {
-                    map.put(cfg.getBrandCode(), cfg.getBrandName());
-                }
-            }
-        }
-        return map;
-    }
-
-    public static String resolveBrandName(String brandCode, BrandConfigRepository brandRepo) {
-        if (brandCode == null || brandCode.isBlank()) {
-            return null;
-        }
-        if (brandRepo != null) {
-            return brandRepo.findById(brandCode)
-                    .map(BrandConfig::getBrandName)
-                    .filter(name -> !name.isBlank())
-                    .orElse(brandCode);
-        }
-        return brandCode;
-    }
-
     public static EnrichedShipment enrichShipment(Shipment s, BrandConfigRepository brandRepo) {
-        return new EnrichedShipment(
-                s.getId(),
-                s.getAwb(),
-                s.getBrandCode(),
-                resolveBrandName(s.getBrandCode(), brandRepo),
-                s.getCustomerName(),
-                s.getCustomerPhoneMasked(),
-                s.getPreferredLanguage(),
-                s.getPreferredLanguageLabel(),
-                s.getPaymentMode(),
-                s.getCodAmount(),
-                s.getAttemptNo(),
-                s.getReasonCode(),
-                s.getCourierRemark(),
-                s.getPincode(),
-                s.getCityId(),
-                s.isOptedOut(),
-                s.getStatus(),
-                s.getLastNdrEventId(),
-                s.getCreatedAt(),
-                s.getUpdatedAt()
-        );
+        return toEnrichedShipment(s);
     }
 
     public static List<EnrichedShipment> enrichShipments(List<Shipment> shipments, BrandConfigRepository brandRepo) {
         if (shipments == null || shipments.isEmpty()) {
             return List.of();
         }
-        Map<String, String> brandNamesByCode = loadBrandNames(brandRepo);
         return shipments.stream()
-                .map(s -> toEnrichedShipment(s, brandNamesByCode))
+                .map(OpsShipmentService::toEnrichedShipment)
                 .toList();
     }
 
-    private static EnrichedShipment toEnrichedShipment(Shipment s, Map<String, String> brandNamesByCode) {
-        String brandName = s.getBrandCode() == null ? null : brandNamesByCode.getOrDefault(s.getBrandCode(), s.getBrandCode());
+    private static EnrichedShipment toEnrichedShipment(Shipment s) {
         return new EnrichedShipment(
                 s.getId(),
                 s.getAwb(),
-                s.getBrandCode(),
-                brandName,
+                s.getBrandName(),
                 s.getCustomerName(),
                 s.getCustomerPhoneMasked(),
                 s.getPreferredLanguage(),
@@ -496,7 +425,7 @@ public class OpsShipmentService {
                 s.getReasonCode(),
                 s.getCourierRemark(),
                 s.getPincode(),
-                s.getCityId(),
+                s.getCity(),
                 s.isOptedOut(),
                 s.getStatus(),
                 s.getLastNdrEventId(),
@@ -505,23 +434,9 @@ public class OpsShipmentService {
         );
     }
 
-    private static List<String> matchingBrandCodes(Map<String, String> brandNamesByCode, String needleLower) {
-        List<String> matches = new ArrayList<>();
-        for (Map.Entry<String, String> entry : brandNamesByCode.entrySet()) {
-            String code = entry.getKey();
-            String name = entry.getValue();
-            if ((code != null && code.toLowerCase(Locale.ROOT).contains(needleLower))
-                    || (name != null && name.toLowerCase(Locale.ROOT).contains(needleLower))) {
-                matches.add(code);
-            }
-        }
-        return matches;
-    }
-
     public record EnrichedShipment(
             Long id,
             String awb,
-            String brandCode,
             String brandName,
             String customerName,
             String customerPhoneMasked,
@@ -533,7 +448,7 @@ public class OpsShipmentService {
             String reasonCode,
             String courierRemark,
             String pincode,
-            Short cityId,
+            String city,
             boolean optedOut,
             String status,
             String lastNdrEventId,
@@ -563,7 +478,7 @@ public class OpsShipmentService {
                         m.getLanguage(),
                         m.getTemplateId(),
                         m.getTemplateId() == null ? null : templateKeys.get(m.getTemplateId()),
-                        m.getAiModelId(),
+                        m.getModelName(),
                         m.getAiConfidence(),
                         m.getCreatedAt()
                 ))
@@ -592,19 +507,12 @@ public class OpsShipmentService {
         if (usage == null || usage.isEmpty()) {
             return List.of();
         }
-        Map<Short, String> modelNames = new HashMap<>();
-        if (aiModelRepo != null) {
-            for (AiModel model : aiModelRepo.findAll()) {
-                modelNames.put(model.getId(), model.getModelName());
-            }
-        }
         return usage.stream()
                 .map(u -> new EnrichedAiUsage(
                         u.getId(),
                         u.getConversationId(),
                         u.getAwb(),
-                        u.getAiModelId(),
-                        u.getAiModelId() == null ? null : modelNames.get(u.getAiModelId()),
+                        u.getModelName(),
                         u.getPromptTokens(),
                         u.getCachedInputTokens(),
                         u.getQuestionTokens(),
@@ -629,7 +537,7 @@ public class OpsShipmentService {
             String language,
             Short templateId,
             String templateKey,
-            Short aiModelId,
+            String modelName,
             BigDecimal aiConfidence,
             Instant createdAt
     ) {}
@@ -638,7 +546,6 @@ public class OpsShipmentService {
             Long id,
             Long conversationId,
             String awb,
-            Short aiModelId,
             String modelName,
             int promptTokens,
             int cachedInputTokens,

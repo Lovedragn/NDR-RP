@@ -128,7 +128,7 @@ public class ChatController {
         String activeLang = conv == null ? shipment.getPreferredLanguage() : conv.getLanguage();
         Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("awb", shipment.getAwb());
-        body.put("brandName", OpsShipmentService.resolveBrandName(shipment.getBrandCode(), brandRepo));
+        body.put("brandName", shipment.getBrandName());
         body.put("reasonCode", shipment.getReasonCode());
         body.put("attemptNo", shipment.getAttemptNo());
         body.put("optedOut", shipment.isOptedOut());

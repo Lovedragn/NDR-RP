@@ -185,9 +185,8 @@ class OpsShipmentServiceTest {
         Shipment s = new Shipment();
         s.setId(4L);
         s.setAwb("AWB-ENRICH-1");
-        s.setBrandCode("SNITCH");
+        s.setBrandName("Snitch");
         when(shipmentRepo.findByAwb("AWB-ENRICH-1")).thenReturn(Optional.of(s));
-        when(brandRepo.findById("SNITCH")).thenReturn(Optional.of(new BrandConfig("SNITCH", "Snitch")));
 
         Conversation conv = new Conversation();
         conv.setId(40L);
@@ -209,15 +208,11 @@ class OpsShipmentServiceTest {
         when(messageRepo.findByConversationIdOrderByCreatedAtAsc(40L)).thenReturn(List.of(botMsg));
         when(eventRepo.findByShipmentIdOrderByCreatedAtAsc(4L)).thenReturn(List.of());
 
-        AiModel model = new AiModel("gemini-2.5-flash");
-        model.setId((short) 3);
-        when(aiModelRepo.findAll()).thenReturn(List.of(model));
-
         AiUsageLog log = new AiUsageLog();
         log.setId(200L);
         log.setConversationId(40L);
         log.setAwb("AWB-ENRICH-1");
-        log.setAiModelId((short) 3);
+        log.setModelName("gemini-2.5-flash");
         log.setTotalTokens(120);
         log.setCostUsd(new BigDecimal("0.00010000"));
         when(aiUsageRepo.findByAwbOrderByCreatedAtAsc("AWB-ENRICH-1")).thenReturn(List.of(log));
@@ -226,7 +221,6 @@ class OpsShipmentServiceTest {
         Map<String, Object> body = service.getShipmentDetail("AWB-ENRICH-1").orElseThrow();
         OpsShipmentService.EnrichedShipment enrichedShipment =
                 (OpsShipmentService.EnrichedShipment) body.get("shipment");
-        assertEquals("SNITCH", enrichedShipment.brandCode());
         assertEquals("Snitch", enrichedShipment.brandName());
 
         List<OpsShipmentService.EnrichedMessage> messages =
@@ -240,7 +234,6 @@ class OpsShipmentServiceTest {
 
         assertEquals(1, usage.size());
         assertEquals("gemini-2.5-flash", usage.get(0).modelName());
-        assertEquals((short) 3, usage.get(0).aiModelId());
         assertEquals(120, usage.get(0).totalTokens());
     }
 }

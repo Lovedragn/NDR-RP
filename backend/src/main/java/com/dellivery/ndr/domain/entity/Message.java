@@ -39,8 +39,8 @@ public class Message {
     @Column(name = "template_id")
     private Short templateId;
 
-    @Column(name = "ai_model_id")
-    private Short aiModelId;
+    @Column(name = "model_name", length = 64)
+    private String modelName;
 
     @Column(name = "ai_confidence", precision = 5, scale = 4)
     private BigDecimal aiConfidence;
@@ -66,8 +66,8 @@ public class Message {
     public void setLanguage(String language) { this.language = language; }
     public Short getTemplateId() { return templateId; }
     public void setTemplateId(Short templateId) { this.templateId = templateId; }
-    public Short getAiModelId() { return aiModelId; }
-    public void setAiModelId(Short aiModelId) { this.aiModelId = aiModelId; }
+    public String getModelName() { return modelName; }
+    public void setModelName(String modelName) { this.modelName = modelName; }
     public BigDecimal getAiConfidence() { return aiConfidence; }
     public void setAiConfidence(BigDecimal aiConfidence) { this.aiConfidence = aiConfidence; }
     public Instant getCreatedAt() { return createdAt; }

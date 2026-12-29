@@ -140,17 +140,17 @@ public class OpsController {
     @PostMapping("/demo/sandbox-ndr")
     public ResponseEntity<?> triggerDemoSandboxNdr(@RequestBody DemoNdrRequest req) {
         String awb = blank(req.awb()) ? "DLV" + (100000 + Math.abs(UUID.randomUUID().hashCode() % 899999)) : req.awb().trim();
-        String brandCode = blank(req.brandCode()) ? "WAKEFIT" : req.brandCode().trim();
+        String brandName = blank(req.brandName()) ? (blank(req.brandCode()) ? "Wakefit" : req.brandCode().trim()) : req.brandName().trim();
         String reason = NdrReasonCode.normalize(req.reasonCode());
         int attempt = req.attemptNo() == null ? 1 : req.attemptNo();
         String lang = LanguageSupport.normalize(req.preferredLanguage());
         log.info("[OPS] POST /v1/ops/demo/sandbox-ndr awb={} brand={} reason={} attempt={} lang={}",
-                awb, brandCode, reason, attempt, lang);
+                awb, brandName, reason, attempt, lang);
 
         boolean tmsSandboxCalled = false;
         try {
             var res = tmsClient.triggerSandboxNdr(
-                    new SandboxNdrRequest(awb, brandCode, reason, req.courierRemark(), attempt, lang, req.pincode()),
+                    new SandboxNdrRequest(awb, brandName, reason, req.courierRemark(), attempt, lang, req.pincode()),
                     "SANDBOX-" + awb + "-A" + attempt);
             tmsSandboxCalled = res.success();
         } catch (Exception ignored) {
@@ -160,8 +160,7 @@ public class OpsController {
         var ingested = ingestionService.ingestNdrCreated(new NdrWebhookPayload(
                 "demo-" + awb + "-a" + attempt + "-" + System.currentTimeMillis(),
                 awb,
-                brandCode,
-                req.brandName(),
+                brandName,
                 req.customerName() == null ? "Demo Customer" : req.customerName(),
                 req.customerPhone() == null ? "9876543210" : req.customerPhone(),
                 lang,

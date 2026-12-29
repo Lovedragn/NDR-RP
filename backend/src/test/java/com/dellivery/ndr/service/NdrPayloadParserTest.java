@@ -40,7 +40,6 @@ class NdrPayloadParserTest {
         ParsedNdr parsed = parser.parseWebhook(json.getBytes(StandardCharsets.UTF_8));
         assertEquals("ndr-42", parsed.ndrId());
         assertEquals("AWB-ALIAS-42", parsed.payload().awb());
-        assertEquals("Snitch", parsed.payload().brandCode());
         assertEquals("Snitch", parsed.payload().brandName());
         assertEquals("Dev", parsed.payload().customerName());
         assertEquals("560001", parsed.payload().pincode());

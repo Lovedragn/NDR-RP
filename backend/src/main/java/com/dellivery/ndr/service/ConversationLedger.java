@@ -26,6 +26,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -47,7 +48,7 @@ public class ConversationLedger {
     private final LanguageRepository languageRepo;
     private final CodeLookupService codeLookup;
     private final Map<String, Short> templateIdCache = new ConcurrentHashMap<>();
-    private final Map<String, Short> modelIdCache = new ConcurrentHashMap<>();
+    private final Set<String> registeredModels = ConcurrentHashMap.newKeySet();
 
     public ConversationLedger(
             MessageRepository messageRepo,
@@ -111,15 +112,17 @@ public class ConversationLedger {
         );
     }
 
-    private Short resolveModelId(String modelName) {
-        if (aiModelRepo == null || modelName == null || modelName.isBlank()) {
+    private String ensureModel(String modelName) {
+        if (modelName == null || modelName.isBlank()) {
             return null;
         }
-        return modelIdCache.computeIfAbsent(modelName, name ->
-                aiModelRepo.findByModelName(name)
-                        .orElseGet(() -> aiModelRepo.save(new AiModel(name)))
-                        .getId()
-        );
+        String trimmed = modelName.trim();
+        if (aiModelRepo != null && registeredModels.add(trimmed)) {
+            if (!aiModelRepo.existsById(trimmed)) {
+                aiModelRepo.save(new AiModel(trimmed));
+            }
+        }
+        return trimmed;
     }
 
     public Message appendMessage(
@@ -157,7 +160,7 @@ public class ConversationLedger {
         ensureLanguageExists(conv.getLanguage());
         msg.setLanguage(conv.getLanguage());
         msg.setTemplateId(resolveTemplateId(templateKey));
-        msg.setAiModelId(resolveModelId(aiModel));
+        msg.setModelName(ensureModel(aiModel));
         msg.setAiConfidence(aiConfidence);
         msg.setCreatedAt(createdAt == null ? Instant.now() : createdAt);
         messageRepo.save(msg);
@@ -234,7 +237,7 @@ public class ConversationLedger {
             String idempotencyKey
     ) {
         if (codeLookup != null) {
-            codeLookup.ensureBrandCode(shipment.getBrandCode());
+            codeLookup.ensureBrandName(shipment.getBrandName());
             codeLookup.ensureNdrReason(shipment.getReasonCode());
             codeLookup.ensureOutcomeType(outcomeLabel);
             codeLookup.ensureActionType(actionTaken);
@@ -242,7 +245,7 @@ public class ConversationLedger {
         RescueOutcome outcome = new RescueOutcome();
         outcome.setShipmentId(shipment.getId());
         outcome.setConversationId(conv.getId());
-        outcome.setBrandCode(shipment.getBrandCode());
+        outcome.setBrandName(shipment.getBrandName());
         outcome.setReasonCode(shipment.getReasonCode());
         ensureLanguageExists(conv.getLanguage());
         outcome.setLanguage(conv.getLanguage());

@@ -1,6 +1,6 @@
 -- Dellivery NDR Rescue — Supabase Schema Verification Query
 -- Run in Supabase SQL Editor AFTER running backend/src/main/resources/schema.sql.
--- Expected: 24 tables present (13 lookup + 11 operational), queue_control row id=1,
+-- Expected: 28 tables present (17 lookup + 11 operational), queue_control row id=1,
 -- languages = 3 rows, ndr_reasons = 6 rows, ops_users >= 1 row.
 -- brand_configs starts empty (0 rows) and fills dynamically on NDR ingestion.
 
@@ -13,6 +13,10 @@ WHERE table_schema = 'public'
       'languages',
       'cities',
       'ai_models',
+      'payment_modes',
+      'shipment_statuses',
+      'conversation_statuses',
+      'queue_statuses',
       'message_templates',
       'event_types',
       'outcome_types',

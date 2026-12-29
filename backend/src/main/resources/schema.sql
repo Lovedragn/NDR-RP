@@ -7,8 +7,7 @@
 -- =====================================================================
 
 CREATE TABLE IF NOT EXISTS brand_configs (
-    brand_code  VARCHAR(64) PRIMARY KEY,
-    brand_name  VARCHAR(128) NOT NULL,
+    brand_name  VARCHAR(128) PRIMARY KEY,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -24,13 +23,27 @@ CREATE TABLE IF NOT EXISTS languages (
 );
 
 CREATE TABLE IF NOT EXISTS cities (
-    id   SMALLSERIAL PRIMARY KEY,
-    name VARCHAR(100) NOT NULL UNIQUE
+    name VARCHAR(100) PRIMARY KEY
 );
 
 CREATE TABLE IF NOT EXISTS ai_models (
-    id         SMALLSERIAL PRIMARY KEY,
-    model_name VARCHAR(64) NOT NULL UNIQUE
+    model_name VARCHAR(64) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS payment_modes (
+    code VARCHAR(24) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS shipment_statuses (
+    code VARCHAR(40) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS conversation_statuses (
+    code VARCHAR(40) PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS queue_statuses (
+    code VARCHAR(24) PRIMARY KEY
 );
 
 CREATE TABLE IF NOT EXISTS message_templates (
@@ -73,26 +86,25 @@ CREATE TABLE IF NOT EXISTS ai_classifications (
 CREATE TABLE IF NOT EXISTS shipments (
     id                    BIGSERIAL PRIMARY KEY,
     awb                   VARCHAR(64) NOT NULL UNIQUE,
-    brand_code            VARCHAR(64) NOT NULL REFERENCES brand_configs(brand_code),
+    brand_name            VARCHAR(128) NOT NULL REFERENCES brand_configs(brand_name),
     customer_name         VARCHAR(160),
     customer_phone_masked VARCHAR(32),
     preferred_language    VARCHAR(16) NOT NULL DEFAULT 'en' REFERENCES languages(code),
-    payment_mode          VARCHAR(24) NOT NULL DEFAULT 'COD' CHECK (payment_mode IN ('COD', 'PREPAID')),
+    payment_mode          VARCHAR(24) NOT NULL DEFAULT 'COD' REFERENCES payment_modes(code),
     cod_amount            NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (cod_amount >= 0),
     attempt_no            INTEGER NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
     reason_code           VARCHAR(64) NOT NULL REFERENCES ndr_reasons(code),
     courier_remark        VARCHAR(255),
     pincode               VARCHAR(16),
-    city_id               SMALLINT REFERENCES cities(id),
-    opted_out             BOOLEAN NOT NULL DEFAULT FALSE,
-    status                VARCHAR(40) NOT NULL DEFAULT 'NDR_OPEN' CHECK (status IN ('NDR_OPEN', 'ESCALATED', 'OPTED_OUT', 'RTO_INITIATED', 'RTO_CONFIRMED', 'RESCUED_REATTEMPT', 'RESCUED_ADDRESS_UPDATE', 'RESCUED_PREPAID_SWITCH', 'ACTION_FAILED')),
+    city                  VARCHAR(100) REFERENCES cities(name),
+    status                VARCHAR(40) NOT NULL DEFAULT 'NDR_OPEN' REFERENCES shipment_statuses(code),
     last_ndr_event_id     VARCHAR(128),
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_shipments_brand_code ON shipments(brand_code);
-CREATE INDEX IF NOT EXISTS idx_shipments_city_id ON shipments(city_id);
+CREATE INDEX IF NOT EXISTS idx_shipments_brand_name ON shipments(brand_name);
+CREATE INDEX IF NOT EXISTS idx_shipments_city ON shipments(city);
 CREATE INDEX IF NOT EXISTS idx_shipments_reason_code ON shipments(reason_code);
 CREATE INDEX IF NOT EXISTS idx_shipments_status ON shipments(status);
 CREATE INDEX IF NOT EXISTS idx_shipments_language ON shipments(preferred_language);
@@ -103,7 +115,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     id                        BIGSERIAL PRIMARY KEY,
     shipment_id               BIGINT NOT NULL REFERENCES shipments(id),
     attempt_no                INTEGER NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
-    status                    VARCHAR(40) NOT NULL DEFAULT 'CREATED' CHECK (status IN ('CREATED', 'WAITING_FOR_CUSTOMER', 'COLLECTING_DETAILS', 'WAITING_FOR_CONFIRMATION', 'ACTION_PENDING', 'RESOLVED', 'ESCALATED', 'OPTED_OUT')),
+    status                    VARCHAR(40) NOT NULL DEFAULT 'CREATED' REFERENCES conversation_statuses(code),
     language                  VARCHAR(16) NOT NULL DEFAULT 'en' REFERENCES languages(code),
     human_takeover            BOOLEAN NOT NULL DEFAULT FALSE,
     sla_reminder_sent_at      TIMESTAMPTZ,
@@ -133,7 +145,7 @@ CREATE TABLE IF NOT EXISTS messages (
     body_masked     TEXT NOT NULL,
     language        VARCHAR(16) NOT NULL DEFAULT 'en' REFERENCES languages(code),
     template_id     SMALLINT REFERENCES message_templates(id),
-    ai_model_id     SMALLINT REFERENCES ai_models(id),
+    model_name      VARCHAR(64) REFERENCES ai_models(model_name),
     ai_confidence   NUMERIC(5, 4),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -141,7 +153,7 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_outbound_conv ON messages(conversation_id) WHERE direction = 'OUTBOUND';
 CREATE INDEX IF NOT EXISTS idx_messages_template_id ON messages(template_id);
-CREATE INDEX IF NOT EXISTS idx_messages_ai_model_id ON messages(ai_model_id);
+CREATE INDEX IF NOT EXISTS idx_messages_model_name ON messages(model_name);
 
 CREATE TABLE IF NOT EXISTS shipment_events (
     id              BIGSERIAL PRIMARY KEY,
@@ -160,7 +172,7 @@ CREATE TABLE IF NOT EXISTS rescue_outcomes (
     id                  BIGSERIAL PRIMARY KEY,
     shipment_id         BIGINT NOT NULL REFERENCES shipments(id),
     conversation_id     BIGINT NOT NULL UNIQUE REFERENCES conversations(id),
-    brand_code          VARCHAR(64) NOT NULL REFERENCES brand_configs(brand_code),
+    brand_name          VARCHAR(128) NOT NULL REFERENCES brand_configs(brand_name),
     reason_code         VARCHAR(64) NOT NULL REFERENCES ndr_reasons(code),
     language            VARCHAR(16) NOT NULL REFERENCES languages(code),
     outcome             VARCHAR(48) NOT NULL REFERENCES outcome_types(code),
@@ -189,7 +201,7 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
     id                    BIGSERIAL PRIMARY KEY,
     conversation_id       BIGINT REFERENCES conversations(id),
     awb                   VARCHAR(64),
-    ai_model_id           SMALLINT NOT NULL REFERENCES ai_models(id),
+    model_name            VARCHAR(64) NOT NULL REFERENCES ai_models(model_name),
     prompt_tokens         INTEGER NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),
     cached_input_tokens   INTEGER NOT NULL DEFAULT 0 CHECK (cached_input_tokens >= 0),
     question_tokens       INTEGER NOT NULL DEFAULT 0 CHECK (question_tokens >= 0),
@@ -203,7 +215,7 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
 
 CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_conv ON ai_usage_logs(conversation_id);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_awb ON ai_usage_logs(awb);
-CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_model_id ON ai_usage_logs(ai_model_id);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_model_name ON ai_usage_logs(model_name);
 
 CREATE TABLE IF NOT EXISTS ndr_queue (
     id             BIGSERIAL PRIMARY KEY,
@@ -212,9 +224,9 @@ CREATE TABLE IF NOT EXISTS ndr_queue (
     awb            VARCHAR(64) NOT NULL,
     attempt_no     INTEGER NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
     reason_code    VARCHAR(64) REFERENCES ndr_reasons(code),
-    brand_code     VARCHAR(64),
+    brand_name     VARCHAR(128),
     payload_json   JSONB NOT NULL,
-    status         VARCHAR(24) NOT NULL DEFAULT 'QUEUED' CHECK (status IN ('QUEUED', 'PROCESSING', 'SENT', 'RETRY_WAIT', 'FAILED')),
+    status         VARCHAR(24) NOT NULL DEFAULT 'QUEUED' REFERENCES queue_statuses(code),
     retry_count    INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
     last_error     TEXT,
     created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -293,4 +305,44 @@ INSERT INTO ndr_reasons (code, label) VALUES
     ('FUTURE_DELIVERY_REQUESTED', 'Future Delivery Requested'),
     ('ADDRESS_ISSUE', 'Address Issue'),
     ('OTHERS_REASON', 'Others')
+ON CONFLICT (code) DO NOTHING;
+
+-- Seed canonical payment modes
+INSERT INTO payment_modes (code) VALUES
+    ('COD'),
+    ('PREPAID')
+ON CONFLICT (code) DO NOTHING;
+
+-- Seed canonical shipment statuses
+INSERT INTO shipment_statuses (code) VALUES
+    ('NDR_OPEN'),
+    ('ESCALATED'),
+    ('OPTED_OUT'),
+    ('RTO_INITIATED'),
+    ('RTO_CONFIRMED'),
+    ('RESCUED_REATTEMPT'),
+    ('RESCUED_ADDRESS_UPDATE'),
+    ('RESCUED_PREPAID_SWITCH'),
+    ('ACTION_FAILED')
+ON CONFLICT (code) DO NOTHING;
+
+-- Seed canonical conversation statuses
+INSERT INTO conversation_statuses (code) VALUES
+    ('CREATED'),
+    ('WAITING_FOR_CUSTOMER'),
+    ('COLLECTING_DETAILS'),
+    ('WAITING_FOR_CONFIRMATION'),
+    ('ACTION_PENDING'),
+    ('RESOLVED'),
+    ('ESCALATED'),
+    ('OPTED_OUT')
+ON CONFLICT (code) DO NOTHING;
+
+-- Seed canonical queue statuses
+INSERT INTO queue_statuses (code) VALUES
+    ('QUEUED'),
+    ('PROCESSING'),
+    ('SENT'),
+    ('RETRY_WAIT'),
+    ('FAILED')
 ON CONFLICT (code) DO NOTHING;

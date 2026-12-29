@@ -511,9 +511,7 @@ public class InboundTurnOrchestrator {
                     warm, "PINCODE_UNSERVICEABLE", aiCalls, lang, false, null);
         }
 
-        String fallbackCity = (cityRepo != null && shipment.getCityId() != null)
-                ? cityRepo.findById(shipment.getCityId()).map(City::getName).orElse("")
-                : "";
+        String fallbackCity = shipment.getCity() != null ? shipment.getCity() : "";
         String resolvedCity = (requestedCity != null && !requestedCity.isBlank())
                 ? requestedCity
                 : (serviceability.city() != null && !serviceability.city().isBlank()

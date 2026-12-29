@@ -24,8 +24,8 @@ public class AiUsageLog {
     @Column(name = "awb", length = 64)
     private String awb;
 
-    @Column(name = "ai_model_id", nullable = false)
-    private Short aiModelId;
+    @Column(name = "model_name", nullable = false, length = 64)
+    private String modelName;
 
     @Column(name = "prompt_tokens", nullable = false)
     private int promptTokens = 0;
@@ -62,8 +62,8 @@ public class AiUsageLog {
     public void setConversationId(Long conversationId) { this.conversationId = conversationId; }
     public String getAwb() { return awb; }
     public void setAwb(String awb) { this.awb = awb; }
-    public Short getAiModelId() { return aiModelId; }
-    public void setAiModelId(Short aiModelId) { this.aiModelId = aiModelId; }
+    public String getModelName() { return modelName; }
+    public void setModelName(String modelName) { this.modelName = modelName; }
     public int getPromptTokens() { return promptTokens; }
     public void setPromptTokens(int promptTokens) { this.promptTokens = promptTokens; }
     public int getCachedInputTokens() { return cachedInputTokens; }

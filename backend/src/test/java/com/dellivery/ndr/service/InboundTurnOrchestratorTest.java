@@ -101,7 +101,7 @@ class InboundTurnOrchestratorTest {
 
     private String ingest(String awb, String lang, int attemptNo, String reason) {
         var res = ingestionService.ingestNdrCreated(new NdrWebhookPayload(
-                "evt-" + awb + "-" + attemptNo, awb, "WAKEFIT", "Wakefit",
+                "evt-" + awb + "-" + attemptNo, awb, "Wakefit",
                 "Test User", "9876543210", lang, "COD", new BigDecimal("1299.00"),
                 attemptNo, reason, "Customer unavailable", "560034", "Bengaluru", "Karnataka"
         ));
@@ -111,7 +111,7 @@ class InboundTurnOrchestratorTest {
     @Test
     void deduplicatesDuplicateNdrWebhookForSameAwbAndEvent() {
         String awb = uniqueAwb();
-        var payload = new NdrWebhookPayload("evt-dup-1", awb, "BOAT", "boAt",
+        var payload = new NdrWebhookPayload("evt-dup-1", awb, "boAt",
                 "User", "9876543210", "en", "COD", BigDecimal.TEN, 1,
                 "CUSTOMER_UNAVAILABLE", "Door locked", "560034", "Bengaluru", "KA");
         assertFalse(ingestionService.ingestNdrCreated(payload).deduplicated());

@@ -5,6 +5,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;
 
-public interface CityRepository extends JpaRepository<City, Short> {
-    Optional<City> findByNameIgnoreCase(String name);
+public interface CityRepository extends JpaRepository<City, String> {
+    default Optional<City> findByNameIgnoreCase(String name) {
+        return name == null ? Optional.empty() : findById(name);
+    }
 }

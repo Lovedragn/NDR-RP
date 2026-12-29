@@ -109,14 +109,15 @@ public class NdrIngestionService {
         this.languageRepo = languageRepo;
     }
 
-    private Short resolveCityId(String cityName) {
-        if (cityRepo == null || cityName == null || cityName.isBlank()) {
+    private String ensureCity(String cityName) {
+        if (cityName == null || cityName.isBlank()) {
             return null;
         }
         String trimmed = cityName.trim();
-        return cityRepo.findByNameIgnoreCase(trimmed)
-                .orElseGet(() -> cityRepo.save(new City(trimmed)))
-                .getId();
+        if (cityRepo != null && !cityRepo.existsById(trimmed)) {
+            cityRepo.save(new City(trimmed));
+        }
+        return trimmed;
     }
 
     private void ensureReasonExists(NdrReasonCode code) {
@@ -138,7 +139,7 @@ public class NdrIngestionService {
                 ? "ndr-" + awb + "-a" + (payload.attemptNo() == null ? 1 : payload.attemptNo())
                 : payload.eventId().trim();
         log.info("[INGEST] Triggered ingestNdrCreated awb={} eventId={} brand={} attempt={} reason={} lang={}",
-                awb, eventId, payload.brandCode(), payload.attemptNo(), payload.reasonCode(), payload.preferredLanguage());
+                awb, eventId, payload.brandName(), payload.attemptNo(), payload.reasonCode(), payload.preferredLanguage());
 
         // Redis dedup lock + DB check
         if (!redis.acquireDedupLock(awb, eventId)) {
@@ -157,14 +158,15 @@ public class NdrIngestionService {
                     "DEDUPLICATED", "Duplicate NDR event ignored by DB check.");
         }
 
-        BrandConfig brand = ensureBrandConfig(payload.brandCode(), payload.brandName());
+        BrandConfig brand = ensureBrandConfig(payload.brandName());
         String preferredLang = LanguageSupport.normalize(payload.preferredLanguage());
         ensureLanguageExists(preferredLang);
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
 
         Shipment shipment = existingOpt.orElseGet(Shipment::new);
+        boolean alreadyOptedOut = shipment.isOptedOut();
         shipment.setAwb(awb);
-        shipment.setBrandCode(brand.getBrandCode());
+        shipment.setBrandName(brand.getBrandName());
         if (payload.customerName() != null) shipment.setCustomerName(payload.customerName());
         if (payload.customerPhone() != null) {
             shipment.setCustomerPhoneMasked(pii.maskPhone(payload.customerPhone()));
@@ -179,9 +181,11 @@ public class NdrIngestionService {
         shipment.setReasonCode(canonicalReason.name());
         shipment.setCourierRemark(payload.courierRemark());
         shipment.setPincode(payload.pincode());
-        shipment.setCityId(resolveCityId(payload.city()));
+        shipment.setCity(ensureCity(payload.city()));
         shipment.setLastNdrEventId(eventId);
-        shipment.setStatus("NDR_OPEN");
+        if (!alreadyOptedOut) {
+            shipment.setStatus("NDR_OPEN");
+        }
         shipment.setUpdatedAt(Instant.now());
         shipment = shipmentRepo.save(shipment);
 
@@ -213,7 +217,9 @@ public class NdrIngestionService {
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
 
-            shipment.setStatus("RTO_INITIATED");
+            if (!alreadyOptedOut) {
+                shipment.setStatus("RTO_INITIATED");
+            }
             shipment.setUpdatedAt(Instant.now());
             shipmentRepo.save(shipment);
 
@@ -223,7 +229,7 @@ public class NdrIngestionService {
                     "Auto-RTO executed (key=" + key + ", success=" + rtoResult.success() + ", zero AI calls)");
 
             // Zero outbound messages if already opted out
-            if (!shipment.isOptedOut()) {
+            if (!alreadyOptedOut) {
                 saveOutboundMessage(conv, awb, "TPL_AUTO_RTO",
                         "Your shipment (" + awb + ") has exceeded maximum delivery attempts and is being returned to origin (RTO).");
             }
@@ -261,48 +267,27 @@ public class NdrIngestionService {
         ledger.appendMessage(conv, awb, "OUTBOUND", "BOT", "TEXT", body, tplKey, null, null);
     }
 
-    private BrandConfig ensureBrandConfig(String rawBrandCode, String rawBrandName) {
-        String brandCode = normalizeBrandCode(rawBrandCode);
-        Optional<BrandConfig> existing = brandRepo.findById(brandCode);
+    private BrandConfig ensureBrandConfig(String rawBrandName) {
+        String brandName = normalizeBrandName(rawBrandName);
+        Optional<BrandConfig> existing = brandRepo.findById(brandName);
         if (existing.isPresent()) {
             return existing.get();
         }
-        String displayName = (rawBrandName != null && !rawBrandName.isBlank())
-                ? rawBrandName.trim()
-                : defaultBrandName(brandCode);
-        BrandConfig created = new BrandConfig(brandCode, displayName);
+        BrandConfig created = new BrandConfig(brandName);
         BrandConfig saved = brandRepo.save(created);
         return saved != null ? saved : created;
     }
 
-    private static String normalizeBrandCode(String raw) {
-        if (raw == null || raw.isBlank()) return "DEFAULT";
-        String candidate = raw.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "_");
-        candidate = candidate.replaceAll("^_+|_+$", "");
-        return candidate.isEmpty() ? "DEFAULT" : candidate;
-    }
-
-    private static String defaultBrandName(String brandCode) {
-        if ("DEFAULT".equals(brandCode)) {
+    public static String normalizeBrandName(String raw) {
+        if (raw == null || raw.isBlank()) {
             return "Dellivery Partner Brand";
         }
-        String[] parts = brandCode.split("_");
-        StringBuilder sb = new StringBuilder();
-        for (String part : parts) {
-            if (part.isEmpty()) continue;
-            if (!sb.isEmpty()) sb.append(' ');
-            sb.append(part.charAt(0));
-            if (part.length() > 1) {
-                sb.append(part.substring(1).toLowerCase(Locale.ROOT));
-            }
-        }
-        return sb.isEmpty() ? brandCode : sb.toString();
+        return raw.trim();
     }
 
     public record NdrWebhookPayload(
             String eventId,
             String awb,
-            String brandCode,
             String brandName,
             String customerName,
             String customerPhone,

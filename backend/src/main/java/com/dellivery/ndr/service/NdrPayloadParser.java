@@ -64,8 +64,7 @@ public final class NdrPayloadParser {
             ndrId = firstText(scopes, "id");
         }
         String awb = firstText(scopes, "awb", "shipment_awb", "tracking_number");
-        String brandCode = firstText(scopes, "brand_code", "brandCode", "brand");
-        String brandName = firstText(scopes, "brand_name", "brandName", "brand");
+        String brandName = firstText(scopes, "brand_name", "brandName", "brand", "brand_code", "brandCode");
         String customerName = firstText(scopes, "customer_name", "customerName", "name");
         String customerPhone = firstText(scopes, "customer_phone", "customerPhone", "phone");
         String preferredLanguage = firstText(scopes, "preferred_language", "preferredLanguage", "language");
@@ -81,7 +80,6 @@ public final class NdrPayloadParser {
         NdrWebhookPayload payload = new NdrWebhookPayload(
                 eventId,
                 awb,
-                brandCode,
                 brandName,
                 customerName,
                 customerPhone,

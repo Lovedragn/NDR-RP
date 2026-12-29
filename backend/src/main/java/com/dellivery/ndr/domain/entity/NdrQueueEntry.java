@@ -34,8 +34,8 @@ public class NdrQueueEntry {
     @Column(name = "reason_code", length = 64)
     private String reasonCode;
 
-    @Column(name = "brand_code", length = 64)
-    private String brandCode;
+    @Column(name = "brand_name", length = 128)
+    private String brandName;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "payload_json", nullable = false, columnDefinition = "jsonb")
@@ -73,8 +73,8 @@ public class NdrQueueEntry {
     public void setAttemptNo(int attemptNo) { this.attemptNo = attemptNo; }
     public String getReasonCode() { return reasonCode; }
     public void setReasonCode(String reasonCode) { this.reasonCode = reasonCode; }
-    public String getBrandCode() { return brandCode; }
-    public void setBrandCode(String brandCode) { this.brandCode = brandCode; }
+    public String getBrandName() { return brandName; }
+    public void setBrandName(String brandName) { this.brandName = brandName; }
     public String getPayloadJson() { return payloadJson; }
     public void setPayloadJson(String payloadJson) { this.payloadJson = payloadJson; }
     public String getStatus() { return status; }

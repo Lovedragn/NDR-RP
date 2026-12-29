@@ -22,8 +22,8 @@ public class Shipment {
     @Column(name = "awb", nullable = false, unique = true, length = 64)
     private String awb;
 
-    @Column(name = "brand_code", nullable = false, length = 64)
-    private String brandCode;
+    @Column(name = "brand_name", nullable = false, length = 128)
+    private String brandName;
 
     @Column(name = "customer_name", length = 160)
     private String customerName;
@@ -52,11 +52,8 @@ public class Shipment {
     @Column(name = "pincode", length = 16)
     private String pincode;
 
-    @Column(name = "city_id")
-    private Short cityId;
-
-    @Column(name = "opted_out", nullable = false)
-    private boolean optedOut = false;
+    @Column(name = "city", length = 100)
+    private String city;
 
     @Column(name = "status", nullable = false, length = 40)
     private String status = "NDR_OPEN";
@@ -76,8 +73,8 @@ public class Shipment {
     public void setId(Long id) { this.id = id; }
     public String getAwb() { return awb; }
     public void setAwb(String awb) { this.awb = awb; }
-    public String getBrandCode() { return brandCode; }
-    public void setBrandCode(String brandCode) { this.brandCode = brandCode; }
+    public String getBrandName() { return brandName; }
+    public void setBrandName(String brandName) { this.brandName = brandName; }
     public String getCustomerName() { return customerName; }
     public void setCustomerName(String customerName) { this.customerName = customerName; }
     public String getCustomerPhoneMasked() { return customerPhoneMasked; }
@@ -97,10 +94,16 @@ public class Shipment {
     public void setCourierRemark(String courierRemark) { this.courierRemark = courierRemark; }
     public String getPincode() { return pincode; }
     public void setPincode(String pincode) { this.pincode = pincode; }
-    public Short getCityId() { return cityId; }
-    public void setCityId(Short cityId) { this.cityId = cityId; }
-    public boolean isOptedOut() { return optedOut; }
-    public void setOptedOut(boolean optedOut) { this.optedOut = optedOut; }
+    public String getCity() { return city; }
+    public void setCity(String city) { this.city = city; }
+    public boolean isOptedOut() { return "OPTED_OUT".equals(status); }
+    public void setOptedOut(boolean optedOut) {
+        if (optedOut) {
+            this.status = "OPTED_OUT";
+        } else if ("OPTED_OUT".equals(this.status)) {
+            this.status = "NDR_OPEN";
+        }
+    }
     public String getStatus() { return status; }
     public void setStatus(String status) { this.status = status; }
     public String getLastNdrEventId() { return lastNdrEventId; }

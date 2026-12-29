@@ -169,8 +169,9 @@ public class WebhookController {
             String state
     ) {
         public NdrWebhookPayload toPayload() {
+            String resolvedBrandName = (brandName != null && !brandName.isBlank()) ? brandName : brandCode;
             return new NdrWebhookPayload(
-                    eventId, awb, brandCode, brandName, customerName, customerPhone,
+                    eventId, awb, resolvedBrandName, customerName, customerPhone,
                     preferredLanguage, paymentMode, codAmount, attemptNo, reasonCode,
                     courierRemark, pincode, city, state
             );

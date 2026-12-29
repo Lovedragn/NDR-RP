@@ -138,11 +138,7 @@ public class SlaReminderScheduler {
     }
 
     private void sendReminder(Shipment shipment, Conversation conv, Instant now) {
-        String brandName = (brandRepo == null || shipment.getBrandCode() == null)
-                ? shipment.getBrandCode()
-                : brandRepo.findById(shipment.getBrandCode())
-                        .map(BrandConfig::getBrandName)
-                        .orElse(shipment.getBrandCode());
+        String brandName = shipment.getBrandName();
         String text = templates.slaReminder(brandName, shipment.getAwb(), conv.getLanguage());
         ledger.appendMessage(conv, shipment.getAwb(), "OUTBOUND", "BOT", "TEXT", text, "TPL_SLA_REMINDER", null, null, now);
 

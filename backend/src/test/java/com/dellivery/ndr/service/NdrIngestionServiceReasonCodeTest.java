@@ -62,9 +62,8 @@ class NdrIngestionServiceReasonCodeTest {
 
         when(redis.acquireDedupLock(any(), any())).thenReturn(true);
         when(shipmentRepo.findByAwb(any())).thenReturn(Optional.empty());
-        when(brandRepo.existsById("WAKEFIT")).thenReturn(true);
-        when(brandRepo.findById("WAKEFIT"))
-                .thenReturn(Optional.of(new BrandConfig("WAKEFIT", "Wakefit", "en", "Delivery Support")));
+        when(brandRepo.findById("Wakefit"))
+                .thenReturn(Optional.of(new BrandConfig("Wakefit")));
         when(shipmentRepo.save(any())).thenAnswer(inv -> {
             Shipment s = inv.getArgument(0);
             s.setId(1L);
@@ -212,7 +211,7 @@ class NdrIngestionServiceReasonCodeTest {
     void routesAllNineMatrixRowsToExpectedStarterTemplate(String reasonCode, String remark, String expectedTemplate) {
         NdrIngestionService.IngestionResult result = service.ingestNdrCreated(
                 new NdrWebhookPayload(
-                        "evt-rc-1", "AWB-RC-1", "WAKEFIT", "Wakefit", "Aarav", "9876543210",
+                        "evt-rc-1", "AWB-RC-1", "Wakefit", "Aarav", "9876543210",
                         "en", "COD", new BigDecimal("1000.00"), 1, reasonCode,
                         remark, "560034", "Bengaluru", "Karnataka"
                 )
@@ -230,20 +229,20 @@ class NdrIngestionServiceReasonCodeTest {
         when(brandRepo.findById(any())).thenAnswer(inv -> Optional.ofNullable(store.get(inv.getArgument(0))));
         when(brandRepo.save(any(BrandConfig.class))).thenAnswer(inv -> {
             BrandConfig cfg = inv.getArgument(0);
-            store.put(cfg.getBrandCode(), cfg);
+            store.put(cfg.getBrandName(), cfg);
             return cfg;
         });
 
         NdrIngestionService.IngestionResult first = service.ingestNdrCreated(
                 new NdrWebhookPayload(
-                        "evt-new-1", "AWB-NEW-1", "acme co", "Acme Co", "Aarav", "9876543210",
+                        "evt-new-1", "AWB-NEW-1", "Acme Co", "Aarav", "9876543210",
                         "en", "COD", new BigDecimal("500.00"), 1, "ADDRESS_ISSUE",
                         "Landmark missing", "560034", "Bengaluru", "Karnataka"
                 )
         );
         NdrIngestionService.IngestionResult second = service.ingestNdrCreated(
                 new NdrWebhookPayload(
-                        "evt-new-2", "AWB-NEW-2", "ACME_CO", "Acme Renamed", "Diya", "9876543211",
+                        "evt-new-2", "AWB-NEW-2", "Acme Co", "Diya", "9876543211",
                         "en", "COD", new BigDecimal("700.00"), 1, "COD_NOT_READY",
                         "No cash", "560034", "Bengaluru", "Karnataka"
                 )
@@ -252,23 +251,23 @@ class NdrIngestionServiceReasonCodeTest {
         assertEquals("WAITING_FOR_CUSTOMER", first.status());
         assertEquals("WAITING_FOR_CUSTOMER", second.status());
         assertEquals(1, store.size());
-        assertEquals("Acme Co", store.get("ACME_CO").getBrandName());
+        assertEquals("Acme Co", store.get("Acme Co").getBrandName());
         verify(brandRepo, times(1)).save(any(BrandConfig.class));
 
         ArgumentCaptor<Shipment> shipmentCaptor = ArgumentCaptor.forClass(Shipment.class);
         verify(shipmentRepo, times(2)).save(shipmentCaptor.capture());
-        assertEquals("ACME_CO", shipmentCaptor.getAllValues().get(0).getBrandCode());
-        assertEquals("ACME_CO", shipmentCaptor.getAllValues().get(1).getBrandCode());
+        assertEquals("Acme Co", shipmentCaptor.getAllValues().get(0).getBrandName());
+        assertEquals("Acme Co", shipmentCaptor.getAllValues().get(1).getBrandName());
     }
 
     @Test
-    void upsertsUnseenBrandWithHumanizedFallbackNameWhenBrandNameMissing() {
-        when(brandRepo.findById("SUPER_SHOES")).thenReturn(Optional.empty());
+    void upsertsDefaultBrandWhenIncomingBrandNameIsBlank() {
+        when(brandRepo.findById("Dellivery Partner Brand")).thenReturn(Optional.empty());
         when(brandRepo.save(any(BrandConfig.class))).thenAnswer(inv -> inv.getArgument(0));
 
         service.ingestNdrCreated(
                 new NdrWebhookPayload(
-                        "evt-fb-1", "AWB-FB-1", "super-shoes", null, "Aarav", "9876543210",
+                        "evt-def-1", "AWB-DEF-1", "  ", "Aarav", "9876543210",
                         "en", "COD", new BigDecimal("999.00"), 1, "ADDRESS_ISSUE",
                         "Need landmark", "560034", "Bengaluru", "Karnataka"
                 )
@@ -276,27 +275,29 @@ class NdrIngestionServiceReasonCodeTest {
 
         ArgumentCaptor<BrandConfig> brandCaptor = ArgumentCaptor.forClass(BrandConfig.class);
         verify(brandRepo).save(brandCaptor.capture());
-        assertEquals("SUPER_SHOES", brandCaptor.getValue().getBrandCode());
-        assertEquals("Super Shoes", brandCaptor.getValue().getBrandName());
-    }
-
-    @Test
-    void upsertsDefaultBrandWhenIncomingBrandCodeIsBlank() {
-        when(brandRepo.findById("DEFAULT")).thenReturn(Optional.empty());
-        when(brandRepo.save(any(BrandConfig.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        service.ingestNdrCreated(
-                new NdrWebhookPayload(
-                        "evt-def-1", "AWB-DEF-1", "  ", null, "Aarav", "9876543210",
-                        "en", "COD", new BigDecimal("999.00"), 1, "ADDRESS_ISSUE",
-                        "Need landmark", "560034", "Bengaluru", "Karnataka"
-                )
-        );
-
-        ArgumentCaptor<BrandConfig> brandCaptor = ArgumentCaptor.forClass(BrandConfig.class);
-        verify(brandRepo).save(brandCaptor.capture());
-        assertEquals("DEFAULT", brandCaptor.getValue().getBrandCode());
         assertEquals("Dellivery Partner Brand", brandCaptor.getValue().getBrandName());
+    }
+
+    @Test
+    void preservesOptedOutStatusAcrossSubsequentNdrAttempt() {
+        Shipment optedOut = new Shipment();
+        optedOut.setId(42L);
+        optedOut.setAwb("AWB-OPT-1");
+        optedOut.setStatus("OPTED_OUT");
+        optedOut.setLastNdrEventId("evt-opt-1");
+        when(shipmentRepo.findByAwb("AWB-OPT-1")).thenReturn(Optional.of(optedOut));
+
+        NdrIngestionService.IngestionResult result = service.ingestNdrCreated(
+                new NdrWebhookPayload(
+                        "evt-opt-2", "AWB-OPT-1", "Wakefit", "Aarav", "9876543210",
+                        "en", "COD", new BigDecimal("999.00"), 2, "ADDRESS_ISSUE",
+                        "Second attempt", "560034", "Bengaluru", "Karnataka"
+                )
+        );
+
+        assertEquals("OPTED_OUT", result.status());
+        assertEquals("OPTED_OUT", optedOut.getStatus());
+        verify(messageRepo, org.mockito.Mockito.never()).save(any(Message.class));
     }
 
     private static NdrWebhookPayload payload(String reasonCode) {
@@ -305,7 +306,7 @@ class NdrIngestionServiceReasonCodeTest {
 
     private static NdrWebhookPayload payload(String reasonCode, String preferredLanguage) {
         return new NdrWebhookPayload(
-                "evt-rc-1", "AWB-RC-1", "WAKEFIT", "Wakefit", "Aarav", "9876543210",
+                "evt-rc-1", "AWB-RC-1", "Wakefit", "Aarav", "9876543210",
                 preferredLanguage, "COD", new BigDecimal("1000.00"), 1, reasonCode,
                 "Test remark", "560034", "Bengaluru", "Karnataka"
         );

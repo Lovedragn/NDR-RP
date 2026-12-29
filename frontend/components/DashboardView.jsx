@@ -184,7 +184,7 @@ export default function DashboardView({
                     {item.awb}
                   </span>
                   <span className="text-zinc-600">
-                    {item.brandCode || "DEFAULT"}
+                    {item.brandName || "Dellivery Partner Brand"}
                   </span>
                   <span className="text-zinc-500">
                     Attempt {item.attemptNo} · {item.reasonCode || "OTHERS_REASON"}

@@ -68,7 +68,7 @@ class WebhookControllerTest {
         NdrWebhookPayload p = captor.getValue();
         assertEquals("evt-flat-1", p.eventId());
         assertEquals("AWB-FLAT-1", p.awb());
-        assertEquals("WAKEFIT", p.brandCode());
+        assertEquals("WAKEFIT", p.brandName());
         assertEquals("Aarav", p.customerName());
         assertEquals(0, new BigDecimal("1499.00").compareTo(p.codAmount()));
         assertEquals(1, p.attemptNo());
@@ -118,7 +118,6 @@ class WebhookControllerTest {
         NdrWebhookPayload p = captor.getValue();
         assertEquals("evt-nested-1", p.eventId());
         assertEquals("AWB-NEST-9", p.awb());
-        assertEquals("BOAT", p.brandCode());
         assertEquals("boAt", p.brandName());
         assertEquals("Riya", p.customerName());
         assertEquals("9988776655", p.customerPhone());

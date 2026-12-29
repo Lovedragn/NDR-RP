@@ -72,7 +72,7 @@ public class OpsAnalyticsService {
         long[] shipmentTotals = jdbcTemplate.queryForObject(
                 """
                 SELECT COUNT(*) AS total_ndrs,
-                       COALESCE(SUM(CASE WHEN opted_out THEN 1 ELSE 0 END), 0) AS opt_out_count
+                       COALESCE(SUM(CASE WHEN status = 'OPTED_OUT' THEN 1 ELSE 0 END), 0) AS opt_out_count
                 FROM shipments
                 """,
                 (rs, rowNum) -> new long[]{rs.getLong("total_ndrs"), rs.getLong("opt_out_count")}
@@ -96,13 +96,11 @@ public class OpsAnalyticsService {
         jdbcTemplate.query(
                 """
                 SELECT CASE
-                           WHEN b.brand_name IS NOT NULL AND TRIM(b.brand_name) <> '' THEN TRIM(b.brand_name)
-                           WHEN s.brand_code IS NOT NULL AND TRIM(s.brand_code) <> '' THEN TRIM(s.brand_code)
+                           WHEN s.brand_name IS NOT NULL AND TRIM(s.brand_name) <> '' THEN TRIM(s.brand_name)
                            ELSE 'Unknown'
                        END AS label,
                        COUNT(*) AS cnt
                 FROM shipments s
-                LEFT JOIN brand_configs b ON b.brand_code = s.brand_code
                 GROUP BY label
                 """,
                 rs -> {
@@ -134,15 +132,14 @@ public class OpsAnalyticsService {
         List<Object[]> outcomeRows = jdbcTemplate.query(
                 """
                 SELECT CASE
-                           WHEN b.brand_name IS NOT NULL AND TRIM(b.brand_name) <> '' THEN TRIM(b.brand_name)
-                           WHEN o.brand_code IS NOT NULL AND TRIM(o.brand_code) <> '' THEN TRIM(o.brand_code)
+                           WHEN COALESCE(s.brand_name, o.brand_name) IS NOT NULL AND TRIM(COALESCE(s.brand_name, o.brand_name)) <> ''
+                               THEN TRIM(COALESCE(s.brand_name, o.brand_name))
                            ELSE 'Unknown'
                        END AS label,
                        o.outcome AS outcome,
                        COUNT(*) AS cnt
                 FROM rescue_outcomes o
                 LEFT JOIN shipments s ON s.id = o.shipment_id
-                LEFT JOIN brand_configs b ON b.brand_code = COALESCE(s.brand_code, o.brand_code)
                 GROUP BY label, o.outcome
                 """,
                 (rs, rowNum) -> new Object[]{rs.getString("label"), rs.getString("outcome"), rs.getLong("cnt")}
@@ -262,15 +259,14 @@ public class OpsAnalyticsService {
         Map<String, Map<String, Object>> byModel = new HashMap<>();
         List<Object[]> modelRows = jdbcTemplate.query(
                 """
-                SELECT COALESCE(m.model_name, 'unknown') AS model_name,
+                SELECT COALESCE(l.model_name, 'unknown') AS model_name,
                        COUNT(*) AS calls,
                        COALESCE(SUM(l.prompt_tokens + l.question_tokens), 0) AS input_tokens,
                        COALESCE(SUM(l.cached_input_tokens), 0) AS cached_tokens,
                        COALESCE(SUM(l.output_tokens), 0) AS output_tokens,
                        COALESCE(SUM(l.cost_usd), 0) AS cost_usd
                 FROM ai_usage_logs l
-                LEFT JOIN ai_models m ON m.id = l.ai_model_id
-                GROUP BY COALESCE(m.model_name, 'unknown')
+                GROUP BY COALESCE(l.model_name, 'unknown')
                 """,
                 (rs, rowNum) -> new Object[]{
                         rs.getString("model_name"),

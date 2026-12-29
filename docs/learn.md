@@ -94,23 +94,23 @@ A: Every live Gemini call stores raw token counts and exact USD cost (`numeric(1
 ## 5. Database (PostgreSQL — ADR 0002)
 
 **Q: How many tables are in PostgreSQL and what are they for?**  
-A: **24 canonical tables** defined in `backend/src/main/resources/schema.sql` (13 lookup/reference + 11 operational):
-- **Lookup / reference (13):** `brand_configs` (dynamically upserted on NDR ingestion — no forced SQL seed rows), `ndr_reasons` (6 seeded codes), `languages` (`en`, `hi`, `ta`), `cities`, `ai_models`, `message_templates`, `event_types`, `outcome_types`, `action_types`, `pending_actions`, `operation_types`, `escalation_reasons`, `ai_classifications`.
+A: **28 canonical tables** defined in `backend/src/main/resources/schema.sql` (17 lookup/reference + 11 operational):
+- **Lookup / reference (17):** `brand_configs` (dynamically upserted on NDR ingestion — no forced SQL seed rows), `ndr_reasons` (6 seeded codes), `languages` (`en`, `hi`, `ta`), `cities` (natural `name` PK), `ai_models` (natural `model_name` PK), `payment_modes`, `shipment_statuses`, `conversation_statuses`, `queue_statuses`, `message_templates`, `event_types`, `outcome_types`, `action_types`, `pending_actions`, `operation_types`, `escalation_reasons`, `ai_classifications`.
 - **Operational (11):**
-  1. `shipments` — COD parcel state (`awb` unique, `brand_code` FK, masked phone, `opted_out`)
-  2. `conversations` — state machine per attempt (`shipment_id` FK, `human_takeover`, `pending_action` FK)
-  3. `messages` — inbound/outbound log (`conversation_id` FK, `body_masked`, template/AI model FKs)
+  1. `shipments` — COD parcel state (`awb` unique, `brand_name` FK, `city` FK, `payment_mode` FK, `status` FK including `OPTED_OUT`, masked phone)
+  2. `conversations` — state machine per attempt (`shipment_id` FK, `human_takeover`, `pending_action` FK, `status` FK)
+  3. `messages` — inbound/outbound log (`conversation_id` FK, `body_masked`, `template_id` / `model_name` FKs)
   4. `shipment_events` — immutable audit timeline (`shipment_id` FK, `event_type` FK)
-  5. `rescue_outcomes` — resolution snapshot (`shipment_id`, `conversation_id`, `brand_code`, `reason_code`, `language`, `outcome`, `action_taken` FKs)
+  5. `rescue_outcomes` — resolution snapshot (`shipment_id`, `conversation_id`, `brand_name`, `reason_code`, `language`, `outcome`, `action_taken` FKs)
   6. `idempotency_records` — outbound TMS write deduplication (`operation_type` FK)
-  7. `ai_usage_logs` — per-call raw token & exact USD ledger (`ai_model_id` FK)
-  8. `ndr_queue` — durable intake queue (`FOR UPDATE SKIP LOCKED`)
+  7. `ai_usage_logs` — per-call raw token & exact USD ledger (`model_name` FK)
+  8. `ndr_queue` — durable intake queue (`FOR UPDATE SKIP LOCKED`, `status` FK)
   9. `queue_control` — single-row (`id = 1`) persistent **NDR Intake Pause** flag
   10. `user_preferences` — operator console settings
   11. `ops_users` — Ops Console accounts (demo admin seeded idempotently)
 
 **Q: Why is there no Flyway?**  
-A: One idempotent `schema.sql` is applied to both local dev Postgres and Supabase Postgres, and Hibernate runs with `spring.jpa.hibernate.ddl-auto=validate` in production. That keeps the 24-table schema simple and transparent with zero migration drift.
+A: One idempotent `schema.sql` is applied to both local dev Postgres and Supabase Postgres, and Hibernate runs with `spring.jpa.hibernate.ddl-auto=validate` in production. That keeps the 28-table schema simple and transparent with zero migration drift.
 
 **Q: Why use Supabase Session Pooler port `5432` instead of `6543`?**  
 A: Port `5432` is IPv4-compatible session pooling that works cleanly with Spring Boot + Hikari (`maximum-pool-size=5` tuned for the 512 MB Render container), avoiding transaction-pooler issues and IPv6-only direct host failures.

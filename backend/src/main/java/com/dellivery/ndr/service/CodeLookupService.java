@@ -46,16 +46,15 @@ public class CodeLookupService {
         ensureCode("ai_classifications", code);
     }
 
-    public void ensureBrandCode(String brandCode) {
-        if (brandCode == null || brandCode.isBlank()) {
+    public void ensureBrandName(String brandName) {
+        if (brandName == null || brandName.isBlank()) {
             return;
         }
-        String value = brandCode.trim();
-        String label = defaultLabel(value);
+        String value = brandName.trim();
         try {
             jdbcTemplate.update(
-                    "INSERT INTO brand_configs (brand_code, brand_name) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM brand_configs WHERE brand_code = ?)",
-                    value, label, value
+                    "INSERT INTO brand_configs (brand_name) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM brand_configs WHERE brand_name = ?)",
+                    value, value
             );
         } catch (DuplicateKeyException ignored) {
             // Concurrent insert registered the same brand first.

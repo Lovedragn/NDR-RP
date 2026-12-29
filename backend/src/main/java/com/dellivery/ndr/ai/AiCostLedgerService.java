@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -27,7 +27,7 @@ public class AiCostLedgerService {
     private final AppProperties props;
     private final AiUsageLogRepository usageRepo;
     private final AiModelRepository aiModelRepo;
-    private final Map<String, Short> modelIdCache = new ConcurrentHashMap<>();
+    private final Set<String> registeredModels = ConcurrentHashMap.newKeySet();
 
     public AiCostLedgerService(AppProperties props, AiUsageLogRepository usageRepo) {
         this(props, usageRepo, null);
@@ -40,15 +40,17 @@ public class AiCostLedgerService {
         this.aiModelRepo = aiModelRepo;
     }
 
-    private Short resolveModelId(String modelName) {
-        if (aiModelRepo == null || modelName == null || modelName.isBlank()) {
+    private String ensureModel(String modelName) {
+        if (modelName == null || modelName.isBlank()) {
             return null;
         }
-        return modelIdCache.computeIfAbsent(modelName, name ->
-                aiModelRepo.findByModelName(name)
-                        .orElseGet(() -> aiModelRepo.save(new AiModel(name)))
-                        .getId()
-        );
+        String trimmed = modelName.trim();
+        if (aiModelRepo != null && registeredModels.add(trimmed)) {
+            if (!aiModelRepo.existsById(trimmed)) {
+                aiModelRepo.save(new AiModel(trimmed));
+            }
+        }
+        return trimmed;
     }
 
     public BigDecimal calculateDecisionCostUsd(int sharedInputTokens, int questionTokens) {
@@ -94,7 +96,7 @@ public class AiCostLedgerService {
         AiUsageLog log = new AiUsageLog();
         log.setConversationId(conversationId);
         log.setAwb(awb);
-        log.setAiModelId(resolveModelId(modelName));
+        log.setModelName(ensureModel(modelName));
         log.setPromptTokens(Math.max(0, sharedInputTokens));
         log.setQuestionTokens(Math.max(0, questionTokens));
         log.setOutputTokens(0);
@@ -125,7 +127,7 @@ public class AiCostLedgerService {
         AiUsageLog log = new AiUsageLog();
         log.setConversationId(conversationId);
         log.setAwb(awb);
-        log.setAiModelId(resolveModelId(modelName));
+        log.setModelName(ensureModel(modelName));
         log.setPromptTokens(Math.max(0, promptTokens));
         log.setCachedInputTokens(Math.max(0, cachedInputTokens));
         log.setOutputTokens(Math.max(0, outputTokens));
