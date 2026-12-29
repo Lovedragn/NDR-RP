@@ -6,12 +6,14 @@ import com.dellivery.ndr.ai.GeminiConversationService;
 import com.dellivery.ndr.ai.GeminiDecisionService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.LanguageSupport;
 import com.dellivery.ndr.domain.PendingAction;
 import com.dellivery.ndr.domain.entity.City;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.repository.CityRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
+import com.dellivery.ndr.repository.LanguageRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.DeliveryPolicyValidator;
 import com.dellivery.ndr.safety.PiiProtectionService;
@@ -69,6 +71,7 @@ public class InboundTurnOrchestrator {
     private final ObjectMapper objectMapper;
     private final AppProperties props;
     private final CityRepository cityRepo;
+    private final LanguageRepository languageRepo;
 
     public InboundTurnOrchestrator(
             ShipmentRepository shipmentRepo,
@@ -85,7 +88,26 @@ public class InboundTurnOrchestrator {
             AppProperties props
     ) {
         this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
-                templates, decisionService, conversationService, tmsClient, objectMapper, props, null);
+                templates, decisionService, conversationService, tmsClient, objectMapper, props, null, null);
+    }
+
+    public InboundTurnOrchestrator(
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            ConversationLedger ledger,
+            StopDetectionService stopDetector,
+            PiiProtectionService pii,
+            DeliveryPolicyValidator policyValidator,
+            TemplateCatalogService templates,
+            GeminiDecisionService decisionService,
+            GeminiConversationService conversationService,
+            TmsClient tmsClient,
+            ObjectMapper objectMapper,
+            AppProperties props,
+            CityRepository cityRepo
+    ) {
+        this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
+                templates, decisionService, conversationService, tmsClient, objectMapper, props, cityRepo, null);
     }
 
     @Autowired
@@ -102,7 +124,8 @@ public class InboundTurnOrchestrator {
             TmsClient tmsClient,
             ObjectMapper objectMapper,
             AppProperties props,
-            CityRepository cityRepo
+            CityRepository cityRepo,
+            LanguageRepository languageRepo
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
@@ -117,6 +140,7 @@ public class InboundTurnOrchestrator {
         this.objectMapper = objectMapper;
         this.props = props;
         this.cityRepo = cityRepo;
+        this.languageRepo = languageRepo;
     }
 
     @Transactional
@@ -239,6 +263,9 @@ public class InboundTurnOrchestrator {
                 decision.generativeReplyProbability(), decision.replyRequiredProbability(), decision.replyLanguage());
         if (decision.replyLanguage() != null && !decision.replyLanguage().isBlank()) {
             replyLang = decision.replyLanguage();
+            if (languageRepo != null) {
+                languageRepo.ensureLanguage(replyLang, LanguageSupport.label(replyLang));
+            }
             conv.setLanguage(replyLang);
         }
         conv.setLastAiClassification(decision.intent().name());
