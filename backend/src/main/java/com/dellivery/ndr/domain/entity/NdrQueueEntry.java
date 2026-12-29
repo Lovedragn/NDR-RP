@@ -6,13 +6,21 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.CreationTimestamp;
 import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 
 @Entity
 @Table(name = "ndr_queue")
+@Getter
+@Setter
+@NoArgsConstructor
 public class NdrQueueEntry {
 
     @Id
@@ -50,43 +58,14 @@ public class NdrQueueEntry {
     @Column(name = "last_error", columnDefinition = "TEXT")
     private String lastError;
 
+    @CreationTimestamp
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
+    @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();
 
     @Column(name = "processed_at")
     private Instant processedAt;
-
-    public NdrQueueEntry() {}
-
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
-    public String getDedupKey() { return dedupKey; }
-    public void setDedupKey(String dedupKey) { this.dedupKey = dedupKey; }
-    public String getSource() { return source; }
-    public void setSource(String source) { this.source = source; }
-    public String getAwb() { return awb; }
-    public void setAwb(String awb) { this.awb = awb; }
-    public int getAttemptNo() { return attemptNo; }
-    public void setAttemptNo(int attemptNo) { this.attemptNo = attemptNo; }
-    public String getReasonCode() { return reasonCode; }
-    public void setReasonCode(String reasonCode) { this.reasonCode = reasonCode; }
-    public String getBrandName() { return brandName; }
-    public void setBrandName(String brandName) { this.brandName = brandName; }
-    public String getPayloadJson() { return payloadJson; }
-    public void setPayloadJson(String payloadJson) { this.payloadJson = payloadJson; }
-    public String getStatus() { return status; }
-    public void setStatus(String status) { this.status = status; }
-    public int getRetryCount() { return retryCount; }
-    public void setRetryCount(int retryCount) { this.retryCount = retryCount; }
-    public String getLastError() { return lastError; }
-    public void setLastError(String lastError) { this.lastError = lastError; }
-    public Instant getCreatedAt() { return createdAt; }
-    public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
-    public Instant getUpdatedAt() { return updatedAt; }
-    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
-    public Instant getProcessedAt() { return processedAt; }
-    public void setProcessedAt(Instant processedAt) { this.processedAt = processedAt; }
 }

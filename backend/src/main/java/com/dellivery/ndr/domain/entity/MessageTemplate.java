@@ -6,9 +6,15 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
 
 @Entity
 @Table(name = "message_templates")
+@Getter
+@Setter
+@NoArgsConstructor
 public class MessageTemplate {
 
     @Id
@@ -18,14 +24,7 @@ public class MessageTemplate {
     @Column(name = "template_key", nullable = false, unique = true, length = 80)
     private String templateKey;
 
-    public MessageTemplate() {}
-
     public MessageTemplate(String templateKey) {
         this.templateKey = templateKey;
     }
-
-    public Short getId() { return id; }
-    public void setId(Short id) { this.id = id; }
-    public String getTemplateKey() { return templateKey; }
-    public void setTemplateKey(String templateKey) { this.templateKey = templateKey; }
 }

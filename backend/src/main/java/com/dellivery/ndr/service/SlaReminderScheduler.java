@@ -9,8 +9,7 @@ import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.TemplateCatalogService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -25,10 +24,9 @@ import java.util.List;
  * then ESCALATED after escalationDelayMinutes (12h prod). Zero AI calls.
  * Respects OPTED_OUT and humanTakeover pause.
  */
+@Slf4j
 @Service
 public class SlaReminderScheduler {
-
-    private static final Logger log = LoggerFactory.getLogger(SlaReminderScheduler.class);
 
     private final ConversationRepository conversationRepo;
     private final ShipmentRepository shipmentRepo;

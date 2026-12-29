@@ -5,8 +5,7 @@ import com.dellivery.ndr.domain.entity.AiModel;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.repository.AiModelRepository;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -18,10 +17,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Real token-based USD cost ledger (ADR 0003). Zero mock or flat per-rescue pricing.
  */
+@Slf4j
 @Service
 public class AiCostLedgerService {
 
-    private static final Logger logger = LoggerFactory.getLogger(AiCostLedgerService.class);
     private static final BigDecimal ONE_MILLION = new BigDecimal("1000000");
 
     private final AppProperties props;
@@ -93,20 +92,20 @@ public class AiCostLedgerService {
             int latencyMs
     ) {
         String modelName = props.getAi().getDecisionModel();
-        AiUsageLog log = new AiUsageLog();
-        log.setConversationId(conversationId);
-        log.setAwb(awb);
-        log.setModelName(ensureModel(modelName));
-        log.setPromptTokens(Math.max(0, sharedInputTokens));
-        log.setQuestionTokens(Math.max(0, questionTokens));
-        log.setOutputTokens(0);
-        log.setTotalTokens(Math.max(0, sharedInputTokens) + Math.max(0, questionTokens));
-        log.setFallbackMode(fallbackMode);
-        log.setCostUsd(fallbackMode ? BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP)
+        AiUsageLog usageLog = new AiUsageLog();
+        usageLog.setConversationId(conversationId);
+        usageLog.setAwb(awb);
+        usageLog.setModelName(ensureModel(modelName));
+        usageLog.setPromptTokens(Math.max(0, sharedInputTokens));
+        usageLog.setQuestionTokens(Math.max(0, questionTokens));
+        usageLog.setOutputTokens(0);
+        usageLog.setTotalTokens(Math.max(0, sharedInputTokens) + Math.max(0, questionTokens));
+        usageLog.setFallbackMode(fallbackMode);
+        usageLog.setCostUsd(fallbackMode ? BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP)
                 : calculateDecisionCostUsd(sharedInputTokens, questionTokens));
-        log.setLatencyMs(Math.max(0, latencyMs));
-        AiUsageLog saved = usageRepo.save(log);
-        logger.info("[AI_COST] SYSTEM_ONE recorded awb={} convId={} purpose={} model={} inTok={} qTok={} costUsd={} fallback={} latencyMs={}",
+        usageLog.setLatencyMs(Math.max(0, latencyMs));
+        AiUsageLog saved = usageRepo.save(usageLog);
+        log.info("[AI_COST] SYSTEM_ONE recorded awb={} convId={} purpose={} model={} inTok={} qTok={} costUsd={} fallback={} latencyMs={}",
                 awb, conversationId, purpose, modelName,
                 saved.getPromptTokens(), saved.getQuestionTokens(), saved.getCostUsd(), fallbackMode, saved.getLatencyMs());
         return saved;
@@ -124,20 +123,20 @@ public class AiCostLedgerService {
             int latencyMs
     ) {
         String modelName = props.getAi().getGenerativeModel();
-        AiUsageLog log = new AiUsageLog();
-        log.setConversationId(conversationId);
-        log.setAwb(awb);
-        log.setModelName(ensureModel(modelName));
-        log.setPromptTokens(Math.max(0, promptTokens));
-        log.setCachedInputTokens(Math.max(0, cachedInputTokens));
-        log.setOutputTokens(Math.max(0, outputTokens));
-        log.setTotalTokens(Math.max(0, promptTokens) + Math.max(0, outputTokens) + Math.max(0, thoughtTokens));
-        log.setFallbackMode(fallbackMode);
-        log.setCostUsd(fallbackMode ? BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP)
+        AiUsageLog usageLog = new AiUsageLog();
+        usageLog.setConversationId(conversationId);
+        usageLog.setAwb(awb);
+        usageLog.setModelName(ensureModel(modelName));
+        usageLog.setPromptTokens(Math.max(0, promptTokens));
+        usageLog.setCachedInputTokens(Math.max(0, cachedInputTokens));
+        usageLog.setOutputTokens(Math.max(0, outputTokens));
+        usageLog.setTotalTokens(Math.max(0, promptTokens) + Math.max(0, outputTokens) + Math.max(0, thoughtTokens));
+        usageLog.setFallbackMode(fallbackMode);
+        usageLog.setCostUsd(fallbackMode ? BigDecimal.ZERO.setScale(8, RoundingMode.HALF_UP)
                 : calculateGenerativeCostUsd(promptTokens, cachedInputTokens, outputTokens, thoughtTokens));
-        log.setLatencyMs(Math.max(0, latencyMs));
-        AiUsageLog saved = usageRepo.save(log);
-        logger.info("[AI_COST] SYSTEM_TWO recorded awb={} convId={} purpose={} model={} inTok={} cachedTok={} outTok={} thoughtTok={} costUsd={} fallback={} latencyMs={}",
+        usageLog.setLatencyMs(Math.max(0, latencyMs));
+        AiUsageLog saved = usageRepo.save(usageLog);
+        log.info("[AI_COST] SYSTEM_TWO recorded awb={} convId={} purpose={} model={} inTok={} cachedTok={} outTok={} thoughtTok={} costUsd={} fallback={} latencyMs={}",
                 awb, conversationId, purpose, modelName,
                 saved.getPromptTokens(), saved.getCachedInputTokens(), saved.getOutputTokens(),
                 Math.max(0, thoughtTokens), saved.getCostUsd(), fallbackMode, saved.getLatencyMs());

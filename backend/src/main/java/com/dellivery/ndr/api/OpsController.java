@@ -14,8 +14,11 @@ import com.dellivery.ndr.tms.TmsClient;
 import com.dellivery.ndr.tms.TmsModels.SandboxNdrRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
 import com.dellivery.ndr.tms.TmsModels.TmsWebhookRegisterRequest;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -33,11 +36,12 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
 
+@Slf4j
 @RestController
 @RequestMapping("/v1/ops")
+@RequiredArgsConstructor
+@Tag(name = "Operations", description = "Operations dashboard, shipment management, analytics, and demo controls")
 public class OpsController {
-
-    private static final Logger log = LoggerFactory.getLogger(OpsController.class);
 
     private final OpsShipmentService shipmentService;
     private final OpsAnalyticsService analyticsService;
@@ -47,31 +51,15 @@ public class OpsController {
     private final AppProperties props;
     private final Environment env;
 
-    public OpsController(
-            OpsShipmentService shipmentService,
-            OpsAnalyticsService analyticsService,
-            NdrIngestionService ingestionService,
-            SlaReminderScheduler slaScheduler,
-            TmsClient tmsClient,
-            AppProperties props,
-            Environment env
-    ) {
-        this.shipmentService = shipmentService;
-        this.analyticsService = analyticsService;
-        this.ingestionService = ingestionService;
-        this.slaScheduler = slaScheduler;
-        this.tmsClient = tmsClient;
-        this.props = props;
-        this.env = env;
-    }
-
     @GetMapping("/shipments/filters")
+    @Operation(summary = "Get shipment filter options")
     public ResponseEntity<?> getShipmentFilters() {
         log.info("[OPS] GET /v1/ops/shipments/filters");
         return ResponseEntity.ok(shipmentService.getFilterOptions());
     }
 
     @GetMapping("/shipments")
+    @Operation(summary = "List shipments with optional filters")
     public ResponseEntity<?> listShipments(
             @RequestParam(required = false) String q,
             @RequestParam(required = false) String brand,
@@ -89,6 +77,7 @@ public class OpsController {
     }
 
     @GetMapping("/shipments/{awb}")
+    @Operation(summary = "Get shipment details by AWB")
     public ResponseEntity<?> getShipmentDetail(@PathVariable String awb) {
         log.info("[OPS] GET /v1/ops/shipments/{}", awb);
         return shipmentService.getShipmentDetail(awb)
@@ -97,6 +86,7 @@ public class OpsController {
     }
 
     @PostMapping("/conversations/{id}/takeover")
+    @Operation(summary = "Toggle human takeover for a conversation")
     public ResponseEntity<?> toggleHumanTakeover(
             @PathVariable Long id,
             @RequestBody Map<String, Boolean> req
@@ -111,6 +101,7 @@ public class OpsController {
     }
 
     @PostMapping("/conversations/{id}/reply")
+    @Operation(summary = "Send a manual operations reply")
     public ResponseEntity<?> sendManualReply(
             @PathVariable Long id,
             @RequestBody Map<String, String> req
@@ -131,6 +122,7 @@ public class OpsController {
     }
 
     @PostMapping("/conversations/{id}/sla-step")
+    @Operation(summary = "Advance conversation SLA step for demo")
     public ResponseEntity<?> stepSla(@PathVariable Long id) {
         log.info("[OPS] POST /v1/ops/conversations/{}/sla-step triggered", id);
         slaScheduler.stepConversationSlaForDemo(id);
@@ -138,7 +130,8 @@ public class OpsController {
     }
 
     @PostMapping("/demo/sandbox-ndr")
-    public ResponseEntity<?> triggerDemoSandboxNdr(@RequestBody DemoNdrRequest req) {
+    @Operation(summary = "Trigger a demo sandbox NDR event")
+    public ResponseEntity<?> triggerDemoSandboxNdr(@Valid @RequestBody DemoNdrRequest req) {
         String awb = blank(req.awb()) ? "DLV" + (100000 + Math.abs(UUID.randomUUID().hashCode() % 899999)) : req.awb().trim();
         String brandName = blank(req.brandName()) ? (blank(req.brandCode()) ? "Wakefit" : req.brandCode().trim()) : req.brandName().trim();
         String reason = NdrReasonCode.normalize(req.reasonCode());
@@ -183,6 +176,7 @@ public class OpsController {
     }
 
     @GetMapping("/analytics")
+    @Operation(summary = "Get operations analytics summary")
     public ResponseEntity<?> getAnalytics() {
         Map<String, Object> summary = analyticsService.computeSummary();
         log.info("[OPS] GET /v1/ops/analytics totalNdrs={} rescued={} rto={} optOut={} totalAiCalls={}",
@@ -192,7 +186,8 @@ public class OpsController {
     }
 
     @PostMapping("/webhooks/register")
-    public ResponseEntity<?> registerWebhook(@RequestBody(required = false) WebhookRegisterRequest req) {
+    @Operation(summary = "Register NDR webhook with TMS")
+    public ResponseEntity<?> registerWebhook(@Valid @RequestBody(required = false) WebhookRegisterRequest req) {
         String rawUrl = (req != null && !blank(req.url()))
                 ? req.url()
                 : props.getTms().getWebhookPublicUrl();

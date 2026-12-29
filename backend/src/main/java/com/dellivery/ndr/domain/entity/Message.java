@@ -6,12 +6,19 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.CreationTimestamp;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
 @Table(name = "messages")
+@Getter
+@Setter
+@NoArgsConstructor
 public class Message {
 
     @Id
@@ -45,31 +52,7 @@ public class Message {
     @Column(name = "ai_confidence", precision = 5, scale = 4)
     private BigDecimal aiConfidence;
 
+    @CreationTimestamp
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
-
-    public Message() {}
-
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
-    public Long getConversationId() { return conversationId; }
-    public void setConversationId(Long conversationId) { this.conversationId = conversationId; }
-    public String getDirection() { return direction; }
-    public void setDirection(String direction) { this.direction = direction; }
-    public String getSenderType() { return senderType; }
-    public void setSenderType(String senderType) { this.senderType = senderType; }
-    public String getContentType() { return contentType; }
-    public void setContentType(String contentType) { this.contentType = contentType; }
-    public String getBodyMasked() { return bodyMasked; }
-    public void setBodyMasked(String bodyMasked) { this.bodyMasked = bodyMasked; }
-    public String getLanguage() { return language; }
-    public void setLanguage(String language) { this.language = language; }
-    public Short getTemplateId() { return templateId; }
-    public void setTemplateId(Short templateId) { this.templateId = templateId; }
-    public String getModelName() { return modelName; }
-    public void setModelName(String modelName) { this.modelName = modelName; }
-    public BigDecimal getAiConfidence() { return aiConfidence; }
-    public void setAiConfidence(BigDecimal aiConfidence) { this.aiConfidence = aiConfidence; }
-    public Instant getCreatedAt() { return createdAt; }
-    public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

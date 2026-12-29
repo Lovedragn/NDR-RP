@@ -7,18 +7,17 @@ import com.dellivery.ndr.service.NdrQueueService.BatchEnqueueResult;
 import com.dellivery.ndr.service.NdrQueueService.EnqueueCandidate;
 import com.dellivery.ndr.tms.TmsClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.List;
 
+@Slf4j
 @Service
 public class TmsPollingService {
 
-    private static final Logger log = LoggerFactory.getLogger(TmsPollingService.class);
     private static final int DEFAULT_PER_PAGE = 50;
     private static final int MAX_ENQUEUED_PER_SYNC = 50;
     private static final int MAX_PAGES_PER_SYNC = 20;

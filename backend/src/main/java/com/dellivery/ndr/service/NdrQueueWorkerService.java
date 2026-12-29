@@ -1,8 +1,8 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Service;
 
@@ -10,20 +10,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+@Slf4j
 @Service
+@RequiredArgsConstructor
 public class NdrQueueWorkerService implements SmartLifecycle {
-
-    private static final Logger log = LoggerFactory.getLogger(NdrQueueWorkerService.class);
 
     private final NdrQueueService queueService;
     private final AppProperties props;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ExecutorService executor;
-
-    public NdrQueueWorkerService(NdrQueueService queueService, AppProperties props) {
-        this.queueService = queueService;
-        this.props = props;
-    }
 
     @Override
     public void start() {

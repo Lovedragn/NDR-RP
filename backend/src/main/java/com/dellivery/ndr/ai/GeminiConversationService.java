@@ -2,8 +2,7 @@ package com.dellivery.ndr.ai;
 
 import com.dellivery.ndr.config.AppProperties;
 import com.fasterxml.jackson.databind.JsonNode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -15,10 +14,9 @@ import java.util.Map;
  * System Two multilingual reply generator (gemini-3.5-flash-lite).
  * API constraints enforced: NEVER send custom temperature, topK, or topP; NEVER end on a model turn.
  */
+@Slf4j
 @Service
 public class GeminiConversationService {
-
-    private static final Logger log = LoggerFactory.getLogger(GeminiConversationService.class);
 
     private static final String SYSTEM_INSTRUCTION =
             "You are Dellivery NDR Rescue assistant. Keep replies concise, polite, and policy-safe. "

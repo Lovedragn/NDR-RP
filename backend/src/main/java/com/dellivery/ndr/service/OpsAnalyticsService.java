@@ -7,6 +7,7 @@ import com.dellivery.ndr.domain.NdrReasonCode;
 import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 
 @Service
+@RequiredArgsConstructor
 public class OpsAnalyticsService {
 
     public static final String CACHE_KEY_SUMMARY = RedisScratchpadService.KEY_PREFIX + "analytics:summary";
@@ -31,20 +33,6 @@ public class OpsAnalyticsService {
     private final AiCostLedgerService costLedger;
     private final RedisScratchpadService redis;
     private final ObjectMapper objectMapper;
-
-    public OpsAnalyticsService(
-            JdbcTemplate jdbcTemplate,
-            BrandConfigRepository brandRepo,
-            AiCostLedgerService costLedger,
-            RedisScratchpadService redis,
-            ObjectMapper objectMapper
-    ) {
-        this.jdbcTemplate = jdbcTemplate;
-        this.brandRepo = brandRepo;
-        this.costLedger = costLedger;
-        this.redis = redis;
-        this.objectMapper = objectMapper;
-    }
 
     public Map<String, Object> computeSummary() {
         if (redis != null && objectMapper != null) {

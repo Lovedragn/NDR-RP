@@ -2,8 +2,11 @@ package com.dellivery.ndr.api;
 
 import com.dellivery.ndr.domain.entity.UserPreference;
 import com.dellivery.ndr.repository.UserPreferenceRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -17,21 +20,20 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+@Slf4j
 @RestController
 @RequestMapping("/v1/ops/preferences")
+@RequiredArgsConstructor
+@Tag(name = "Preferences", description = "Operations user preferences management")
 public class PreferencesController {
 
-    private static final Logger log = LoggerFactory.getLogger(PreferencesController.class);
     private static final Set<String> ALLOWED_COUNTRIES = Set.of("IN", "US");
     private static final Set<String> ALLOWED_CURRENCIES = Set.of("INR", "USD");
 
     private final UserPreferenceRepository prefRepo;
 
-    public PreferencesController(UserPreferenceRepository prefRepo) {
-        this.prefRepo = prefRepo;
-    }
-
     @GetMapping
+    @Operation(summary = "Get current user preferences")
     public ResponseEntity<?> getPreferences(
             @RequestAttribute(OpsAuthInterceptor.USER_EMAIL_ATTR) String email
     ) {
@@ -41,9 +43,10 @@ public class PreferencesController {
     }
 
     @PutMapping
+    @Operation(summary = "Update current user preferences")
     public ResponseEntity<?> updatePreferences(
             @RequestAttribute(OpsAuthInterceptor.USER_EMAIL_ATTR) String email,
-            @RequestBody PreferenceRequest req
+            @Valid @RequestBody PreferenceRequest req
     ) {
         UserPreference pref = prefRepo.findById(email)
                 .orElseGet(() -> new UserPreference(email, "IN", "INR", true));

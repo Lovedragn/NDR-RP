@@ -1,5 +1,7 @@
 package com.dellivery.ndr.safety;
 
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -10,22 +12,17 @@ import java.time.format.DateTimeParseException;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
+@Slf4j
 @Service
+@RequiredArgsConstructor
 public class DeliveryPolicyValidator {
 
-    private static final Logger log = LoggerFactory.getLogger(DeliveryPolicyValidator.class);
     public static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     public static final Set<String> VALID_SLOTS = Set.of("morning", "afternoon", "evening");
     private static final Pattern PINCODE_REGEX = Pattern.compile("^[1-9]\\d{5}$");
 
     private final Clock clock;
-
-    public DeliveryPolicyValidator(Clock clock) {
-        this.clock = clock;
-    }
 
     public ValidationResult validateReattemptDateAndSlot(String isoDate, String slot) {
         if (isoDate == null || isoDate.isBlank()) {

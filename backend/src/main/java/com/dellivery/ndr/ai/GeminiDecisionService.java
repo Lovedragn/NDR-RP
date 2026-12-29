@@ -4,8 +4,7 @@ import com.dellivery.ndr.ai.DecisionModels.DecisionResult;
 import com.dellivery.ndr.ai.DecisionModels.Intent;
 import com.dellivery.ndr.config.AppProperties;
 import com.fasterxml.jackson.databind.JsonNode;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -19,10 +18,9 @@ import java.util.Set;
  * System One classifier (gemini-decision-2). Returns calibrated probabilities with 0 output tokens.
  * Operates strictly on PII-redacted text. Falls back deterministically when GEMINI_API_KEY is absent.
  */
+@Slf4j
 @Service
 public class GeminiDecisionService {
-
-    private static final Logger log = LoggerFactory.getLogger(GeminiDecisionService.class);
 
     private static final Set<String> CLOSING_ACKNOWLEDGMENTS = Set.of(
             "ok", "okay", "k", "kk", "okey", "okie",

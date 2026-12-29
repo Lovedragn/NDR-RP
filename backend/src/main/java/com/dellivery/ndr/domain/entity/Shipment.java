@@ -7,12 +7,20 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
 @Table(name = "shipments")
+@Getter
+@Setter
+@NoArgsConstructor
 public class Shipment {
 
     @Id
@@ -61,42 +69,22 @@ public class Shipment {
     @Column(name = "last_ndr_event_id", length = 128)
     private String lastNdrEventId;
 
+    @CreationTimestamp
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
+    @UpdateTimestamp
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt = Instant.now();
 
-    public Shipment() {}
-
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
-    public String getAwb() { return awb; }
-    public void setAwb(String awb) { this.awb = awb; }
-    public String getBrandName() { return brandName; }
-    public void setBrandName(String brandName) { this.brandName = brandName; }
-    public String getCustomerName() { return customerName; }
-    public void setCustomerName(String customerName) { this.customerName = customerName; }
-    public String getCustomerPhoneMasked() { return customerPhoneMasked; }
-    public void setCustomerPhoneMasked(String customerPhoneMasked) { this.customerPhoneMasked = customerPhoneMasked; }
-    public String getPreferredLanguage() { return preferredLanguage; }
     public String getPreferredLanguageLabel() { return LanguageSupport.label(preferredLanguage); }
-    public void setPreferredLanguage(String preferredLanguage) { this.preferredLanguage = LanguageSupport.normalize(preferredLanguage); }
-    public String getPaymentMode() { return paymentMode; }
-    public void setPaymentMode(String paymentMode) { this.paymentMode = paymentMode; }
-    public BigDecimal getCodAmount() { return codAmount; }
-    public void setCodAmount(BigDecimal codAmount) { this.codAmount = codAmount; }
-    public int getAttemptNo() { return attemptNo; }
-    public void setAttemptNo(int attemptNo) { this.attemptNo = attemptNo; }
-    public String getReasonCode() { return reasonCode; }
-    public void setReasonCode(String reasonCode) { this.reasonCode = reasonCode; }
-    public String getCourierRemark() { return courierRemark; }
-    public void setCourierRemark(String courierRemark) { this.courierRemark = courierRemark; }
-    public String getPincode() { return pincode; }
-    public void setPincode(String pincode) { this.pincode = pincode; }
-    public String getCity() { return city; }
-    public void setCity(String city) { this.city = city; }
+
+    public void setPreferredLanguage(String preferredLanguage) {
+        this.preferredLanguage = LanguageSupport.normalize(preferredLanguage);
+    }
+
     public boolean isOptedOut() { return "OPTED_OUT".equals(status); }
+
     public void setOptedOut(boolean optedOut) {
         if (optedOut) {
             this.status = "OPTED_OUT";
@@ -104,12 +92,4 @@ public class Shipment {
             this.status = "NDR_OPEN";
         }
     }
-    public String getStatus() { return status; }
-    public void setStatus(String status) { this.status = status; }
-    public String getLastNdrEventId() { return lastNdrEventId; }
-    public void setLastNdrEventId(String lastNdrEventId) { this.lastNdrEventId = lastNdrEventId; }
-    public Instant getCreatedAt() { return createdAt; }
-    public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
-    public Instant getUpdatedAt() { return updatedAt; }
-    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
 }

@@ -9,8 +9,8 @@ import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -27,10 +27,11 @@ import java.util.Set;
 import java.time.Instant;
 import java.util.stream.Collectors;
 
+@Slf4j
 @Service
+@RequiredArgsConstructor
 public class NdrQueueService {
 
-    private static final Logger log = LoggerFactory.getLogger(NdrQueueService.class);
     private static final int CONTROL_ROW_ID = 1;
 
     private static final String STATUS_QUEUED = "QUEUED";
@@ -44,22 +45,6 @@ public class NdrQueueService {
     private final NdrIngestionService ingestionService;
     private final ObjectMapper objectMapper;
     private final AppProperties props;
-
-    public NdrQueueService(
-            NdrQueueRepository queueRepo,
-            QueueControlRepository controlRepo,
-            JdbcTemplate jdbcTemplate,
-            NdrIngestionService ingestionService,
-            ObjectMapper objectMapper,
-            AppProperties props
-    ) {
-        this.queueRepo = queueRepo;
-        this.controlRepo = controlRepo;
-        this.jdbcTemplate = jdbcTemplate;
-        this.ingestionService = ingestionService;
-        this.objectMapper = objectMapper;
-        this.props = props;
-    }
 
     /**
      * Dedup key fallback chain: event_id -> ndr_id -> awb:attempt_no:reason_code

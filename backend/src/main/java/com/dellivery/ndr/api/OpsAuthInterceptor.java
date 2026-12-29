@@ -3,6 +3,7 @@ package com.dellivery.ndr.api;
 import com.dellivery.ndr.auth.AdminAuthService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
@@ -14,15 +15,12 @@ import java.io.IOException;
 import java.util.Optional;
 
 @Component
+@RequiredArgsConstructor
 public class OpsAuthInterceptor implements HandlerInterceptor {
 
     public static final String USER_EMAIL_ATTR = "opsUserEmail";
 
     private final AdminAuthService authService;
-
-    public OpsAuthInterceptor(AdminAuthService authService) {
-        this.authService = authService;
-    }
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws IOException {

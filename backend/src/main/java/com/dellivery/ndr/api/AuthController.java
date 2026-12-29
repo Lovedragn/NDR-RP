@@ -1,8 +1,12 @@
 package com.dellivery.ndr.api;
 
 import com.dellivery.ndr.auth.AdminAuthService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -12,20 +16,18 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.Map;
 
+@Slf4j
 @RestController
 @RequestMapping("/v1/auth")
+@RequiredArgsConstructor
+@Tag(name = "Authentication", description = "Admin authentication endpoints")
 public class AuthController {
-
-    private static final Logger log = LoggerFactory.getLogger(AuthController.class);
 
     private final AdminAuthService authService;
 
-    public AuthController(AdminAuthService authService) {
-        this.authService = authService;
-    }
-
     @PostMapping("/login")
-    public ResponseEntity<?> login(@RequestBody LoginRequest req) {
+    @Operation(summary = "Authenticate admin user")
+    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest req) {
         log.info("[AUTH] POST /v1/auth/login attempt for email={}", req == null ? "<null>" : req.email());
         return authService.authenticate(req.email(), req.password())
                 .<ResponseEntity<?>>map(res -> {
@@ -39,5 +41,8 @@ public class AuthController {
                 });
     }
 
-    public record LoginRequest(String email, String password) {}
+    public record LoginRequest(
+            @NotBlank(message = "Email is required") String email,
+            @NotBlank(message = "Password is required") String password
+    ) {}
 }

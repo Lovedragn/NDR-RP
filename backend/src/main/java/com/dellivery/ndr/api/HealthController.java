@@ -2,8 +2,10 @@ package com.dellivery.ndr.api;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -15,23 +17,19 @@ import java.sql.ResultSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+@Slf4j
 @RestController
 @RequestMapping("/v1/health")
+@RequiredArgsConstructor
+@Tag(name = "Health", description = "Service health and runtime configuration status")
 public class HealthController {
-
-    private static final Logger log = LoggerFactory.getLogger(HealthController.class);
 
     private final RedisScratchpadService redis;
     private final AppProperties props;
     private final DataSource dataSource;
 
-    public HealthController(RedisScratchpadService redis, AppProperties props, DataSource dataSource) {
-        this.redis = redis;
-        this.props = props;
-        this.dataSource = dataSource;
-    }
-
     @GetMapping
+    @Operation(summary = "Check service health status")
     public Map<String, Object> health() {
         boolean dbUp = false;
         String dbError = null;

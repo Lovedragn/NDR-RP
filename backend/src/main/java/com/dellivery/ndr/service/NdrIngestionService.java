@@ -22,8 +22,7 @@ import com.dellivery.ndr.safety.TemplateCatalogService;
 import com.dellivery.ndr.tms.TmsClient;
 import com.dellivery.ndr.tms.TmsModels.RtoRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -32,10 +31,9 @@ import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 
+@Slf4j
 @Service
 public class NdrIngestionService {
-
-    private static final Logger log = LoggerFactory.getLogger(NdrIngestionService.class);
 
     private final ShipmentRepository shipmentRepo;
     private final ConversationRepository conversationRepo;

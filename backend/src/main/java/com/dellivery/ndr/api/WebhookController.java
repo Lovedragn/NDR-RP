@@ -7,8 +7,9 @@ import com.dellivery.ndr.service.NdrPayloadParser.ParsedNdr;
 import com.dellivery.ndr.service.NdrQueueService;
 import com.dellivery.ndr.service.NdrQueueService.EnqueueResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -27,11 +28,11 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.Locale;
 
+@Slf4j
 @RestController
 @RequestMapping("/v1/webhooks")
+@Tag(name = "Webhooks", description = "Inbound TMS webhook ingestion endpoints")
 public class WebhookController {
-
-    private static final Logger log = LoggerFactory.getLogger(WebhookController.class);
 
     private final NdrQueueService queueService;
     private final AppProperties props;
@@ -49,6 +50,7 @@ public class WebhookController {
     }
 
     @PostMapping(value = "/ndr", consumes = MediaType.ALL_VALUE)
+    @Operation(summary = "Receive inbound NDR created webhook")
     public ResponseEntity<EnqueueResult> onNdrCreatedRaw(
             @RequestBody(required = false) byte[] rawBody,
             @RequestHeader(value = "X-TMS-Signature", required = false) String tmsSignature,

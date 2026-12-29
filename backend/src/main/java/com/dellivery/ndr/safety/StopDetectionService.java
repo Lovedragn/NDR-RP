@@ -1,21 +1,20 @@
 package com.dellivery.ndr.safety;
 
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /**
  * Deterministic zero-AI opt-out detection. Always executes BEFORE Human Takeover checks
  * and BEFORE any AI model call.
  */
+@Slf4j
 @Service
 public class StopDetectionService {
 
-    private static final Logger log = LoggerFactory.getLogger(StopDetectionService.class);
     private static final Set<String> EXACT_STOP_TOKENS = Set.of(
             "stop", "unsubscribe", "optout", "opt-out", "opt out",
             "stopall", "stop messages", "stop messaging", "stop sms", "stop whatsapp",

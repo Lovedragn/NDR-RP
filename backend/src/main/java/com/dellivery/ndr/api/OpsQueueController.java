@@ -3,8 +3,10 @@ package com.dellivery.ndr.api;
 import com.dellivery.ndr.service.NdrQueueService;
 import com.dellivery.ndr.service.TmsPollingService;
 import com.dellivery.ndr.tms.TmsClient.TmsRateLimitException;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -16,30 +18,25 @@ import org.springframework.web.client.HttpStatusCodeException;
 
 import java.util.Map;
 
+@Slf4j
 @RestController
 @RequestMapping("/v1/ops/queue")
+@RequiredArgsConstructor
+@Tag(name = "Operations Queue", description = "NDR ingestion queue status, pause control, and manual TMS sync")
 public class OpsQueueController {
-
-    private static final Logger log = LoggerFactory.getLogger(OpsQueueController.class);
 
     private final NdrQueueService queueService;
     private final TmsPollingService tmsPollingService;
 
-    public OpsQueueController(
-            NdrQueueService queueService,
-            TmsPollingService tmsPollingService
-    ) {
-        this.queueService = queueService;
-        this.tmsPollingService = tmsPollingService;
-    }
-
     @GetMapping
+    @Operation(summary = "Get NDR queue snapshot")
     public ResponseEntity<?> getQueueSnapshot() {
         log.info("[QUEUE_API] GET /v1/ops/queue");
         return ResponseEntity.ok(queueService.getSnapshot());
     }
 
     @PostMapping("/pause")
+    @Operation(summary = "Pause or resume NDR queue processing")
     public ResponseEntity<?> togglePause(@RequestBody(required = false) Map<String, Boolean> req) {
         Boolean requested = req == null ? null : req.get("paused");
         boolean paused = queueService.setPaused(requested);
@@ -51,6 +48,7 @@ public class OpsQueueController {
     }
 
     @PostMapping("/sync")
+    @Operation(summary = "Manually sync NDR events from TMS")
     public ResponseEntity<?> manualSync() {
         log.info("[QUEUE_API] POST /v1/ops/queue/sync triggered");
         try {

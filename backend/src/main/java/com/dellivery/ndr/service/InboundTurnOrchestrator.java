@@ -29,8 +29,7 @@ import com.dellivery.ndr.tms.TmsModels.ReattemptRequest;
 import com.dellivery.ndr.tms.TmsModels.RtoRequest;
 import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -53,10 +52,9 @@ import java.util.Map;
  * 8) Java policy validators + explicit confirmation gate + pincode check before /address
  * 9) System Two reply (gemini-3.5-flash-lite) when templates do not suffice
  */
+@Slf4j
 @Service
 public class InboundTurnOrchestrator {
-
-    private static final Logger log = LoggerFactory.getLogger(InboundTurnOrchestrator.class);
 
     private final ShipmentRepository shipmentRepo;
     private final ConversationRepository conversationRepo;

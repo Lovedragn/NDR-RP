@@ -1,8 +1,7 @@
 package com.dellivery.ndr.cache;
 
 import com.dellivery.ndr.config.AppProperties;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
@@ -22,10 +21,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Mandatory Redis Cloud scratchpad (dev + prod) with automatic in-memory/DB fallback.
  * Key convention: ndr:<entity>:<id>. Mandatory TTL on every key. Never calls KEYS.
  */
+@Slf4j
 @Service
 public class RedisScratchpadService {
 
-    private static final Logger log = LoggerFactory.getLogger(RedisScratchpadService.class);
     public static final String KEY_PREFIX = "ndr:";
     public static final int CONVERSATION_HISTORY_LIMIT = 12;
 

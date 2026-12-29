@@ -6,12 +6,19 @@ import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.CreationTimestamp;
 
 import java.math.BigDecimal;
 import java.time.Instant;
 
 @Entity
 @Table(name = "ai_usage_logs")
+@Getter
+@Setter
+@NoArgsConstructor
 public class AiUsageLog {
 
     @Id
@@ -51,35 +58,7 @@ public class AiUsageLog {
     @Column(name = "latency_ms", nullable = false)
     private int latencyMs = 0;
 
+    @CreationTimestamp
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
-
-    public AiUsageLog() {}
-
-    public Long getId() { return id; }
-    public void setId(Long id) { this.id = id; }
-    public Long getConversationId() { return conversationId; }
-    public void setConversationId(Long conversationId) { this.conversationId = conversationId; }
-    public String getAwb() { return awb; }
-    public void setAwb(String awb) { this.awb = awb; }
-    public String getModelName() { return modelName; }
-    public void setModelName(String modelName) { this.modelName = modelName; }
-    public int getPromptTokens() { return promptTokens; }
-    public void setPromptTokens(int promptTokens) { this.promptTokens = promptTokens; }
-    public int getCachedInputTokens() { return cachedInputTokens; }
-    public void setCachedInputTokens(int cachedInputTokens) { this.cachedInputTokens = cachedInputTokens; }
-    public int getQuestionTokens() { return questionTokens; }
-    public void setQuestionTokens(int questionTokens) { this.questionTokens = questionTokens; }
-    public int getOutputTokens() { return outputTokens; }
-    public void setOutputTokens(int outputTokens) { this.outputTokens = outputTokens; }
-    public int getTotalTokens() { return totalTokens; }
-    public void setTotalTokens(int totalTokens) { this.totalTokens = totalTokens; }
-    public BigDecimal getCostUsd() { return costUsd; }
-    public void setCostUsd(BigDecimal costUsd) { this.costUsd = costUsd; }
-    public boolean isFallbackMode() { return fallbackMode; }
-    public void setFallbackMode(boolean fallbackMode) { this.fallbackMode = fallbackMode; }
-    public int getLatencyMs() { return latencyMs; }
-    public void setLatencyMs(int latencyMs) { this.latencyMs = latencyMs; }
-    public Instant getCreatedAt() { return createdAt; }
-    public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

@@ -1,5 +1,6 @@
 package com.dellivery.ndr.service;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -10,13 +11,10 @@ import org.springframework.stereotype.Service;
  * codes auto-register once without schema edits or hardcoded SQL seeds.
  */
 @Service
+@RequiredArgsConstructor
 public class CodeLookupService {
 
     private final JdbcTemplate jdbcTemplate;
-
-    public CodeLookupService(JdbcTemplate jdbcTemplate) {
-        this.jdbcTemplate = jdbcTemplate;
-    }
 
     public void ensureEventType(String code) {
         ensureCode("event_types", code);

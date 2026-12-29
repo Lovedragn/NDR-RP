@@ -3,8 +3,8 @@ package com.dellivery.ndr.auth;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.entity.OpsUser;
 import com.dellivery.ndr.repository.OpsUserRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -16,19 +16,14 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
 
+@Slf4j
 @Service
+@RequiredArgsConstructor
 public class AdminAuthService {
-
-    private static final Logger log = LoggerFactory.getLogger(AdminAuthService.class);
 
     private final AppProperties props;
     private final OpsUserRepository opsUserRepository;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder(10);
-
-    public AdminAuthService(AppProperties props, OpsUserRepository opsUserRepository) {
-        this.props = props;
-        this.opsUserRepository = opsUserRepository;
-    }
 
     public Optional<LoginResponse> authenticate(String email, String password) {
         if (email == null || password == null || email.isBlank()) {
