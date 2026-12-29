@@ -42,6 +42,7 @@ public class ConversationLedger {
     private final RedisScratchpadService redis;
     private final AiModelRepository aiModelRepo;
     private final MessageTemplateRepository templateRepo;
+    private final CodeLookupService codeLookup;
     private final Map<String, Short> templateIdCache = new ConcurrentHashMap<>();
     private final Map<String, Short> modelIdCache = new ConcurrentHashMap<>();
 
@@ -52,7 +53,19 @@ public class ConversationLedger {
             AiUsageLogRepository aiUsageRepo,
             RedisScratchpadService redis
     ) {
-        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null);
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null, null);
+    }
+
+    public ConversationLedger(
+            MessageRepository messageRepo,
+            ShipmentEventRepository eventRepo,
+            RescueOutcomeRepository outcomeRepo,
+            AiUsageLogRepository aiUsageRepo,
+            RedisScratchpadService redis,
+            AiModelRepository aiModelRepo,
+            MessageTemplateRepository templateRepo
+    ) {
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, aiModelRepo, templateRepo, null);
     }
 
     @Autowired
@@ -63,7 +76,8 @@ public class ConversationLedger {
             AiUsageLogRepository aiUsageRepo,
             RedisScratchpadService redis,
             AiModelRepository aiModelRepo,
-            MessageTemplateRepository templateRepo
+            MessageTemplateRepository templateRepo,
+            CodeLookupService codeLookup
     ) {
         this.messageRepo = messageRepo;
         this.eventRepo = eventRepo;
@@ -72,6 +86,7 @@ public class ConversationLedger {
         this.redis = redis;
         this.aiModelRepo = aiModelRepo;
         this.templateRepo = templateRepo;
+        this.codeLookup = codeLookup;
     }
 
     private Short resolveTemplateId(String templateKey) {
@@ -184,6 +199,9 @@ public class ConversationLedger {
             String source,
             String summary
     ) {
+        if (codeLookup != null) {
+            codeLookup.ensureEventType(type);
+        }
         ShipmentEvent ev = new ShipmentEvent();
         ev.setShipmentId(shipmentId);
         ev.setConversationId(convId);
@@ -203,6 +221,10 @@ public class ConversationLedger {
             String actionTaken,
             String idempotencyKey
     ) {
+        if (codeLookup != null) {
+            codeLookup.ensureOutcomeType(outcomeLabel);
+            codeLookup.ensureActionType(actionTaken);
+        }
         RescueOutcome outcome = new RescueOutcome();
         outcome.setShipmentId(shipment.getId());
         outcome.setConversationId(conv.getId());

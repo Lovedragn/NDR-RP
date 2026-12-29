@@ -4,6 +4,7 @@ import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.entity.IdempotencyRecord;
 import com.dellivery.ndr.repository.IdempotencyRecordRepository;
+import com.dellivery.ndr.service.CodeLookupService;
 import com.dellivery.ndr.tms.TmsModels.AddressUpdateRequest;
 import com.dellivery.ndr.tms.TmsModels.OptOutRequest;
 import com.dellivery.ndr.tms.TmsModels.PaymentModeRequest;
@@ -18,6 +19,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -42,6 +44,7 @@ public class TmsClient {
     private final RedisScratchpadService redis;
     private final IdempotencyRecordRepository idempotencyRepo;
     private final ObjectMapper objectMapper;
+    private final CodeLookupService codeLookup;
 
     public TmsClient(
             RestClient.Builder restClientBuilder,
@@ -50,11 +53,24 @@ public class TmsClient {
             IdempotencyRecordRepository idempotencyRepo,
             ObjectMapper objectMapper
     ) {
+        this(restClientBuilder, props, redis, idempotencyRepo, objectMapper, null);
+    }
+
+    @Autowired
+    public TmsClient(
+            RestClient.Builder restClientBuilder,
+            AppProperties props,
+            RedisScratchpadService redis,
+            IdempotencyRecordRepository idempotencyRepo,
+            ObjectMapper objectMapper,
+            CodeLookupService codeLookup
+    ) {
         this.restClient = restClientBuilder.baseUrl(props.getTms().getBaseUrl()).build();
         this.props = props;
         this.redis = redis;
         this.idempotencyRepo = idempotencyRepo;
         this.objectMapper = objectMapper;
+        this.codeLookup = codeLookup;
     }
 
     public Optional<TmsShipment> getShipment(String awb) {
@@ -227,6 +243,9 @@ public class TmsClient {
 
         String jsonPayload = serialize(payload);
         IdempotencyRecord record = existing.orElseGet(() -> {
+            if (codeLookup != null) {
+                codeLookup.ensureOperationType(operationType);
+            }
             IdempotencyRecord r = new IdempotencyRecord();
             r.setIdempotencyKey(key);
             r.setOperationType(operationType);

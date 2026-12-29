@@ -9,6 +9,7 @@ import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.TemplateCatalogService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +33,7 @@ public class SlaReminderScheduler {
     private final ConversationLedger ledger;
     private final TemplateCatalogService templates;
     private final AppProperties props;
+    private final CodeLookupService codeLookup;
 
     public SlaReminderScheduler(
             ConversationRepository conversationRepo,
@@ -40,11 +42,24 @@ public class SlaReminderScheduler {
             TemplateCatalogService templates,
             AppProperties props
     ) {
+        this(conversationRepo, shipmentRepo, ledger, templates, props, null);
+    }
+
+    @Autowired
+    public SlaReminderScheduler(
+            ConversationRepository conversationRepo,
+            ShipmentRepository shipmentRepo,
+            ConversationLedger ledger,
+            TemplateCatalogService templates,
+            AppProperties props,
+            CodeLookupService codeLookup
+    ) {
         this.conversationRepo = conversationRepo;
         this.shipmentRepo = shipmentRepo;
         this.ledger = ledger;
         this.templates = templates;
         this.props = props;
+        this.codeLookup = codeLookup;
     }
 
     @Scheduled(fixedDelayString = "${app.ndr.sla.scan-interval-ms:30000}")
@@ -134,6 +149,9 @@ public class SlaReminderScheduler {
 
     private void escalateTimeout(Shipment shipment, Conversation conv, Instant now) {
         conv.setStatus(ConversationStatus.ESCALATED);
+        if (codeLookup != null) {
+            codeLookup.ensureEscalationReason("SLA_NO_RESPONSE_TIMEOUT");
+        }
         conv.setEscalationReason("SLA_NO_RESPONSE_TIMEOUT");
         conv.setUpdatedAt(now);
         conversationRepo.save(conv);

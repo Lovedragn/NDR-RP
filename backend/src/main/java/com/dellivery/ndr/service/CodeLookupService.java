@@ -1,0 +1,63 @@
+package com.dellivery.ndr.service;
+
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+
+/**
+ * Idempotent lookup-code registrar for natural-VARCHAR PK lookup tables.
+ * Ensures referenced codes exist before operational inserts/updates so new
+ * codes auto-register once without schema edits or hardcoded SQL seeds.
+ */
+@Service
+public class CodeLookupService {
+
+    private final JdbcTemplate jdbcTemplate;
+
+    public CodeLookupService(JdbcTemplate jdbcTemplate) {
+        this.jdbcTemplate = jdbcTemplate;
+    }
+
+    public void ensureEventType(String code) {
+        ensureCode("event_types", code);
+    }
+
+    public void ensureOutcomeType(String code) {
+        ensureCode("outcome_types", code);
+    }
+
+    public void ensureActionType(String code) {
+        ensureCode("action_types", code);
+    }
+
+    public void ensurePendingAction(String code) {
+        ensureCode("pending_actions", code);
+    }
+
+    public void ensureOperationType(String code) {
+        ensureCode("operation_types", code);
+    }
+
+    public void ensureEscalationReason(String code) {
+        ensureCode("escalation_reasons", code);
+    }
+
+    public void ensureAiClassification(String code) {
+        ensureCode("ai_classifications", code);
+    }
+
+    private void ensureCode(String table, String code) {
+        if (code == null || code.isBlank()) {
+            return;
+        }
+        String value = code.trim();
+        try {
+            jdbcTemplate.update(
+                    "INSERT INTO " + table + " (code) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM " + table + " WHERE code = ?)",
+                    value, value
+            );
+        } catch (DuplicateKeyException ignored) {
+            // Concurrent insert registered the same lookup code first.
+        }
+    }
+}
