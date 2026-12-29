@@ -2,13 +2,16 @@ package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.entity.BrandConfig;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Shipment;
+import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.safety.TemplateCatalogService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -32,6 +35,7 @@ public class SlaReminderScheduler {
     private final ConversationLedger ledger;
     private final TemplateCatalogService templates;
     private final AppProperties props;
+    private final BrandConfigRepository brandRepo;
 
     public SlaReminderScheduler(
             ConversationRepository conversationRepo,
@@ -40,11 +44,24 @@ public class SlaReminderScheduler {
             TemplateCatalogService templates,
             AppProperties props
     ) {
+        this(conversationRepo, shipmentRepo, ledger, templates, props, null);
+    }
+
+    @Autowired
+    public SlaReminderScheduler(
+            ConversationRepository conversationRepo,
+            ShipmentRepository shipmentRepo,
+            ConversationLedger ledger,
+            TemplateCatalogService templates,
+            AppProperties props,
+            BrandConfigRepository brandRepo
+    ) {
         this.conversationRepo = conversationRepo;
         this.shipmentRepo = shipmentRepo;
         this.ledger = ledger;
         this.templates = templates;
         this.props = props;
+        this.brandRepo = brandRepo;
     }
 
     @Scheduled(fixedDelayString = "${app.ndr.sla.scan-interval-ms:30000}")
@@ -118,7 +135,12 @@ public class SlaReminderScheduler {
     }
 
     private void sendReminder(Shipment shipment, Conversation conv, Instant now) {
-        String text = templates.slaReminder(shipment.getBrandName(), shipment.getAwb(), conv.getLanguage());
+        String brandName = (brandRepo == null || shipment.getBrandCode() == null)
+                ? shipment.getBrandCode()
+                : brandRepo.findById(shipment.getBrandCode())
+                        .map(BrandConfig::getBrandName)
+                        .orElse(shipment.getBrandCode());
+        String text = templates.slaReminder(brandName, shipment.getAwb(), conv.getLanguage());
         ledger.appendMessage(conv, "OUTBOUND", "BOT", "TEXT", text, "TPL_SLA_REMINDER", null, null, now);
 
         conv.setSlaReminderSent(true);

@@ -25,9 +25,6 @@ public class Shipment {
     @Column(name = "brand_code", nullable = false, length = 64)
     private String brandCode;
 
-    @Column(name = "brand_name", nullable = false, length = 128)
-    private String brandName;
-
     @Column(name = "customer_name", length = 160)
     private String customerName;
 
@@ -81,8 +78,6 @@ public class Shipment {
     public void setAwb(String awb) { this.awb = awb; }
     public String getBrandCode() { return brandCode; }
     public void setBrandCode(String brandCode) { this.brandCode = brandCode; }
-    public String getBrandName() { return brandName; }
-    public void setBrandName(String brandName) { this.brandName = brandName; }
     public String getCustomerName() { return customerName; }
     public void setCustomerName(String customerName) { this.customerName = customerName; }
     public String getCustomerPhoneMasked() { return customerPhoneMasked; }

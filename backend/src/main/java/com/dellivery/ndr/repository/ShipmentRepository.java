@@ -13,9 +13,6 @@ public interface ShipmentRepository extends JpaRepository<Shipment, Long>, JpaSp
     Optional<Shipment> findByAwb(String awb);
     List<Shipment> findAllByOrderByUpdatedAtDesc();
 
-    @Query("SELECT DISTINCT s.brandName FROM Shipment s WHERE s.brandName IS NOT NULL AND s.brandName <> '' ORDER BY s.brandName ASC")
-    List<String> findDistinctBrandNames();
-
     @Query("SELECT DISTINCT s.reasonCode FROM Shipment s WHERE s.reasonCode IS NOT NULL AND s.reasonCode <> '' ORDER BY s.reasonCode ASC")
     List<String> findDistinctReasonCodes();
 

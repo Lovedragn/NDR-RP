@@ -31,10 +31,15 @@ class OpsAnalyticsServiceTest {
         JdbcTemplate jdbc = new JdbcTemplate(ds);
 
         jdbc.execute("""
+                CREATE TABLE brand_configs (
+                    brand_code VARCHAR(64) PRIMARY KEY,
+                    brand_name VARCHAR(128) NOT NULL
+                )
+                """);
+        jdbc.execute("""
                 CREATE TABLE shipments (
                     awb VARCHAR(64) PRIMARY KEY,
                     brand_code VARCHAR(64),
-                    brand_name VARCHAR(128),
                     reason_code VARCHAR(64),
                     preferred_language VARCHAR(16),
                     opted_out BOOLEAN DEFAULT FALSE
@@ -74,14 +79,18 @@ class OpsAnalyticsServiceTest {
                 )
                 """);
 
-        jdbc.update("INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
-                "AWB-1", "WAKEFIT", "Wakefit", "CUSTOMER_UNAVAILABLE", "en", false);
-        jdbc.update("INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
-                "AWB-2", "WAKEFIT", "Wakefit", "ADDRESS_ISSUE", "hi", false);
-        jdbc.update("INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
-                "AWB-3", "BOAT", "boAt", "COD_NOT_READY", "ta", true);
-        jdbc.update("INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
-                "AWB-4", "NEW_BRAND", "Custom Dynamic Brand", "ADDRESS_ISSUE", "en", false);
+        jdbc.update("INSERT INTO brand_configs (brand_code, brand_name) VALUES (?, ?)", "WAKEFIT", "Wakefit");
+        jdbc.update("INSERT INTO brand_configs (brand_code, brand_name) VALUES (?, ?)", "BOAT", "boAt");
+        jdbc.update("INSERT INTO brand_configs (brand_code, brand_name) VALUES (?, ?)", "NEW_BRAND", "Custom Dynamic Brand");
+
+        jdbc.update("INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?)",
+                "AWB-1", "WAKEFIT", "CUSTOMER_UNAVAILABLE", "en", false);
+        jdbc.update("INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?)",
+                "AWB-2", "WAKEFIT", "ADDRESS_ISSUE", "hi", false);
+        jdbc.update("INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?)",
+                "AWB-3", "BOAT", "COD_NOT_READY", "ta", true);
+        jdbc.update("INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?)",
+                "AWB-4", "NEW_BRAND", "ADDRESS_ISSUE", "en", false);
 
         jdbc.update("INSERT INTO messages (awb, direction) VALUES (?, ?)", "AWB-1", "OUTBOUND");
         jdbc.update("INSERT INTO messages (awb, direction) VALUES (?, ?)", "AWB-2", "OUTBOUND");

@@ -130,18 +130,13 @@ public class NdrIngestionService {
                     "DEDUPLICATED", "Duplicate NDR event ignored by DB check.");
         }
 
-        String brandCode = resolveBrandCode(payload.brandCode());
-        BrandConfig brand = brandRepo.findById(brandCode)
-                .orElseGet(() -> brandRepo.findById("DEFAULT")
-                        .orElse(new BrandConfig("DEFAULT", "Dellivery Partner Brand", "en", "Delivery Support")));
+        BrandConfig brand = ensureBrandConfig(payload.brandCode(), payload.brandName());
         String preferredLang = LanguageSupport.normalize(payload.preferredLanguage());
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
 
         Shipment shipment = existingOpt.orElseGet(Shipment::new);
         shipment.setAwb(awb);
         shipment.setBrandCode(brand.getBrandCode());
-        shipment.setBrandName(payload.brandName() != null && !payload.brandName().isBlank()
-                ? payload.brandName() : brand.getBrandName());
         if (payload.customerName() != null) shipment.setCustomerName(payload.customerName());
         if (payload.customerPhone() != null) {
             shipment.setCustomerPhoneMasked(pii.maskPhone(payload.customerPhone()));
@@ -224,7 +219,7 @@ public class NdrIngestionService {
         }
 
         String tplKey = templates.starterTemplateKey(shipment.getReasonCode(), shipment.getCourierRemark());
-        String starterText = templates.renderStarter(tplKey, shipment.getBrandName(), awb, preferredLang);
+        String starterText = templates.renderStarter(tplKey, brand.getBrandName(), awb, preferredLang);
         saveOutboundMessage(conv, tplKey, starterText);
         conv.setStatus(ConversationStatus.WAITING_FOR_CUSTOMER);
         conv.setLastOutboundAt(Instant.now());
@@ -239,10 +234,42 @@ public class NdrIngestionService {
         ledger.appendMessage(conv, "OUTBOUND", "BOT", "TEXT", body, tplKey, null, null);
     }
 
-    private String resolveBrandCode(String raw) {
+    private BrandConfig ensureBrandConfig(String rawBrandCode, String rawBrandName) {
+        String brandCode = normalizeBrandCode(rawBrandCode);
+        Optional<BrandConfig> existing = brandRepo.findById(brandCode);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        String displayName = (rawBrandName != null && !rawBrandName.isBlank())
+                ? rawBrandName.trim()
+                : defaultBrandName(brandCode);
+        BrandConfig created = new BrandConfig(brandCode, displayName);
+        BrandConfig saved = brandRepo.save(created);
+        return saved != null ? saved : created;
+    }
+
+    private static String normalizeBrandCode(String raw) {
         if (raw == null || raw.isBlank()) return "DEFAULT";
         String candidate = raw.trim().toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9]+", "_");
-        return brandRepo.existsById(candidate) ? candidate : "DEFAULT";
+        candidate = candidate.replaceAll("^_+|_+$", "");
+        return candidate.isEmpty() ? "DEFAULT" : candidate;
+    }
+
+    private static String defaultBrandName(String brandCode) {
+        if ("DEFAULT".equals(brandCode)) {
+            return "Dellivery Partner Brand";
+        }
+        String[] parts = brandCode.split("_");
+        StringBuilder sb = new StringBuilder();
+        for (String part : parts) {
+            if (part.isEmpty()) continue;
+            if (!sb.isEmpty()) sb.append(' ');
+            sb.append(part.charAt(0));
+            if (part.length() > 1) {
+                sb.append(part.substring(1).toLowerCase(Locale.ROOT));
+            }
+        }
+        return sb.isEmpty() ? brandCode : sb.toString();
     }
 
     public record NdrWebhookPayload(

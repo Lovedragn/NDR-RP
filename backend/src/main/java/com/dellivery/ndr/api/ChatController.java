@@ -3,6 +3,7 @@ package com.dellivery.ndr.api;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
 import com.dellivery.ndr.domain.entity.Shipment;
+import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.MessageTemplateRepository;
@@ -38,6 +39,7 @@ public class ChatController {
     private final ConversationRepository conversationRepo;
     private final MessageRepository messageRepo;
     private final MessageTemplateRepository templateRepo;
+    private final BrandConfigRepository brandRepo;
 
     public ChatController(
             InboundTurnOrchestrator orchestrator,
@@ -45,7 +47,17 @@ public class ChatController {
             ConversationRepository conversationRepo,
             MessageRepository messageRepo
     ) {
-        this(orchestrator, shipmentRepo, conversationRepo, messageRepo, null);
+        this(orchestrator, shipmentRepo, conversationRepo, messageRepo, null, null);
+    }
+
+    public ChatController(
+            InboundTurnOrchestrator orchestrator,
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            MessageRepository messageRepo,
+            MessageTemplateRepository templateRepo
+    ) {
+        this(orchestrator, shipmentRepo, conversationRepo, messageRepo, templateRepo, null);
     }
 
     @Autowired
@@ -54,17 +66,19 @@ public class ChatController {
             ShipmentRepository shipmentRepo,
             ConversationRepository conversationRepo,
             MessageRepository messageRepo,
-            MessageTemplateRepository templateRepo
+            MessageTemplateRepository templateRepo,
+            BrandConfigRepository brandRepo
     ) {
         this.orchestrator = orchestrator;
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
         this.messageRepo = messageRepo;
         this.templateRepo = templateRepo;
+        this.brandRepo = brandRepo;
     }
 
     @GetMapping("/threads")
-    public ResponseEntity<List<Shipment>> listRecentThreads(
+    public ResponseEntity<List<OpsShipmentService.EnrichedShipment>> listRecentThreads(
             @RequestParam(defaultValue = "10") int limit,
             @RequestParam(defaultValue = "NDR_OPEN") String status
     ) {
@@ -72,7 +86,10 @@ public class ChatController {
         String normalizedStatus = (status == null || status.isBlank()) ? "NDR_OPEN" : status.trim().toUpperCase();
         log.info("[CHAT] GET /v1/chat/threads status={} limit={}", normalizedStatus, clamped);
         return ResponseEntity.ok(
-                shipmentRepo.findRecentWithStarterMessageByStatus(normalizedStatus, PageRequest.of(0, clamped))
+                OpsShipmentService.enrichShipments(
+                        shipmentRepo.findRecentWithStarterMessageByStatus(normalizedStatus, PageRequest.of(0, clamped)),
+                        brandRepo
+                )
         );
     }
 
@@ -111,7 +128,7 @@ public class ChatController {
         String activeLang = conv == null ? shipment.getPreferredLanguage() : conv.getLanguage();
         Map<String, Object> body = new java.util.LinkedHashMap<>();
         body.put("awb", shipment.getAwb());
-        body.put("brandName", shipment.getBrandName());
+        body.put("brandName", OpsShipmentService.resolveBrandName(shipment.getBrandCode(), brandRepo));
         body.put("reasonCode", shipment.getReasonCode());
         body.put("attemptNo", shipment.getAttemptNo());
         body.put("optedOut", shipment.isOptedOut());

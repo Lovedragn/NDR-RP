@@ -43,6 +43,7 @@ class NdrIngestionServiceReasonCodeTest {
     private ConversationRepository conversationRepo;
     private MessageRepository messageRepo;
     private ShipmentEventRepository eventRepo;
+    private BrandConfigRepository brandRepo;
     private NdrIngestionService service;
 
     @BeforeEach
@@ -52,7 +53,7 @@ class NdrIngestionServiceReasonCodeTest {
         messageRepo = mock(MessageRepository.class);
         eventRepo = mock(ShipmentEventRepository.class);
         RescueOutcomeRepository outcomeRepo = mock(RescueOutcomeRepository.class);
-        BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
+        brandRepo = mock(BrandConfigRepository.class);
         RedisScratchpadService redis = mock(RedisScratchpadService.class);
         PiiProtectionService pii = new PiiProtectionService();
         TemplateCatalogService templates = new TemplateCatalogService();
@@ -221,6 +222,81 @@ class NdrIngestionServiceReasonCodeTest {
         ArgumentCaptor<Message> messageCaptor = ArgumentCaptor.forClass(Message.class);
         verify(messageRepo).save(messageCaptor.capture());
         assertEquals(expectedTemplate != null, messageCaptor.getValue().getBodyMasked() != null);
+    }
+
+    @Test
+    void upsertsPreviouslyUnseenBrandOnceAndReusesOnSubsequentShipments() {
+        java.util.Map<String, BrandConfig> store = new java.util.HashMap<>();
+        when(brandRepo.findById(any())).thenAnswer(inv -> Optional.ofNullable(store.get(inv.getArgument(0))));
+        when(brandRepo.save(any(BrandConfig.class))).thenAnswer(inv -> {
+            BrandConfig cfg = inv.getArgument(0);
+            store.put(cfg.getBrandCode(), cfg);
+            return cfg;
+        });
+
+        NdrIngestionService.IngestionResult first = service.ingestNdrCreated(
+                new NdrWebhookPayload(
+                        "evt-new-1", "AWB-NEW-1", "acme co", "Acme Co", "Aarav", "9876543210",
+                        "en", "COD", new BigDecimal("500.00"), 1, "ADDRESS_ISSUE",
+                        "Landmark missing", "560034", "Bengaluru", "Karnataka"
+                )
+        );
+        NdrIngestionService.IngestionResult second = service.ingestNdrCreated(
+                new NdrWebhookPayload(
+                        "evt-new-2", "AWB-NEW-2", "ACME_CO", "Acme Renamed", "Diya", "9876543211",
+                        "en", "COD", new BigDecimal("700.00"), 1, "COD_NOT_READY",
+                        "No cash", "560034", "Bengaluru", "Karnataka"
+                )
+        );
+
+        assertEquals("WAITING_FOR_CUSTOMER", first.status());
+        assertEquals("WAITING_FOR_CUSTOMER", second.status());
+        assertEquals(1, store.size());
+        assertEquals("Acme Co", store.get("ACME_CO").getBrandName());
+        verify(brandRepo, times(1)).save(any(BrandConfig.class));
+
+        ArgumentCaptor<Shipment> shipmentCaptor = ArgumentCaptor.forClass(Shipment.class);
+        verify(shipmentRepo, times(2)).save(shipmentCaptor.capture());
+        assertEquals("ACME_CO", shipmentCaptor.getAllValues().get(0).getBrandCode());
+        assertEquals("ACME_CO", shipmentCaptor.getAllValues().get(1).getBrandCode());
+    }
+
+    @Test
+    void upsertsUnseenBrandWithHumanizedFallbackNameWhenBrandNameMissing() {
+        when(brandRepo.findById("SUPER_SHOES")).thenReturn(Optional.empty());
+        when(brandRepo.save(any(BrandConfig.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.ingestNdrCreated(
+                new NdrWebhookPayload(
+                        "evt-fb-1", "AWB-FB-1", "super-shoes", null, "Aarav", "9876543210",
+                        "en", "COD", new BigDecimal("999.00"), 1, "ADDRESS_ISSUE",
+                        "Need landmark", "560034", "Bengaluru", "Karnataka"
+                )
+        );
+
+        ArgumentCaptor<BrandConfig> brandCaptor = ArgumentCaptor.forClass(BrandConfig.class);
+        verify(brandRepo).save(brandCaptor.capture());
+        assertEquals("SUPER_SHOES", brandCaptor.getValue().getBrandCode());
+        assertEquals("Super Shoes", brandCaptor.getValue().getBrandName());
+    }
+
+    @Test
+    void upsertsDefaultBrandWhenIncomingBrandCodeIsBlank() {
+        when(brandRepo.findById("DEFAULT")).thenReturn(Optional.empty());
+        when(brandRepo.save(any(BrandConfig.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        service.ingestNdrCreated(
+                new NdrWebhookPayload(
+                        "evt-def-1", "AWB-DEF-1", "  ", null, "Aarav", "9876543210",
+                        "en", "COD", new BigDecimal("999.00"), 1, "ADDRESS_ISSUE",
+                        "Need landmark", "560034", "Bengaluru", "Karnataka"
+                )
+        );
+
+        ArgumentCaptor<BrandConfig> brandCaptor = ArgumentCaptor.forClass(BrandConfig.class);
+        verify(brandRepo).save(brandCaptor.capture());
+        assertEquals("DEFAULT", brandCaptor.getValue().getBrandCode());
+        assertEquals("Dellivery Partner Brand", brandCaptor.getValue().getBrandName());
     }
 
     private static NdrWebhookPayload payload(String reasonCode) {

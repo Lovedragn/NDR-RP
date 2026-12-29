@@ -1,10 +1,12 @@
 package com.dellivery.ndr.api;
 
 import com.dellivery.ndr.domain.ConversationStatus;
+import com.dellivery.ndr.domain.entity.BrandConfig;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
 import com.dellivery.ndr.domain.entity.MessageTemplate;
 import com.dellivery.ndr.domain.entity.Shipment;
+import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.MessageTemplateRepository;
@@ -32,22 +34,25 @@ class ChatControllerTest {
         ConversationRepository conversationRepo = mock(ConversationRepository.class);
         MessageRepository messageRepo = mock(MessageRepository.class);
         MessageTemplateRepository templateRepo = mock(MessageTemplateRepository.class);
+        BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
 
         ChatController controller = new ChatController(
                 mock(InboundTurnOrchestrator.class),
                 shipmentRepo,
                 conversationRepo,
                 messageRepo,
-                templateRepo
+                templateRepo,
+                brandRepo
         );
 
         Shipment shipment = new Shipment();
         shipment.setAwb("AWB-CHAT-1");
-        shipment.setBrandName("Wakefit");
+        shipment.setBrandCode("WAKEFIT");
         shipment.setReasonCode("ADDRESS_ISSUE");
         shipment.setAttemptNo(1);
         shipment.setPreferredLanguage("en");
         when(shipmentRepo.findByAwb("AWB-CHAT-1")).thenReturn(Optional.of(shipment));
+        when(brandRepo.findById("WAKEFIT")).thenReturn(Optional.of(new BrandConfig("WAKEFIT", "Wakefit")));
 
         Conversation conv = new Conversation();
         conv.setId(50L);
@@ -83,6 +88,7 @@ class ChatControllerTest {
         assertEquals(200, response.getStatusCode().value());
 
         Map<String, Object> body = (Map<String, Object>) response.getBody();
+        assertEquals("Wakefit", body.get("brandName"));
         List<EnrichedMessage> messages = (List<EnrichedMessage>) body.get("messages");
         assertEquals(2, messages.size());
         assertEquals("SLA_REMINDER_EN", messages.get(0).templateKey());

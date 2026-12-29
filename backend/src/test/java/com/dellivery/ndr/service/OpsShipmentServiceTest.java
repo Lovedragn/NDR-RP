@@ -5,6 +5,7 @@ import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.domain.ConversationStatus;
 import com.dellivery.ndr.domain.entity.AiModel;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
+import com.dellivery.ndr.domain.entity.BrandConfig;
 import com.dellivery.ndr.domain.entity.Conversation;
 import com.dellivery.ndr.domain.entity.Message;
 import com.dellivery.ndr.domain.entity.MessageTemplate;
@@ -170,13 +171,14 @@ class OpsShipmentServiceTest {
         AiUsageLogRepository aiUsageRepo = mock(AiUsageLogRepository.class);
         AiModelRepository aiModelRepo = mock(AiModelRepository.class);
         MessageTemplateRepository templateRepo = mock(MessageTemplateRepository.class);
+        BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
         AiCostLedgerService costLedger = mock(AiCostLedgerService.class);
 
         ConversationLedger ledger = new ConversationLedger(
                 messageRepo, eventRepo, mock(RescueOutcomeRepository.class), aiUsageRepo, null);
         OpsShipmentService service = new OpsShipmentService(
                 shipmentRepo, conversationRepo, messageRepo, eventRepo,
-                aiUsageRepo, mock(BrandConfigRepository.class), costLedger,
+                aiUsageRepo, brandRepo, costLedger,
                 new PiiProtectionService(), ledger, mock(JdbcTemplate.class), null, null,
                 aiModelRepo, templateRepo
         );
@@ -184,7 +186,9 @@ class OpsShipmentServiceTest {
         Shipment s = new Shipment();
         s.setId(4L);
         s.setAwb("AWB-ENRICH-1");
+        s.setBrandCode("SNITCH");
         when(shipmentRepo.findByAwb("AWB-ENRICH-1")).thenReturn(Optional.of(s));
+        when(brandRepo.findById("SNITCH")).thenReturn(Optional.of(new BrandConfig("SNITCH", "Snitch")));
 
         Conversation conv = new Conversation();
         conv.setId(40L);
@@ -222,6 +226,11 @@ class OpsShipmentServiceTest {
         when(costLedger.toInr(new BigDecimal("0.00010000"))).thenReturn(new BigDecimal("0.0084"));
 
         Map<String, Object> body = service.getShipmentDetail("AWB-ENRICH-1").orElseThrow();
+        OpsShipmentService.EnrichedShipment enrichedShipment =
+                (OpsShipmentService.EnrichedShipment) body.get("shipment");
+        assertEquals("SNITCH", enrichedShipment.brandCode());
+        assertEquals("Snitch", enrichedShipment.brandName());
+
         List<OpsShipmentService.EnrichedMessage> messages =
                 (List<OpsShipmentService.EnrichedMessage>) body.get("messages");
         List<OpsShipmentService.EnrichedAiUsage> usage =

@@ -41,7 +41,6 @@ CREATE TABLE IF NOT EXISTS shipments (
     id                    BIGSERIAL PRIMARY KEY,
     awb                   VARCHAR(64) NOT NULL UNIQUE,
     brand_code            VARCHAR(64) NOT NULL REFERENCES brand_configs(brand_code),
-    brand_name            VARCHAR(128) NOT NULL,
     customer_name         VARCHAR(160),
     customer_phone_masked VARCHAR(32),
     preferred_language    VARCHAR(16) NOT NULL DEFAULT 'en' CHECK (preferred_language IN ('en', 'hi', 'ta')),
@@ -261,18 +260,3 @@ INSERT INTO ndr_reasons (code, label) VALUES
     ('ADDRESS_ISSUE', 'Address Issue'),
     ('OTHERS_REASON', 'Others')
 ON CONFLICT (code) DO NOTHING;
-
--- Seed 10 real Dellivery TMS brands + DEFAULT
-INSERT INTO brand_configs (brand_code, brand_name) VALUES
-    ('WAKEFIT', 'Wakefit'),
-    ('BOAT', 'boAt'),
-    ('MAMAEARTH', 'Mamaearth'),
-    ('PLUM', 'Plum'),
-    ('SUGAR_COSMETICS', 'Sugar Cosmetics'),
-    ('BEWAKOOF', 'Bewakoof'),
-    ('LENSKART_LITE', 'Lenskart Lite'),
-    ('BOMBAY_SHAVING_CO', 'Bombay Shaving Co'),
-    ('SNITCH', 'Snitch'),
-    ('THE_SOULED_STORE', 'The Souled Store'),
-    ('DEFAULT', 'Dellivery Partner Brand')
-ON CONFLICT (brand_code) DO NOTHING;

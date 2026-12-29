@@ -91,12 +91,13 @@ public class OpsAnalyticsService {
         jdbcTemplate.query(
                 """
                 SELECT CASE
-                           WHEN brand_name IS NOT NULL AND TRIM(brand_name) <> '' THEN TRIM(brand_name)
-                           WHEN brand_code IS NOT NULL AND TRIM(brand_code) <> '' THEN TRIM(brand_code)
+                           WHEN b.brand_name IS NOT NULL AND TRIM(b.brand_name) <> '' THEN TRIM(b.brand_name)
+                           WHEN s.brand_code IS NOT NULL AND TRIM(s.brand_code) <> '' THEN TRIM(s.brand_code)
                            ELSE 'Unknown'
                        END AS label,
                        COUNT(*) AS cnt
-                FROM shipments
+                FROM shipments s
+                LEFT JOIN brand_configs b ON b.brand_code = s.brand_code
                 GROUP BY label
                 """,
                 rs -> {
@@ -128,7 +129,7 @@ public class OpsAnalyticsService {
         List<Object[]> outcomeRows = jdbcTemplate.query(
                 """
                 SELECT CASE
-                           WHEN s.brand_name IS NOT NULL AND TRIM(s.brand_name) <> '' THEN TRIM(s.brand_name)
+                           WHEN b.brand_name IS NOT NULL AND TRIM(b.brand_name) <> '' THEN TRIM(b.brand_name)
                            WHEN o.brand_code IS NOT NULL AND TRIM(o.brand_code) <> '' THEN TRIM(o.brand_code)
                            ELSE 'Unknown'
                        END AS label,
@@ -136,6 +137,7 @@ public class OpsAnalyticsService {
                        COUNT(*) AS cnt
                 FROM rescue_outcomes o
                 LEFT JOIN shipments s ON s.awb = o.awb
+                LEFT JOIN brand_configs b ON b.brand_code = COALESCE(s.brand_code, o.brand_code)
                 GROUP BY label, o.outcome
                 """,
                 (rs, rowNum) -> new Object[]{rs.getString("label"), rs.getString("outcome"), rs.getLong("cnt")}
