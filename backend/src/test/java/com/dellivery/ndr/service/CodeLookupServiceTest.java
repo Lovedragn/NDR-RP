@@ -64,11 +64,12 @@ class CodeLookupServiceTest {
 
         lookupService = new CodeLookupService(jdbc);
 
+        jdbc.update("INSERT INTO languages (code, label) VALUES ('en', 'English')");
         jdbc.update("INSERT INTO brand_configs (brand_code, brand_name) VALUES ('WAKEFIT', 'Wakefit')");
         jdbc.update("INSERT INTO ndr_reasons (code, label) VALUES ('ADDRESS_ISSUE', 'Address Issue')");
         jdbc.update("""
-                INSERT INTO shipments (awb, brand_code, brand_name, reason_code, preferred_language, status)
-                VALUES ('AWB-LK-1', 'WAKEFIT', 'Wakefit', 'ADDRESS_ISSUE', 'en', 'NDR_OPEN')
+                INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, status)
+                VALUES ('AWB-LK-1', 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'NDR_OPEN')
                 """);
         shipmentId = jdbc.queryForObject("SELECT id FROM shipments WHERE awb = 'AWB-LK-1'", Long.class);
         jdbc.update("""
@@ -227,6 +228,7 @@ class CodeLookupServiceTest {
                 outcomeRepo,
                 mock(AiUsageLogRepository.class),
                 mock(RedisScratchpadService.class),
+                null,
                 null,
                 null,
                 lookupMock
