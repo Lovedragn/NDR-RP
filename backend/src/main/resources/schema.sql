@@ -99,7 +99,7 @@ CREATE TABLE IF NOT EXISTS messages (
     awb             VARCHAR(64) NOT NULL,
     direction       VARCHAR(16) NOT NULL CHECK (direction IN ('INBOUND', 'OUTBOUND')),
     sender_type     VARCHAR(24) NOT NULL CHECK (sender_type IN ('BOT', 'CUSTOMER', 'OPERATOR')),
-    content_type    VARCHAR(24) NOT NULL DEFAULT 'TEXT' CHECK (content_type IN ('TEXT', 'IMAGE', 'BUTTON', 'TEMPLATE', 'INTERACTIVE')),
+    content_type    VARCHAR(24) NOT NULL DEFAULT 'TEXT' CHECK (content_type IN ('TEXT', 'IMAGE', 'BUTTON', 'TEMPLATE', 'INTERACTIVE', 'ADDRESS_FORM')),
     body_masked     TEXT NOT NULL,
     language        VARCHAR(16) NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'hi', 'ta')),
     template_id     SMALLINT REFERENCES message_templates(id),

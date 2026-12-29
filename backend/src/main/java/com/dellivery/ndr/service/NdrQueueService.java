@@ -7,6 +7,7 @@ import com.dellivery.ndr.domain.entity.QueueControl;
 import com.dellivery.ndr.repository.NdrQueueRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -288,7 +289,8 @@ public class NdrQueueService {
         NdrQueueEntry entry = claimedOpt.get();
         int maxRetries = Math.max(1, props.getQueue().getMaxRetries());
         try {
-            com.fasterxml.jackson.databind.JsonNode node = objectMapper.readTree(entry.getPayloadJson());
+            // H2 PostgreSQL-mode jsonb -> String can return a double-encoded JSON text node.
+            JsonNode node = objectMapper.readTree(entry.getPayloadJson());
             if (node != null && node.isTextual()) {
                 node = objectMapper.readTree(node.asText());
             }
