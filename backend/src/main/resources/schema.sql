@@ -18,6 +18,11 @@ CREATE TABLE IF NOT EXISTS ndr_reasons (
     label VARCHAR(128) NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS languages (
+    code  VARCHAR(16) PRIMARY KEY,
+    label VARCHAR(64) NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS cities (
     id   SMALLSERIAL PRIMARY KEY,
     name VARCHAR(100) NOT NULL UNIQUE
@@ -44,7 +49,7 @@ CREATE TABLE IF NOT EXISTS shipments (
     brand_name            VARCHAR(128) NOT NULL,
     customer_name         VARCHAR(160),
     customer_phone_masked VARCHAR(32),
-    preferred_language    VARCHAR(16) NOT NULL DEFAULT 'en' CHECK (preferred_language IN ('en', 'hi', 'ta')),
+    preferred_language    VARCHAR(16) NOT NULL DEFAULT 'en' REFERENCES languages(code),
     payment_mode          VARCHAR(24) NOT NULL DEFAULT 'COD' CHECK (payment_mode IN ('COD', 'PREPAID')),
     cod_amount            NUMERIC(12, 2) NOT NULL DEFAULT 0.00 CHECK (cod_amount >= 0),
     attempt_no            INTEGER NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
@@ -73,7 +78,7 @@ CREATE TABLE IF NOT EXISTS conversations (
     awb                       VARCHAR(64) NOT NULL,
     attempt_no                INTEGER NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
     status                    VARCHAR(40) NOT NULL DEFAULT 'CREATED' CHECK (status IN ('CREATED', 'WAITING_FOR_CUSTOMER', 'COLLECTING_DETAILS', 'WAITING_FOR_CONFIRMATION', 'ACTION_PENDING', 'RESOLVED', 'ESCALATED', 'OPTED_OUT')),
-    language                  VARCHAR(16) NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'hi', 'ta')),
+    language                  VARCHAR(16) NOT NULL DEFAULT 'en' REFERENCES languages(code),
     human_takeover            BOOLEAN NOT NULL DEFAULT FALSE,
     sla_reminder_sent_at      TIMESTAMPTZ,
     last_customer_message_at  TIMESTAMPTZ,
@@ -101,7 +106,7 @@ CREATE TABLE IF NOT EXISTS messages (
     sender_type     VARCHAR(24) NOT NULL CHECK (sender_type IN ('BOT', 'CUSTOMER', 'OPERATOR')),
     content_type    VARCHAR(24) NOT NULL DEFAULT 'TEXT' CHECK (content_type IN ('TEXT', 'IMAGE', 'BUTTON', 'TEMPLATE', 'INTERACTIVE', 'ADDRESS_FORM')),
     body_masked     TEXT NOT NULL,
-    language        VARCHAR(16) NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'hi', 'ta')),
+    language        VARCHAR(16) NOT NULL DEFAULT 'en' REFERENCES languages(code),
     template_id     SMALLINT REFERENCES message_templates(id),
     ai_model_id     SMALLINT REFERENCES ai_models(id),
     ai_confidence   NUMERIC(5, 4),
@@ -136,7 +141,7 @@ CREATE TABLE IF NOT EXISTS rescue_outcomes (
     awb                 VARCHAR(64) NOT NULL,
     brand_code          VARCHAR(64) NOT NULL,
     reason_code         VARCHAR(64) NOT NULL,
-    language            VARCHAR(16) NOT NULL,
+    language            VARCHAR(16) NOT NULL REFERENCES languages(code),
     outcome             VARCHAR(48) NOT NULL,
     action_taken        VARCHAR(48),
     idempotency_key     VARCHAR(160),
@@ -251,6 +256,13 @@ CREATE TRIGGER trg_conversations_updated_at BEFORE UPDATE ON conversations
 DROP TRIGGER IF EXISTS trg_ndr_queue_updated_at ON ndr_queue;
 CREATE TRIGGER trg_ndr_queue_updated_at BEFORE UPDATE ON ndr_queue
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- Seed canonical languages
+INSERT INTO languages (code, label) VALUES
+    ('en', 'English'),
+    ('hi', 'हिन्दी'),
+    ('ta', 'தமிழ்')
+ON CONFLICT (code) DO NOTHING;
 
 -- Seed canonical NDR reasons
 INSERT INTO ndr_reasons (code, label) VALUES

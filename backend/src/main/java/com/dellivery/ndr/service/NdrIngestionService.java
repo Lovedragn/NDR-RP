@@ -13,6 +13,7 @@ import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.CityRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
+import com.dellivery.ndr.repository.LanguageRepository;
 import com.dellivery.ndr.repository.NdrReasonRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -47,6 +48,7 @@ public class NdrIngestionService {
     private final AppProperties props;
     private final CityRepository cityRepo;
     private final NdrReasonRepository reasonRepo;
+    private final LanguageRepository languageRepo;
 
     public NdrIngestionService(
             ShipmentRepository shipmentRepo,
@@ -59,7 +61,23 @@ public class NdrIngestionService {
             TmsClient tmsClient,
             AppProperties props
     ) {
-        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, null, null);
+        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, null, null, null);
+    }
+
+    public NdrIngestionService(
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            BrandConfigRepository brandRepo,
+            ConversationLedger ledger,
+            RedisScratchpadService redis,
+            PiiProtectionService pii,
+            TemplateCatalogService templates,
+            TmsClient tmsClient,
+            AppProperties props,
+            CityRepository cityRepo,
+            NdrReasonRepository reasonRepo
+    ) {
+        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, cityRepo, reasonRepo, null);
     }
 
     @Autowired
@@ -74,7 +92,8 @@ public class NdrIngestionService {
             TmsClient tmsClient,
             AppProperties props,
             CityRepository cityRepo,
-            NdrReasonRepository reasonRepo
+            NdrReasonRepository reasonRepo,
+            LanguageRepository languageRepo
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
@@ -87,6 +106,7 @@ public class NdrIngestionService {
         this.props = props;
         this.cityRepo = cityRepo;
         this.reasonRepo = reasonRepo;
+        this.languageRepo = languageRepo;
     }
 
     private Short resolveCityId(String cityName) {
@@ -102,6 +122,12 @@ public class NdrIngestionService {
     private void ensureReasonExists(NdrReasonCode code) {
         if (reasonRepo != null && !reasonRepo.existsById(code.name())) {
             reasonRepo.save(new NdrReason(code.name(), code.name().replace('_', ' ')));
+        }
+    }
+
+    private void ensureLanguageExists(String code) {
+        if (languageRepo != null) {
+            languageRepo.ensureLanguage(code, LanguageSupport.label(code));
         }
     }
 
@@ -135,6 +161,7 @@ public class NdrIngestionService {
                 .orElseGet(() -> brandRepo.findById("DEFAULT")
                         .orElse(new BrandConfig("DEFAULT", "Dellivery Partner Brand", "en", "Delivery Support")));
         String preferredLang = LanguageSupport.normalize(payload.preferredLanguage());
+        ensureLanguageExists(preferredLang);
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
 
         Shipment shipment = existingOpt.orElseGet(Shipment::new);

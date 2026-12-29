@@ -31,12 +31,20 @@ class OpsAnalyticsServiceTest {
         JdbcTemplate jdbc = new JdbcTemplate(ds);
 
         jdbc.execute("""
+                CREATE TABLE languages (
+                    code VARCHAR(16) PRIMARY KEY,
+                    label VARCHAR(64) NOT NULL
+                )
+                """);
+        jdbc.update("INSERT INTO languages (code, label) VALUES (?, ?), (?, ?), (?, ?)",
+                "en", "English", "hi", "हिन्दी", "ta", "தமிழ்");
+        jdbc.execute("""
                 CREATE TABLE shipments (
                     awb VARCHAR(64) PRIMARY KEY,
                     brand_code VARCHAR(64),
                     brand_name VARCHAR(128),
                     reason_code VARCHAR(64),
-                    preferred_language VARCHAR(16),
+                    preferred_language VARCHAR(16) REFERENCES languages(code),
                     opted_out BOOLEAN DEFAULT FALSE
                 )
                 """);

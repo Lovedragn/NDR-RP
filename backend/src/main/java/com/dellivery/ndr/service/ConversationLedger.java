@@ -1,6 +1,7 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
+import com.dellivery.ndr.domain.LanguageSupport;
 import com.dellivery.ndr.domain.entity.AiModel;
 import com.dellivery.ndr.domain.entity.AiUsageLog;
 import com.dellivery.ndr.domain.entity.Conversation;
@@ -11,6 +12,7 @@ import com.dellivery.ndr.domain.entity.Shipment;
 import com.dellivery.ndr.domain.entity.ShipmentEvent;
 import com.dellivery.ndr.repository.AiModelRepository;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
+import com.dellivery.ndr.repository.LanguageRepository;
 import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.MessageTemplateRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;
@@ -42,6 +44,7 @@ public class ConversationLedger {
     private final RedisScratchpadService redis;
     private final AiModelRepository aiModelRepo;
     private final MessageTemplateRepository templateRepo;
+    private final LanguageRepository languageRepo;
     private final Map<String, Short> templateIdCache = new ConcurrentHashMap<>();
     private final Map<String, Short> modelIdCache = new ConcurrentHashMap<>();
 
@@ -52,7 +55,19 @@ public class ConversationLedger {
             AiUsageLogRepository aiUsageRepo,
             RedisScratchpadService redis
     ) {
-        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null);
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null, null);
+    }
+
+    public ConversationLedger(
+            MessageRepository messageRepo,
+            ShipmentEventRepository eventRepo,
+            RescueOutcomeRepository outcomeRepo,
+            AiUsageLogRepository aiUsageRepo,
+            RedisScratchpadService redis,
+            AiModelRepository aiModelRepo,
+            MessageTemplateRepository templateRepo
+    ) {
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, aiModelRepo, templateRepo, null);
     }
 
     @Autowired
@@ -63,7 +78,8 @@ public class ConversationLedger {
             AiUsageLogRepository aiUsageRepo,
             RedisScratchpadService redis,
             AiModelRepository aiModelRepo,
-            MessageTemplateRepository templateRepo
+            MessageTemplateRepository templateRepo,
+            LanguageRepository languageRepo
     ) {
         this.messageRepo = messageRepo;
         this.eventRepo = eventRepo;
@@ -72,6 +88,13 @@ public class ConversationLedger {
         this.redis = redis;
         this.aiModelRepo = aiModelRepo;
         this.templateRepo = templateRepo;
+        this.languageRepo = languageRepo;
+    }
+
+    private void ensureLanguageExists(String code) {
+        if (languageRepo != null) {
+            languageRepo.ensureLanguage(code, LanguageSupport.label(code));
+        }
     }
 
     private Short resolveTemplateId(String templateKey) {
@@ -127,6 +150,7 @@ public class ConversationLedger {
         msg.setSenderType(senderType);
         msg.setContentType(contentType);
         msg.setBodyMasked(bodyMasked);
+        ensureLanguageExists(conv.getLanguage());
         msg.setLanguage(conv.getLanguage());
         msg.setTemplateId(resolveTemplateId(templateKey));
         msg.setAiModelId(resolveModelId(aiModel));
@@ -209,6 +233,7 @@ public class ConversationLedger {
         outcome.setAwb(shipment.getAwb());
         outcome.setBrandCode(shipment.getBrandCode());
         outcome.setReasonCode(shipment.getReasonCode());
+        ensureLanguageExists(conv.getLanguage());
         outcome.setLanguage(conv.getLanguage());
         outcome.setOutcome(outcomeLabel);
         outcome.setActionTaken(actionTaken);
