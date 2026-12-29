@@ -21,9 +21,6 @@ public class Message {
     @Column(name = "conversation_id", nullable = false)
     private Long conversationId;
 
-    @Column(name = "awb", nullable = false, length = 64)
-    private String awb;
-
     @Column(name = "direction", nullable = false, length = 16)
     private String direction;
 
@@ -57,8 +54,6 @@ public class Message {
     public void setId(Long id) { this.id = id; }
     public Long getConversationId() { return conversationId; }
     public void setConversationId(Long conversationId) { this.conversationId = conversationId; }
-    public String getAwb() { return awb; }
-    public void setAwb(String awb) { this.awb = awb; }
     public String getDirection() { return direction; }
     public void setDirection(String direction) { this.direction = direction; }
     public String getSenderType() { return senderType; }

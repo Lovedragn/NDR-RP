@@ -81,7 +81,12 @@ public class OpsAnalyticsService {
         long optOutCount = shipmentTotals == null ? 0L : shipmentTotals[1];
 
         Long reachedRaw = jdbcTemplate.queryForObject(
-                "SELECT COUNT(DISTINCT awb) FROM messages WHERE direction = 'OUTBOUND'",
+                """
+                SELECT COUNT(DISTINCT c.shipment_id)
+                FROM messages m
+                JOIN conversations c ON c.id = m.conversation_id
+                WHERE m.direction = 'OUTBOUND'
+                """,
                 Long.class
         );
         long reachedCount = reachedRaw == null ? 0L : reachedRaw;
@@ -136,7 +141,7 @@ public class OpsAnalyticsService {
                        o.outcome AS outcome,
                        COUNT(*) AS cnt
                 FROM rescue_outcomes o
-                LEFT JOIN shipments s ON s.awb = o.awb
+                LEFT JOIN shipments s ON s.id = o.shipment_id
                 LEFT JOIN brand_configs b ON b.brand_code = COALESCE(s.brand_code, o.brand_code)
                 GROUP BY label, o.outcome
                 """,

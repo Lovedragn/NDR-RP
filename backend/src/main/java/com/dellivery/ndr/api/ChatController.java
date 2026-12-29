@@ -122,7 +122,7 @@ public class ChatController {
             log.warn("[CHAT] Shipment not found for awb={}", awb);
             return ResponseEntity.notFound().build();
         }
-        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElse(null);
+        Conversation conv = conversationRepo.findFirstByShipmentIdOrderByCreatedAtDesc(shipment.getId()).orElse(null);
         List<Message> messages = conv == null ? List.of()
                 : messageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId());
         String activeLang = conv == null ? shipment.getPreferredLanguage() : conv.getLanguage();
@@ -137,7 +137,7 @@ public class ChatController {
         body.put("languageLabel", com.dellivery.ndr.domain.LanguageSupport.label(activeLang));
         body.put("humanTakeover", conv != null && conv.isHumanTakeover());
         body.put("pendingAction", conv == null || conv.getPendingAction() == null ? "" : conv.getPendingAction());
-        body.put("messages", OpsShipmentService.enrichMessages(messages, templateRepo));
+        body.put("messages", OpsShipmentService.enrichMessages(messages, shipment.getAwb(), templateRepo));
         return ResponseEntity.ok(body);
     }
 }

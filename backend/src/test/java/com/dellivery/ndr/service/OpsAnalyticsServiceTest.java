@@ -46,7 +46,8 @@ class OpsAnalyticsServiceTest {
                 "en", "English", "hi", "हिन्दी", "ta", "தமிழ்");
         jdbc.execute("""
                 CREATE TABLE shipments (
-                    awb VARCHAR(64) PRIMARY KEY,
+                    id BIGSERIAL PRIMARY KEY,
+                    awb VARCHAR(64) UNIQUE,
                     brand_code VARCHAR(64),
                     reason_code VARCHAR(64),
                     preferred_language VARCHAR(16) REFERENCES languages(code),
@@ -54,16 +55,22 @@ class OpsAnalyticsServiceTest {
                 )
                 """);
         jdbc.execute("""
+                CREATE TABLE conversations (
+                    id BIGSERIAL PRIMARY KEY,
+                    shipment_id BIGINT NOT NULL REFERENCES shipments(id)
+                )
+                """);
+        jdbc.execute("""
                 CREATE TABLE messages (
                     id BIGSERIAL PRIMARY KEY,
-                    awb VARCHAR(64),
+                    conversation_id BIGINT NOT NULL REFERENCES conversations(id),
                     direction VARCHAR(16)
                 )
                 """);
         jdbc.execute("""
                 CREATE TABLE rescue_outcomes (
                     id BIGSERIAL PRIMARY KEY,
-                    awb VARCHAR(64),
+                    shipment_id BIGINT NOT NULL REFERENCES shipments(id),
                     brand_code VARCHAR(64),
                     outcome VARCHAR(48),
                     resolution_seconds BIGINT
@@ -91,25 +98,28 @@ class OpsAnalyticsServiceTest {
         jdbc.update("INSERT INTO brand_configs (brand_code, brand_name) VALUES (?, ?)", "BOAT", "boAt");
         jdbc.update("INSERT INTO brand_configs (brand_code, brand_name) VALUES (?, ?)", "NEW_BRAND", "Custom Dynamic Brand");
 
-        jdbc.update("INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?)",
-                "AWB-1", "WAKEFIT", "CUSTOMER_UNAVAILABLE", "en", false);
-        jdbc.update("INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?)",
-                "AWB-2", "WAKEFIT", "ADDRESS_ISSUE", "hi", false);
-        jdbc.update("INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?)",
-                "AWB-3", "BOAT", "COD_NOT_READY", "ta", true);
-        jdbc.update("INSERT INTO shipments (awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?)",
-                "AWB-4", "NEW_BRAND", "ADDRESS_ISSUE", "en", false);
+        jdbc.update("INSERT INTO shipments (id, awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
+                1L, "AWB-1", "WAKEFIT", "CUSTOMER_UNAVAILABLE", "en", false);
+        jdbc.update("INSERT INTO shipments (id, awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
+                2L, "AWB-2", "WAKEFIT", "ADDRESS_ISSUE", "hi", false);
+        jdbc.update("INSERT INTO shipments (id, awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
+                3L, "AWB-3", "BOAT", "COD_NOT_READY", "ta", true);
+        jdbc.update("INSERT INTO shipments (id, awb, brand_code, reason_code, preferred_language, opted_out) VALUES (?, ?, ?, ?, ?, ?)",
+                4L, "AWB-4", "NEW_BRAND", "ADDRESS_ISSUE", "en", false);
 
-        jdbc.update("INSERT INTO messages (awb, direction) VALUES (?, ?)", "AWB-1", "OUTBOUND");
-        jdbc.update("INSERT INTO messages (awb, direction) VALUES (?, ?)", "AWB-2", "OUTBOUND");
-        jdbc.update("INSERT INTO messages (awb, direction) VALUES (?, ?)", "AWB-2", "INBOUND");
+        jdbc.update("INSERT INTO conversations (id, shipment_id) VALUES (?, ?)", 10L, 1L);
+        jdbc.update("INSERT INTO conversations (id, shipment_id) VALUES (?, ?)", 20L, 2L);
 
-        jdbc.update("INSERT INTO rescue_outcomes (awb, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
-                "AWB-1", "WAKEFIT", "RESCUED_REATTEMPT", 120L);
-        jdbc.update("INSERT INTO rescue_outcomes (awb, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
-                "AWB-2", "WAKEFIT", "RTO_CONFIRMED", 300L);
-        jdbc.update("INSERT INTO rescue_outcomes (awb, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
-                "AWB-3", "BOAT", "RESCUED_PREPAID", 180L);
+        jdbc.update("INSERT INTO messages (conversation_id, direction) VALUES (?, ?)", 10L, "OUTBOUND");
+        jdbc.update("INSERT INTO messages (conversation_id, direction) VALUES (?, ?)", 20L, "OUTBOUND");
+        jdbc.update("INSERT INTO messages (conversation_id, direction) VALUES (?, ?)", 20L, "INBOUND");
+
+        jdbc.update("INSERT INTO rescue_outcomes (shipment_id, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
+                1L, "WAKEFIT", "RESCUED_REATTEMPT", 120L);
+        jdbc.update("INSERT INTO rescue_outcomes (shipment_id, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
+                2L, "WAKEFIT", "RTO_CONFIRMED", 300L);
+        jdbc.update("INSERT INTO rescue_outcomes (shipment_id, brand_code, outcome, resolution_seconds) VALUES (?, ?, ?, ?)",
+                3L, "BOAT", "RESCUED_PREPAID", 180L);
 
         jdbc.update("INSERT INTO ai_models (id, model_name) VALUES (?, ?)", (short) 1, "gemini-decision-2");
         jdbc.update("INSERT INTO ai_models (id, model_name) VALUES (?, ?)", (short) 2, "gemini-3.5-flash-lite");

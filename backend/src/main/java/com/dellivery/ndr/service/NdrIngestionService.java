@@ -142,7 +142,8 @@ public class NdrIngestionService {
 
         // Redis dedup lock + DB check
         if (!redis.acquireDedupLock(awb, eventId)) {
-            Optional<Conversation> latest = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb);
+            Optional<Conversation> latest = shipmentRepo.findByAwb(awb)
+                    .flatMap(s -> conversationRepo.findFirstByShipmentIdOrderByCreatedAtDesc(s.getId()));
             log.info("[INGEST] Deduplicated by Redis lock awb={} eventId={}", awb, eventId);
             return new IngestionResult(true, awb, latest.map(Conversation::getId).orElse(null),
                     "DEDUPLICATED", "Duplicate NDR event ignored by dedup lock.");
@@ -150,7 +151,7 @@ public class NdrIngestionService {
 
         Optional<Shipment> existingOpt = shipmentRepo.findByAwb(awb);
         if (existingOpt.isPresent() && eventId.equals(existingOpt.get().getLastNdrEventId())) {
-            Optional<Conversation> latest = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb);
+            Optional<Conversation> latest = conversationRepo.findFirstByShipmentIdOrderByCreatedAtDesc(existingOpt.get().getId());
             log.info("[INGEST] Deduplicated by DB check awb={} eventId={}", awb, eventId);
             return new IngestionResult(true, awb, latest.map(Conversation::getId).orElse(null),
                     "DEDUPLICATED", "Duplicate NDR event ignored by DB check.");
@@ -187,7 +188,6 @@ public class NdrIngestionService {
         // Always open a new conversation linked to the same Shipment on later NDR attempt
         Conversation conv = new Conversation();
         conv.setShipmentId(shipment.getId());
-        conv.setAwb(awb);
         conv.setAttemptNo(attemptNo);
         conv.setLanguage(preferredLang);
         conv.setStatus(ConversationStatus.CREATED);
@@ -224,7 +224,7 @@ public class NdrIngestionService {
 
             // Zero outbound messages if already opted out
             if (!shipment.isOptedOut()) {
-                saveOutboundMessage(conv, "TPL_AUTO_RTO",
+                saveOutboundMessage(conv, awb, "TPL_AUTO_RTO",
                         "Your shipment (" + awb + ") has exceeded maximum delivery attempts and is being returned to origin (RTO).");
             }
             log.info("[INGEST] Auto-RTO completed awb={} convId={} key={} tmsSuccess={}",
@@ -247,7 +247,7 @@ public class NdrIngestionService {
 
         String tplKey = templates.starterTemplateKey(shipment.getReasonCode(), shipment.getCourierRemark());
         String starterText = templates.renderStarter(tplKey, brand.getBrandName(), awb, preferredLang);
-        saveOutboundMessage(conv, tplKey, starterText);
+        saveOutboundMessage(conv, awb, tplKey, starterText);
         conv.setStatus(ConversationStatus.WAITING_FOR_CUSTOMER);
         conv.setLastOutboundAt(Instant.now());
         conv.setUpdatedAt(Instant.now());
@@ -257,8 +257,8 @@ public class NdrIngestionService {
         return new IngestionResult(false, awb, conv.getId(), "WAITING_FOR_CUSTOMER", starterText);
     }
 
-    private void saveOutboundMessage(Conversation conv, String tplKey, String body) {
-        ledger.appendMessage(conv, "OUTBOUND", "BOT", "TEXT", body, tplKey, null, null);
+    private void saveOutboundMessage(Conversation conv, String awb, String tplKey, String body) {
+        ledger.appendMessage(conv, awb, "OUTBOUND", "BOT", "TEXT", body, tplKey, null, null);
     }
 
     private BrandConfig ensureBrandConfig(String rawBrandCode, String rawBrandName) {

@@ -104,7 +104,7 @@ public class OpsController {
         boolean enabled = Boolean.TRUE.equals(req.get("enabled"));
         return shipmentService.setHumanTakeover(id, enabled)
                 .<ResponseEntity<?>>map(conv -> {
-                    log.info("[OPS] POST /v1/ops/conversations/{}/takeover awb={} enabled={}", id, conv.getAwb(), enabled);
+                    log.info("[OPS] POST /v1/ops/conversations/{}/takeover awb={} enabled={}", id, conv.awb(), enabled);
                     return ResponseEntity.ok(conv);
                 })
                 .orElseGet(() -> ResponseEntity.notFound().build());
@@ -119,7 +119,7 @@ public class OpsController {
         return switch (result) {
             case ManualReplyResult.Sent sent -> {
                 log.info("[OPS] POST /v1/ops/conversations/{}/reply awb={} msgId={}",
-                        id, sent.message().getAwb(), sent.message().getId());
+                        id, sent.message().awb(), sent.message().id());
                 yield ResponseEntity.ok(sent.message());
             }
             case ManualReplyResult.NotFound ignored -> ResponseEntity.notFound().build();

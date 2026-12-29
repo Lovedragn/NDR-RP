@@ -124,6 +124,7 @@ public class ConversationLedger {
 
     public Message appendMessage(
             Conversation conv,
+            String awb,
             String direction,
             String senderType,
             String contentType,
@@ -132,11 +133,12 @@ public class ConversationLedger {
             String aiModel,
             BigDecimal aiConfidence
     ) {
-        return appendMessage(conv, direction, senderType, contentType, bodyMasked, templateKey, aiModel, aiConfidence, Instant.now());
+        return appendMessage(conv, awb, direction, senderType, contentType, bodyMasked, templateKey, aiModel, aiConfidence, Instant.now());
     }
 
     public Message appendMessage(
             Conversation conv,
+            String awb,
             String direction,
             String senderType,
             String contentType,
@@ -148,7 +150,6 @@ public class ConversationLedger {
     ) {
         Message msg = new Message();
         msg.setConversationId(conv.getId());
-        msg.setAwb(conv.getAwb());
         msg.setDirection(direction);
         msg.setSenderType(senderType);
         msg.setContentType(contentType);
@@ -160,8 +161,8 @@ public class ConversationLedger {
         msg.setAiConfidence(aiConfidence);
         msg.setCreatedAt(createdAt == null ? Instant.now() : createdAt);
         messageRepo.save(msg);
-        if (redis != null) {
-            redis.appendConversationTurn(conv.getAwb(), conv.getId(), senderType, bodyMasked);
+        if (redis != null && awb != null && !awb.isBlank()) {
+            redis.appendConversationTurn(awb, conv.getId(), senderType, bodyMasked);
         }
         return msg;
     }
@@ -217,7 +218,6 @@ public class ConversationLedger {
         ShipmentEvent ev = new ShipmentEvent();
         ev.setShipmentId(shipmentId);
         ev.setConversationId(convId);
-        ev.setAwb(awb);
         ev.setEventType(type);
         ev.setEventSource(source);
         ev.setSummary(summary);
@@ -242,7 +242,6 @@ public class ConversationLedger {
         RescueOutcome outcome = new RescueOutcome();
         outcome.setShipmentId(shipment.getId());
         outcome.setConversationId(conv.getId());
-        outcome.setAwb(shipment.getAwb());
         outcome.setBrandCode(shipment.getBrandCode());
         outcome.setReasonCode(shipment.getReasonCode());
         ensureLanguageExists(conv.getLanguage());

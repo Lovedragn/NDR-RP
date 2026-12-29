@@ -73,10 +73,10 @@ class CodeLookupServiceTest {
                 """);
         shipmentId = jdbc.queryForObject("SELECT id FROM shipments WHERE awb = 'AWB-LK-1'", Long.class);
         jdbc.update("""
-                INSERT INTO conversations (shipment_id, awb, attempt_no, status, language)
-                VALUES (?, 'AWB-LK-1', 1, 'CREATED', 'en')
+                INSERT INTO conversations (shipment_id, attempt_no, status, language)
+                VALUES (?, 1, 'CREATED', 'en')
                 """, shipmentId);
-        conversationId = jdbc.queryForObject("SELECT id FROM conversations WHERE awb = 'AWB-LK-1'", Long.class);
+        conversationId = jdbc.queryForObject("SELECT id FROM conversations WHERE shipment_id = ?", Long.class, shipmentId);
     }
 
     @Test
@@ -100,23 +100,23 @@ class CodeLookupServiceTest {
     void directInsertOfUnregisteredCodesRejectedByForeignKeys() {
         assertThrows(DataIntegrityViolationException.class, () ->
                 jdbc.update("""
-                        INSERT INTO shipment_events (shipment_id, conversation_id, awb, event_type, event_source, summary)
-                        VALUES (?, ?, 'AWB-LK-1', 'UNREGISTERED_EVENT', 'POLICY_GATE', 'bad')
+                        INSERT INTO shipment_events (shipment_id, conversation_id, event_type, event_source, summary)
+                        VALUES (?, ?, 'UNREGISTERED_EVENT', 'POLICY_GATE', 'bad')
                         """, shipmentId, conversationId)
         );
 
         assertThrows(DataIntegrityViolationException.class, () ->
                 jdbc.update("""
-                        INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome, action_taken)
-                        VALUES (?, ?, 'AWB-LK-1', 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'UNREGISTERED_OUTCOME', NULL)
+                        INSERT INTO rescue_outcomes (shipment_id, conversation_id, brand_code, reason_code, language, outcome, action_taken)
+                        VALUES (?, ?, 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'UNREGISTERED_OUTCOME', NULL)
                         """, shipmentId, conversationId)
         );
 
         lookupService.ensureOutcomeType("VALID_OUTCOME");
         assertThrows(DataIntegrityViolationException.class, () ->
                 jdbc.update("""
-                        INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome, action_taken)
-                        VALUES (?, ?, 'AWB-LK-1', 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'VALID_OUTCOME', 'UNREGISTERED_ACTION')
+                        INSERT INTO rescue_outcomes (shipment_id, conversation_id, brand_code, reason_code, language, outcome, action_taken)
+                        VALUES (?, ?, 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'VALID_OUTCOME', 'UNREGISTERED_ACTION')
                         """, shipmentId, conversationId)
         );
 
@@ -146,8 +146,8 @@ class CodeLookupServiceTest {
         lookupService.ensureEventType("CUSTOM_NEW_EVENT");
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM event_types WHERE code = 'CUSTOM_NEW_EVENT'", Integer.class));
         jdbc.update("""
-                INSERT INTO shipment_events (shipment_id, conversation_id, awb, event_type, event_source, summary)
-                VALUES (?, ?, 'AWB-LK-1', 'CUSTOM_NEW_EVENT', 'POLICY_GATE', 'ok')
+                INSERT INTO shipment_events (shipment_id, conversation_id, event_type, event_source, summary)
+                VALUES (?, ?, 'CUSTOM_NEW_EVENT', 'POLICY_GATE', 'ok')
                 """, shipmentId, conversationId);
 
         lookupService.ensureOutcomeType("CUSTOM_OUTCOME");
@@ -157,8 +157,8 @@ class CodeLookupServiceTest {
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM outcome_types WHERE code = 'CUSTOM_OUTCOME'", Integer.class));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM action_types WHERE code = 'CUSTOM_ACTION'", Integer.class));
         jdbc.update("""
-                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome, action_taken)
-                VALUES (?, ?, 'AWB-LK-1', 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'CUSTOM_OUTCOME', 'CUSTOM_ACTION')
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, brand_code, reason_code, language, outcome, action_taken)
+                VALUES (?, ?, 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'CUSTOM_OUTCOME', 'CUSTOM_ACTION')
                 """, shipmentId, conversationId);
 
         lookupService.ensurePendingAction("CUSTOM_PENDING");
@@ -210,8 +210,8 @@ class CodeLookupServiceTest {
 
         lookupService.ensureOutcomeType("OUTCOME_NO_ACTION");
         jdbc.update("""
-                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome, action_taken)
-                VALUES (?, ?, 'AWB-LK-1', 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'OUTCOME_NO_ACTION', NULL)
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, brand_code, reason_code, language, outcome, action_taken)
+                VALUES (?, ?, 'WAKEFIT', 'ADDRESS_ISSUE', 'en', 'OUTCOME_NO_ACTION', NULL)
                 """, shipmentId, conversationId);
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM rescue_outcomes WHERE action_taken IS NULL", Integer.class));
     }
@@ -262,18 +262,18 @@ class CodeLookupServiceTest {
         lookupService.ensureOutcomeType("RESCUED_REATTEMPT");
 
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
-                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome)
-                VALUES (?, ?, 'AWB-LK-1', 'UNKNOWN_BRAND', 'ADDRESS_ISSUE', 'en', 'RESCUED_REATTEMPT')
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, brand_code, reason_code, language, outcome)
+                VALUES (?, ?, 'UNKNOWN_BRAND', 'ADDRESS_ISSUE', 'en', 'RESCUED_REATTEMPT')
                 """, shipmentId, conversationId));
 
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
-                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome)
-                VALUES (?, ?, 'AWB-LK-1', 'WAKEFIT', 'UNKNOWN_REASON', 'en', 'RESCUED_REATTEMPT')
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, brand_code, reason_code, language, outcome)
+                VALUES (?, ?, 'WAKEFIT', 'UNKNOWN_REASON', 'en', 'RESCUED_REATTEMPT')
                 """, shipmentId, conversationId));
 
         assertThrows(DataIntegrityViolationException.class, () -> jdbc.update("""
-                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome)
-                VALUES (?, ?, 'AWB-LK-1', 'WAKEFIT', 'ADDRESS_ISSUE', 'xx', 'RESCUED_REATTEMPT')
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, brand_code, reason_code, language, outcome)
+                VALUES (?, ?, 'WAKEFIT', 'ADDRESS_ISSUE', 'xx', 'RESCUED_REATTEMPT')
                 """, shipmentId, conversationId));
 
         lookupService.ensureBrandCode("WAKEFIT");
@@ -295,8 +295,8 @@ class CodeLookupServiceTest {
                 "SELECT COUNT(*) FROM ndr_reasons WHERE code = 'GATE_LOCKED'", Integer.class));
 
         jdbc.update("""
-                INSERT INTO rescue_outcomes (shipment_id, conversation_id, awb, brand_code, reason_code, language, outcome)
-                VALUES (?, ?, 'AWB-LK-1', 'CUSTOM_BRAND', 'GATE_LOCKED', 'en', 'RESCUED_REATTEMPT')
+                INSERT INTO rescue_outcomes (shipment_id, conversation_id, brand_code, reason_code, language, outcome)
+                VALUES (?, ?, 'CUSTOM_BRAND', 'GATE_LOCKED', 'en', 'RESCUED_REATTEMPT')
                 """, shipmentId, conversationId);
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM rescue_outcomes WHERE brand_code = 'CUSTOM_BRAND' AND reason_code = 'GATE_LOCKED'",

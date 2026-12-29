@@ -39,11 +39,10 @@ class ConversationLedgerTest {
 
         Conversation conv = new Conversation();
         conv.setId(7L);
-        conv.setAwb("AWB-7");
         conv.setLanguage("hi");
 
-        Message saved = ledger.appendMessage(conv, "OUTBOUND", "BOT", "TEXT", "Namaste", "TPL_1", null, null);
-        assertEquals("AWB-7", saved.getAwb());
+        Message saved = ledger.appendMessage(conv, "AWB-7", "OUTBOUND", "BOT", "TEXT", "Namaste", "TPL_1", null, null);
+        assertEquals(7L, saved.getConversationId());
         assertEquals("hi", saved.getLanguage());
         verify(messageRepo).save(saved);
         verify(redis).appendConversationTurn("AWB-7", 7L, "BOT", "Namaste");

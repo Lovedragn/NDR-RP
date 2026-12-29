@@ -82,10 +82,10 @@ class SlaReminderSchedulerTest {
         scheduler.evaluateAll(tenMinutesLater);
         scheduler.evaluateAll(tenMinutesLater.plus(Duration.ofMinutes(10)));
 
-        Conversation conv1 = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb1).orElseThrow();
-        Conversation conv2 = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb2).orElseThrow();
         Shipment ship1 = shipmentRepo.findByAwb(awb1).orElseThrow();
         Shipment ship2 = shipmentRepo.findByAwb(awb2).orElseThrow();
+        Conversation conv1 = conversationRepo.findFirstByShipmentIdOrderByCreatedAtDesc(ship1.getId()).orElseThrow();
+        Conversation conv2 = conversationRepo.findFirstByShipmentIdOrderByCreatedAtDesc(ship2.getId()).orElseThrow();
 
         assertFalse(conv1.isSlaReminderSent(), "dev profile should not fire SLA reminder after 10 min");
         assertFalse(conv2.isSlaReminderSent(), "dev profile should not fire SLA reminder after 10 min");

@@ -133,7 +133,7 @@ class InboundTurnOrchestratorTest {
     void explicitStopBeatsHumanTakeoverWithZeroAiCalls() {
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
-        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow();
+        Conversation conv = findLatestConv(awb).orElseThrow();
         conv.setHumanTakeover(true);
         conversationRepo.save(conv);
 
@@ -160,7 +160,7 @@ class InboundTurnOrchestratorTest {
         verify(tmsClient).optOut(eq(awb), any(), eq("OPT-OUT-" + awb));
         verify(tmsClient, never()).triggerRto(any(), any(), any());
 
-        List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awb);
+        List<ShipmentEvent> events = findEvents(awb);
         assertTrue(events.stream().anyMatch(e -> "REFUSAL_INTENT_LOGGED".equals(e.getEventType())));
     }
 
@@ -212,9 +212,9 @@ class InboundTurnOrchestratorTest {
         assertEquals("ESCALATED", resp.status());
 
         Shipment escalatedShipment = shipmentRepo.findByAwb(escalatedAwb).orElseThrow();
-        Conversation escalatedConv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(escalatedAwb).orElseThrow();
+        Conversation escalatedConv = findLatestConv(escalatedAwb).orElseThrow();
         Shipment untouchedShipment = shipmentRepo.findByAwb(untouchedAwb).orElseThrow();
-        Conversation untouchedConv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(untouchedAwb).orElseThrow();
+        Conversation untouchedConv = findLatestConv(untouchedAwb).orElseThrow();
 
         assertEquals("ESCALATED", escalatedShipment.getStatus());
         assertEquals(ConversationStatus.ESCALATED, escalatedConv.getStatus());
@@ -238,7 +238,7 @@ class InboundTurnOrchestratorTest {
         verify(tmsClient).triggerRto(eq(awb), any(), eq("AUTO-RTO-MAX-ATTEMPTS-" + awb));
 
         // Zero outbound messages on the new attempt-6 conversation because shipment is opted out
-        Conversation latest = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow();
+        Conversation latest = findLatestConv(awb).orElseThrow();
         List<Message> msgs = messageRepo.findByConversationIdOrderByCreatedAtAsc(latest.getId());
         assertTrue(msgs.isEmpty());
     }
@@ -273,7 +273,7 @@ class InboundTurnOrchestratorTest {
         orchestrator.handleCustomerTurn(new TurnRequest(
                 awb, "TEXT", "Call me on 9876543210 at Flat 402 Sunshine Apartments Bengaluru 560034", null));
 
-        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow();
+        Conversation conv = findLatestConv(awb).orElseThrow();
         List<Message> msgs = messageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId());
         boolean containsRawPhone = msgs.stream().anyMatch(m -> m.getBodyMasked().contains("9876543210"));
         assertFalse(containsRawPhone);
@@ -284,7 +284,7 @@ class InboundTurnOrchestratorTest {
     void slaReminderThenEscalatesWithZeroAiCalls() {
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
-        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow();
+        Conversation conv = findLatestConv(awb).orElseThrow();
         assertEquals(ConversationStatus.WAITING_FOR_CUSTOMER, conv.getStatus());
 
         slaScheduler.stepConversationSlaForDemo(conv.getId());
@@ -491,7 +491,7 @@ class InboundTurnOrchestratorTest {
         TurnResponse resp3 = customOrchestrator.handleCustomerTurn(new TurnRequest(awbTimeout, "TEXT", "YES", null));
         assertEquals("RESCUED_PREPAID_SWITCH", resp3.route());
         assertTrue(resp3.reply().toLowerCase().contains("confirmed"));
-        List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awbTimeout);
+        List<ShipmentEvent> events = findEvents(awbTimeout);
         assertTrue(events.stream().anyMatch(e -> e.getSummary().contains("paymentUrlTimedOut=true")));
     }
 
@@ -513,7 +513,7 @@ class InboundTurnOrchestratorTest {
         TurnResponse stayed = customOrchestrator.handleCustomerTurn(
                 new TurnRequest(awb, "TEXT", "kal subah bhej do haan ji", null));
         assertEquals("en", stayed.language());
-        assertEquals("en", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
+        assertEquals("en", findLatestConv(awb).orElseThrow().getLanguage());
 
         // When model returns a switched language (e.g. hi), conversation updates and persists it
         when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
@@ -522,7 +522,7 @@ class InboundTurnOrchestratorTest {
                 new TurnRequest(awb, "TEXT", "please reply in hindi, I need to change address", null));
         assertEquals("hi", switched.language());
         assertTrue(switched.reply().contains("धन्यवाद!"), switched.reply());
-        assertEquals("hi", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
+        assertEquals("hi", findLatestConv(awb).orElseThrow().getLanguage());
 
         // Subsequent turn with no switch stays in hi
         when(mockedDecision.classify(any(), eq(awb), any(), any(), any(), any()))
@@ -538,13 +538,13 @@ class InboundTurnOrchestratorTest {
             String awb = uniqueAwb();
             ingest(awb, lang, 1, "CUSTOMER_UNAVAILABLE");
             assertEquals(lang, shipmentRepo.findByAwb(awb).orElseThrow().getPreferredLanguage());
-            assertEquals(lang, conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow().getLanguage());
+            assertEquals(lang, findLatestConv(awb).orElseThrow().getLanguage());
         }
 
         String awbNull = uniqueAwb();
         ingest(awbNull, null, 1, "CUSTOMER_UNAVAILABLE");
         assertEquals("en", shipmentRepo.findByAwb(awbNull).orElseThrow().getPreferredLanguage());
-        assertEquals("en", conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awbNull).orElseThrow().getLanguage());
+        assertEquals("en", findLatestConv(awbNull).orElseThrow().getLanguage());
     }
 
     private InboundTurnOrchestrator customOrchestrator(
@@ -587,7 +587,7 @@ class InboundTurnOrchestratorTest {
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
-        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow();
+        Conversation conv = findLatestConv(awb).orElseThrow();
         conv.setStatus(ConversationStatus.RESOLVED);
         conversationRepo.save(conv);
         int messagesBefore = messageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId()).size();
@@ -610,7 +610,7 @@ class InboundTurnOrchestratorTest {
 
         // Conversation remains RESOLVED in persistence and NO_REPLY_TURN audit event is logged
         assertEquals(ConversationStatus.RESOLVED, conversationRepo.findById(conv.getId()).orElseThrow().getStatus());
-        List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awb);
+        List<ShipmentEvent> events = findEvents(awb);
         assertTrue(events.stream().anyMatch(e -> "NO_REPLY_TURN".equals(e.getEventType())));
     }
 
@@ -784,7 +784,7 @@ class InboundTurnOrchestratorTest {
         verify(tmsClient, never()).updateAddress(eq(awb), any(), any());
 
         // Persisted inbound message stays PII-redacted as [PINCODE]
-        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(awb).orElseThrow();
+        Conversation conv = findLatestConv(awb).orElseThrow();
         List<Message> msgs = messageRepo.findByConversationIdOrderByCreatedAtAsc(conv.getId());
         assertTrue(msgs.stream().anyMatch(m -> "INBOUND".equals(m.getDirection()) && "[PINCODE]".equals(m.getBodyMasked())));
 
@@ -903,5 +903,15 @@ class InboundTurnOrchestratorTest {
         assertEquals("WAITING_FOR_CONFIRMATION", eveningResp.status());
         assertEquals("CONFIRM_REATTEMPT", eveningResp.route());
         assertTrue(eveningResp.reply().contains("evening"), eveningResp.reply());
+    }
+
+    private java.util.Optional<Conversation> findLatestConv(String awb) {
+        return shipmentRepo.findByAwb(awb)
+                .flatMap(s -> conversationRepo.findFirstByShipmentIdOrderByCreatedAtDesc(s.getId()));
+    }
+
+    private List<ShipmentEvent> findEvents(String awb) {
+        Shipment s = shipmentRepo.findByAwb(awb).orElseThrow();
+        return eventRepo.findByShipmentIdOrderByCreatedAtAsc(s.getId());
     }
 }

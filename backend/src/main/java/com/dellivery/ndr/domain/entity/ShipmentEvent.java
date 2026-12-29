@@ -23,9 +23,6 @@ public class ShipmentEvent {
     @Column(name = "conversation_id")
     private Long conversationId;
 
-    @Column(name = "awb", nullable = false, length = 64)
-    private String awb;
-
     @Column(name = "event_type", nullable = false, length = 64)
     private String eventType;
 
@@ -46,8 +43,6 @@ public class ShipmentEvent {
     public void setShipmentId(Long shipmentId) { this.shipmentId = shipmentId; }
     public Long getConversationId() { return conversationId; }
     public void setConversationId(Long conversationId) { this.conversationId = conversationId; }
-    public String getAwb() { return awb; }
-    public void setAwb(String awb) { this.awb = awb; }
     public String getEventType() { return eventType; }
     public void setEventType(String eventType) { this.eventType = eventType; }
     public String getEventSource() { return eventSource; }

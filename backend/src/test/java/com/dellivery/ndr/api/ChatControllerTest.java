@@ -46,6 +46,7 @@ class ChatControllerTest {
         );
 
         Shipment shipment = new Shipment();
+        shipment.setId(5L);
         shipment.setAwb("AWB-CHAT-1");
         shipment.setBrandCode("WAKEFIT");
         shipment.setReasonCode("ADDRESS_ISSUE");
@@ -56,10 +57,10 @@ class ChatControllerTest {
 
         Conversation conv = new Conversation();
         conv.setId(50L);
-        conv.setAwb("AWB-CHAT-1");
+        conv.setShipmentId(5L);
         conv.setStatus(ConversationStatus.WAITING_FOR_CUSTOMER);
         conv.setLanguage("en");
-        when(conversationRepo.findFirstByAwbOrderByCreatedAtDesc("AWB-CHAT-1")).thenReturn(Optional.of(conv));
+        when(conversationRepo.findFirstByShipmentIdOrderByCreatedAtDesc(5L)).thenReturn(Optional.of(conv));
 
         MessageTemplate tpl = new MessageTemplate("SLA_REMINDER_EN");
         tpl.setId((short) 12);
@@ -68,7 +69,6 @@ class ChatControllerTest {
         Message botMsg = new Message();
         botMsg.setId(301L);
         botMsg.setConversationId(50L);
-        botMsg.setAwb("AWB-CHAT-1");
         botMsg.setDirection("OUTBOUND");
         botMsg.setSenderType("BOT");
         botMsg.setBodyMasked("Reminder: please confirm delivery.");
@@ -77,7 +77,6 @@ class ChatControllerTest {
         Message customerMsg = new Message();
         customerMsg.setId(302L);
         customerMsg.setConversationId(50L);
-        customerMsg.setAwb("AWB-CHAT-1");
         customerMsg.setDirection("INBOUND");
         customerMsg.setSenderType("CUSTOMER");
         customerMsg.setBodyMasked("Tomorrow morning works.");
@@ -91,6 +90,7 @@ class ChatControllerTest {
         assertEquals("Wakefit", body.get("brandName"));
         List<EnrichedMessage> messages = (List<EnrichedMessage>) body.get("messages");
         assertEquals(2, messages.size());
+        assertEquals("AWB-CHAT-1", messages.get(0).awb());
         assertEquals("SLA_REMINDER_EN", messages.get(0).templateKey());
         assertEquals((short) 12, messages.get(0).templateId());
         assertNull(messages.get(1).templateKey());

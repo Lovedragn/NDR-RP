@@ -26,8 +26,9 @@ public interface ShipmentRepository extends JpaRepository<Shipment, Long>, JpaSp
             SELECT s FROM Shipment s
             WHERE s.status = :status
               AND EXISTS (
-                SELECT 1 FROM Message m, MessageTemplate t
-                WHERE m.awb = s.awb
+                SELECT 1 FROM Message m, Conversation c, MessageTemplate t
+                WHERE m.conversationId = c.id
+                  AND c.shipmentId = s.id
                   AND m.direction = 'OUTBOUND'
                   AND m.senderType = 'BOT'
                   AND m.templateId = t.id

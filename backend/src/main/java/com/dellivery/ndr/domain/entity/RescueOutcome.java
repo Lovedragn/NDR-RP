@@ -24,9 +24,6 @@ public class RescueOutcome {
     @Column(name = "conversation_id", nullable = false)
     private Long conversationId;
 
-    @Column(name = "awb", nullable = false, length = 64)
-    private String awb;
-
     @Column(name = "brand_code", nullable = false, length = 64)
     private String brandCode;
 
@@ -59,8 +56,6 @@ public class RescueOutcome {
     public void setShipmentId(Long shipmentId) { this.shipmentId = shipmentId; }
     public Long getConversationId() { return conversationId; }
     public void setConversationId(Long conversationId) { this.conversationId = conversationId; }
-    public String getAwb() { return awb; }
-    public void setAwb(String awb) { this.awb = awb; }
     public String getBrandCode() { return brandCode; }
     public void setBrandCode(String brandCode) { this.brandCode = brandCode; }
     public String getReasonCode() { return reasonCode; }

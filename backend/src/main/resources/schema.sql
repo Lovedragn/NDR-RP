@@ -102,7 +102,6 @@ CREATE INDEX IF NOT EXISTS idx_shipments_updated_at ON shipments(updated_at DESC
 CREATE TABLE IF NOT EXISTS conversations (
     id                        BIGSERIAL PRIMARY KEY,
     shipment_id               BIGINT NOT NULL REFERENCES shipments(id),
-    awb                       VARCHAR(64) NOT NULL,
     attempt_no                INTEGER NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
     status                    VARCHAR(40) NOT NULL DEFAULT 'CREATED' CHECK (status IN ('CREATED', 'WAITING_FOR_CUSTOMER', 'COLLECTING_DETAILS', 'WAITING_FOR_CONFIRMATION', 'ACTION_PENDING', 'RESOLVED', 'ESCALATED', 'OPTED_OUT')),
     language                  VARCHAR(16) NOT NULL DEFAULT 'en' REFERENCES languages(code),
@@ -122,13 +121,12 @@ CREATE TABLE IF NOT EXISTS conversations (
 
 CREATE INDEX IF NOT EXISTS idx_conversations_shipment_id ON conversations(shipment_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_status ON conversations(status);
-CREATE INDEX IF NOT EXISTS idx_conversations_awb_created ON conversations(awb, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_conversations_shipment_created ON conversations(shipment_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_conversations_open_sla ON conversations(status, sla_reminder_sent_at, last_outbound_at) WHERE resolved_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS messages (
     id              BIGSERIAL PRIMARY KEY,
     conversation_id BIGINT NOT NULL REFERENCES conversations(id),
-    awb             VARCHAR(64) NOT NULL,
     direction       VARCHAR(16) NOT NULL CHECK (direction IN ('INBOUND', 'OUTBOUND')),
     sender_type     VARCHAR(24) NOT NULL CHECK (sender_type IN ('BOT', 'CUSTOMER', 'OPERATOR')),
     content_type    VARCHAR(24) NOT NULL DEFAULT 'TEXT' CHECK (content_type IN ('TEXT', 'IMAGE', 'BUTTON', 'TEMPLATE', 'INTERACTIVE', 'ADDRESS_FORM')),
@@ -140,9 +138,8 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS idx_messages_awb ON messages(awb);
 CREATE INDEX IF NOT EXISTS idx_messages_conv_created ON messages(conversation_id, created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_messages_outbound_awb ON messages(awb) WHERE direction = 'OUTBOUND';
+CREATE INDEX IF NOT EXISTS idx_messages_outbound_conv ON messages(conversation_id) WHERE direction = 'OUTBOUND';
 CREATE INDEX IF NOT EXISTS idx_messages_template_id ON messages(template_id);
 CREATE INDEX IF NOT EXISTS idx_messages_ai_model_id ON messages(ai_model_id);
 
@@ -150,7 +147,6 @@ CREATE TABLE IF NOT EXISTS shipment_events (
     id              BIGSERIAL PRIMARY KEY,
     shipment_id     BIGINT NOT NULL REFERENCES shipments(id),
     conversation_id BIGINT REFERENCES conversations(id),
-    awb             VARCHAR(64) NOT NULL,
     event_type      VARCHAR(64) NOT NULL REFERENCES event_types(code),
     event_source    VARCHAR(32) NOT NULL CHECK (event_source IN ('WEBHOOK', 'SLA_SCHEDULER', 'OPERATOR', 'POLICY_GATE', 'TMS_CLIENT', 'CUSTOMER')),
     summary         TEXT NOT NULL,
@@ -158,14 +154,12 @@ CREATE TABLE IF NOT EXISTS shipment_events (
 );
 
 CREATE INDEX IF NOT EXISTS idx_shipment_events_shipment_id ON shipment_events(shipment_id);
-CREATE INDEX IF NOT EXISTS idx_shipment_events_awb ON shipment_events(awb);
 CREATE INDEX IF NOT EXISTS idx_shipment_events_conv ON shipment_events(conversation_id);
 
 CREATE TABLE IF NOT EXISTS rescue_outcomes (
     id                  BIGSERIAL PRIMARY KEY,
     shipment_id         BIGINT NOT NULL REFERENCES shipments(id),
     conversation_id     BIGINT NOT NULL UNIQUE REFERENCES conversations(id),
-    awb                 VARCHAR(64) NOT NULL,
     brand_code          VARCHAR(64) NOT NULL REFERENCES brand_configs(brand_code),
     reason_code         VARCHAR(64) NOT NULL REFERENCES ndr_reasons(code),
     language            VARCHAR(16) NOT NULL REFERENCES languages(code),

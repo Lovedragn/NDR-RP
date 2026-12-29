@@ -144,7 +144,7 @@ public class SlaReminderScheduler {
                         .map(BrandConfig::getBrandName)
                         .orElse(shipment.getBrandCode());
         String text = templates.slaReminder(brandName, shipment.getAwb(), conv.getLanguage());
-        ledger.appendMessage(conv, "OUTBOUND", "BOT", "TEXT", text, "TPL_SLA_REMINDER", null, null, now);
+        ledger.appendMessage(conv, shipment.getAwb(), "OUTBOUND", "BOT", "TEXT", text, "TPL_SLA_REMINDER", null, null, now);
 
         conv.setSlaReminderSent(true);
         conv.setSlaReminderSentAt(now);
@@ -152,9 +152,9 @@ public class SlaReminderScheduler {
         conv.setUpdatedAt(now);
         conversationRepo.save(conv);
 
-        ledger.recordEvent(shipment.getId(), conv.getId(), conv.getAwb(), "SLA_REMINDER_SENT", "SLA_SCHEDULER",
+        ledger.recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "SLA_REMINDER_SENT", "SLA_SCHEDULER",
                 "Single SLA reminder sent (0 AI calls).");
-        log.info("[SLA] Reminder sent awb={} convId={} lang={}", conv.getAwb(), conv.getId(), conv.getLanguage());
+        log.info("[SLA] Reminder sent awb={} convId={} lang={}", shipment.getAwb(), conv.getId(), conv.getLanguage());
     }
 
     private void escalateTimeout(Shipment shipment, Conversation conv, Instant now) {
@@ -170,8 +170,8 @@ public class SlaReminderScheduler {
         shipment.setUpdatedAt(now);
         shipmentRepo.save(shipment);
 
-        ledger.recordEvent(shipment.getId(), conv.getId(), conv.getAwb(), "SLA_TIMEOUT_ESCALATED", "SLA_SCHEDULER",
+        ledger.recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "SLA_TIMEOUT_ESCALATED", "SLA_SCHEDULER",
                 "Escalated after second SLA wait with no customer response (0 AI calls).");
-        log.info("[SLA] Escalated timeout awb={} convId={}", conv.getAwb(), conv.getId());
+        log.info("[SLA] Escalated timeout awb={} convId={}", shipment.getAwb(), conv.getId());
     }
 }

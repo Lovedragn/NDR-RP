@@ -26,9 +26,6 @@ public class Conversation {
     @Column(name = "shipment_id", nullable = false)
     private Long shipmentId;
 
-    @Column(name = "awb", nullable = false, length = 64)
-    private String awb;
-
     @Column(name = "attempt_no", nullable = false)
     private int attemptNo = 1;
 
@@ -82,8 +79,6 @@ public class Conversation {
     public void setId(Long id) { this.id = id; }
     public Long getShipmentId() { return shipmentId; }
     public void setShipmentId(Long shipmentId) { this.shipmentId = shipmentId; }
-    public String getAwb() { return awb; }
-    public void setAwb(String awb) { this.awb = awb; }
     public int getAttemptNo() { return attemptNo; }
     public void setAttemptNo(int attemptNo) { this.attemptNo = attemptNo; }
     public ConversationStatus getStatus() { return status; }

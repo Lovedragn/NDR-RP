@@ -279,16 +279,17 @@ public class OpsShipmentService {
         if (shipment == null) {
             return Optional.empty();
         }
-        List<MaskedConversation> convs = conversationRepo.findByAwbOrderByCreatedAtDesc(awb).stream()
-                .map(OpsShipmentService::toMaskedConversation)
+        List<MaskedConversation> convs = conversationRepo.findByShipmentIdOrderByCreatedAtDesc(shipment.getId()).stream()
+                .map(c -> toMaskedConversation(c, shipment.getAwb()))
                 .toList();
         MaskedConversation latest = convs.isEmpty() ? null : convs.get(0);
         List<Message> messages = latest == null ? List.of() : messageRepo.findByConversationIdOrderByCreatedAtAsc(latest.id());
-        List<ShipmentEvent> events = eventRepo.findByAwbOrderByCreatedAtAsc(awb);
+        List<ShipmentEvent> events = eventRepo.findByShipmentIdOrderByCreatedAtAsc(shipment.getId());
         List<AiUsageLog> usage = aiUsageRepo.findByAwbOrderByCreatedAtAsc(awb);
         BigDecimal totalUsd = usage.stream().map(AiUsageLog::getCostUsd).reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        List<EnrichedMessage> enrichedMessages = enrichMessages(messages, templateRepo);
+        List<EnrichedMessage> enrichedMessages = enrichMessages(messages, shipment.getAwb(), templateRepo);
+        List<EnrichedShipmentEvent> enrichedEvents = enrichEvents(events, shipment.getAwb());
         List<EnrichedAiUsage> enrichedUsage = enrichAiUsage(usage, aiModelRepo);
 
         Map<String, Object> body = new HashMap<>();
@@ -296,7 +297,7 @@ public class OpsShipmentService {
         body.put("conversations", convs);
         body.put("activeConversation", latest);
         body.put("messages", enrichedMessages);
-        body.put("events", events);
+        body.put("events", enrichedEvents);
         body.put("aiUsage", enrichedUsage);
         body.put("totalAiCostUsd", totalUsd);
         body.put("totalAiCostInr", costLedger.toInr(totalUsd));
@@ -307,20 +308,21 @@ public class OpsShipmentService {
         return conversationRepo.findById(conversationId);
     }
 
-    public Optional<Conversation> setHumanTakeover(Long conversationId, boolean enabled) {
+    public Optional<MaskedConversation> setHumanTakeover(Long conversationId, boolean enabled) {
         Conversation conv = conversationRepo.findById(conversationId).orElse(null);
         if (conv == null) {
             return Optional.empty();
         }
+        String awb = shipmentRepo.findById(conv.getShipmentId()).map(Shipment::getAwb).orElse(null);
         conv.setHumanTakeover(enabled);
         conv.setUpdatedAt(Instant.now());
         conversationRepo.save(conv);
 
-        ledger.recordEvent(conv.getShipmentId(), conv.getId(), conv.getAwb(),
+        ledger.recordEvent(conv.getShipmentId(), conv.getId(), awb,
                 enabled ? "HUMAN_TAKEOVER_ON" : "HUMAN_TAKEOVER_OFF",
                 "OPERATOR",
                 enabled ? "Human operator paused automated replies." : "Human operator resumed automated replies.");
-        return Optional.of(conv);
+        return Optional.of(toMaskedConversation(conv, awb));
     }
 
     public ManualReplyResult sendManualReply(Long conversationId, String rawText) {
@@ -341,16 +343,16 @@ public class OpsShipmentService {
         }
 
         Message msg = ledger.appendMessage(
-                conv, "OUTBOUND", "OPERATOR", "TEXT",
+                conv, shipment.getAwb(), "OUTBOUND", "OPERATOR", "TEXT",
                 pii.redactForAiAndLogs(text), null, null, null);
 
         conv.setLastOutboundAt(Instant.now());
         conv.setUpdatedAt(Instant.now());
         conversationRepo.save(conv);
-        return new ManualReplyResult.Sent(msg);
+        return new ManualReplyResult.Sent(enrichMessages(List.of(msg), shipment.getAwb(), templateRepo).get(0));
     }
 
-    static MaskedConversation toMaskedConversation(Conversation src) {
+    static MaskedConversation toMaskedConversation(Conversation src, String awb) {
         String payload = src.getPendingActionPayload();
         if ("ADDRESS_UPDATE".equals(src.getPendingAction()) && payload != null && !payload.isBlank()) {
             payload = payload
@@ -360,7 +362,7 @@ public class OpsShipmentService {
         return new MaskedConversation(
                 src.getId(),
                 src.getShipmentId(),
-                src.getAwb(),
+                awb,
                 src.getAttemptNo(),
                 src.getStatus(),
                 src.getLanguage(),
@@ -539,7 +541,7 @@ public class OpsShipmentService {
             Instant updatedAt
     ) {}
 
-    public static List<EnrichedMessage> enrichMessages(List<Message> messages, MessageTemplateRepository templateRepo) {
+    public static List<EnrichedMessage> enrichMessages(List<Message> messages, String awb, MessageTemplateRepository templateRepo) {
         if (messages == null || messages.isEmpty()) {
             return List.of();
         }
@@ -553,7 +555,7 @@ public class OpsShipmentService {
                 .map(m -> new EnrichedMessage(
                         m.getId(),
                         m.getConversationId(),
-                        m.getAwb(),
+                        awb,
                         m.getDirection(),
                         m.getSenderType(),
                         m.getContentType(),
@@ -564,6 +566,24 @@ public class OpsShipmentService {
                         m.getAiModelId(),
                         m.getAiConfidence(),
                         m.getCreatedAt()
+                ))
+                .toList();
+    }
+
+    public static List<EnrichedShipmentEvent> enrichEvents(List<ShipmentEvent> events, String awb) {
+        if (events == null || events.isEmpty()) {
+            return List.of();
+        }
+        return events.stream()
+                .map(e -> new EnrichedShipmentEvent(
+                        e.getId(),
+                        e.getShipmentId(),
+                        e.getConversationId(),
+                        awb,
+                        e.getEventType(),
+                        e.getEventSource(),
+                        e.getSummary(),
+                        e.getCreatedAt()
                 ))
                 .toList();
     }
@@ -631,8 +651,19 @@ public class OpsShipmentService {
             Instant createdAt
     ) {}
 
+    public record EnrichedShipmentEvent(
+            Long id,
+            Long shipmentId,
+            Long conversationId,
+            String awb,
+            String eventType,
+            String eventSource,
+            String summary,
+            Instant createdAt
+    ) {}
+
     public sealed interface ManualReplyResult {
-        record Sent(Message message) implements ManualReplyResult {}
+        record Sent(EnrichedMessage message) implements ManualReplyResult {}
         record NotFound() implements ManualReplyResult {}
         record OptedOut(String error) implements ManualReplyResult {}
         record Invalid(String error) implements ManualReplyResult {}

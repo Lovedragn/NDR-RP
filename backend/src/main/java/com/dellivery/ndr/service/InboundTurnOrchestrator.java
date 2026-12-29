@@ -150,7 +150,7 @@ public class InboundTurnOrchestrator {
     public TurnResponse handleCustomerTurn(TurnRequest request) {
         Shipment shipment = shipmentRepo.findByAwb(request.awb())
                 .orElseThrow(() -> new IllegalArgumentException("Shipment not found for AWB: " + request.awb()));
-        Conversation conv = conversationRepo.findFirstByAwbOrderByCreatedAtDesc(request.awb())
+        Conversation conv = conversationRepo.findFirstByShipmentIdOrderByCreatedAtDesc(shipment.getId())
                 .orElseThrow(() -> new IllegalArgumentException("Conversation not found for AWB: " + request.awb()));
 
         String contentType = request.contentType() == null ? "TEXT" : request.contentType().trim().toUpperCase(Locale.ROOT);
@@ -171,9 +171,9 @@ public class InboundTurnOrchestrator {
         // (2) Non-text gate -> "Please reply in text" (0 AI, zero media forwarded)
         if (!"TEXT".equals(contentType) && !"ADDRESS_FORM".equals(contentType)) {
             log.info("[TURN] Non-text gate triggered awb={} contentType={} (0 AI)", shipment.getAwb(), contentType);
-            saveMessage(conv, "INBOUND", "CUSTOMER", contentType, "[" + contentType + "_ATTACHMENT_BLOCKED]", null, null, null);
+            saveMessage(shipment, conv, "INBOUND", "CUSTOMER", contentType, "[" + contentType + "_ATTACHMENT_BLOCKED]", null, null, null);
             String reply = templates.nonTextReply();
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", reply, "TPL_NON_TEXT", null, null);
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", reply, "TPL_NON_TEXT", null, null);
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "NON_TEXT_BLOCKED", "POLICY_GATE",
                     "Non-text customer input rejected with 0 AI calls.");
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
@@ -188,7 +188,7 @@ public class InboundTurnOrchestrator {
         if ("TEXT".equals(contentType) && stopDetector.isExplicitOptOut(rawText)) {
             log.info("[TURN] Explicit STOP keyword detected awb={} convId={} (beats humanTakeover)", shipment.getAwb(), conv.getId());
             String maskedIn = pii.redactForAiAndLogs(rawText);
-            saveMessage(conv, "INBOUND", "CUSTOMER", "TEXT", maskedIn, null, "EXPLICIT_OPT_OUT", BigDecimal.ONE);
+            saveMessage(shipment, conv, "INBOUND", "CUSTOMER", "TEXT", maskedIn, null, "EXPLICIT_OPT_OUT", BigDecimal.ONE);
             if (stopDetector.containsRefusalHint(rawText)) {
                 recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "REFUSAL_INTENT_LOGGED", "POLICY_GATE",
                         "Customer combined refusal + STOP; enforced OPT_OUT first and logged refusal intent for operator.");
@@ -211,7 +211,7 @@ public class InboundTurnOrchestrator {
             shipmentRepo.save(shipment);
             saveOutcome(shipment, conv, "RTO_AUTO_MAX_ATTEMPTS", "RTO", key);
             String reply = "Your shipment has exceeded maximum delivery attempts and is being returned to origin (RTO).";
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", reply, "TPL_AUTO_RTO", null, null);
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", reply, "TPL_AUTO_RTO", null, null);
             return new TurnResponse(conv.getId(), shipment.getAwb(), ConversationStatus.RESOLVED.name(),
                     reply, "AUTO_RTO_MAX_ATTEMPTS", 0, replyLang, false, null);
         }
@@ -222,7 +222,7 @@ public class InboundTurnOrchestrator {
             String maskedIn = "ADDRESS_FORM".equals(contentType)
                     ? "Address form submitted [REDACTED_ADDRESS] (human takeover active)"
                     : pii.redactForAiAndLogs(rawText);
-            saveMessage(conv, "INBOUND", "CUSTOMER", contentType, maskedIn, null, null, null);
+            saveMessage(shipment, conv, "INBOUND", "CUSTOMER", contentType, maskedIn, null, null, null);
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "HUMAN_TAKEOVER_INBOUND", "CUSTOMER",
                     "Customer replied while human takeover is active; automated reply paused.");
             conv.setUpdatedAt(Instant.now());
@@ -239,7 +239,7 @@ public class InboundTurnOrchestrator {
         // (5) PII redaction; build bounded redacted history BEFORE persisting current turn so prompts never duplicate it
         String redactedText = pii.redactForAiAndLogs(rawText);
         String recentHistory = buildRecentRedactedHistory(shipment.getAwb(), conv.getId());
-        saveMessage(conv, "INBOUND", "CUSTOMER", "TEXT", redactedText, null, null, null);
+        saveMessage(shipment, conv, "INBOUND", "CUSTOMER", "TEXT", redactedText, null, null, null);
 
         // Fast path: customer replied with a bare 6-digit pincode during an address/pincode conversation
         String barePincode = extractBarePincode(rawText);
@@ -286,7 +286,7 @@ public class InboundTurnOrchestrator {
                 setPendingAction(conv, PendingAction.OPT_OUT_DISAMBIGUATION.name());
                 conv.setUpdatedAt(Instant.now());
                 conversationRepo.save(conv);
-                saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_OPT_OUT_DISAMBIGUATION",
+                saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_OPT_OUT_DISAMBIGUATION",
                         props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
                 return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                         prompt, "OPT_OUT_DISAMBIGUATION", aiCalls, replyLang, true, PendingAction.OPT_OUT_DISAMBIGUATION.name());
@@ -304,7 +304,7 @@ public class InboundTurnOrchestrator {
             conversationRepo.save(conv);
             shipment.setStatus("ESCALATED");
             shipmentRepo.save(shipment);
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", closing, "TPL_ESCALATION_CLOSING",
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", closing, "TPL_ESCALATION_CLOSING",
                     props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "CONVERSATION_ESCALATED", "AI_GATE",
                     "Escalated calmly due to " + reason);
@@ -324,7 +324,7 @@ public class InboundTurnOrchestrator {
                 conv.setUpdatedAt(Instant.now());
                 conversationRepo.save(conv);
                 String reply = "No problem! I have not made any changes. What would you like to do instead?";
-                saveMessage(conv, "OUTBOUND", "BOT", "TEXT", reply, "TPL_CONFIRM_CANCELLED", null, null);
+                saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", reply, "TPL_CONFIRM_CANCELLED", null, null);
                 return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                         reply, "ACTION_CANCELLED", aiCalls, replyLang, false, null);
             }
@@ -339,7 +339,7 @@ public class InboundTurnOrchestrator {
             conversationRepo.save(conv);
             String prompt = buildConfirmationPrompt("RTO", replyLang,
                     "Please confirm: do you want us to cancel and return shipment " + shipment.getAwb() + " to origin (RTO)?");
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_RTO",
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_RTO",
                     props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "CONFIRM_RTO", aiCalls, replyLang, true, PendingAction.RTO.name());
@@ -354,7 +354,7 @@ public class InboundTurnOrchestrator {
             conversationRepo.save(conv);
             String prompt = "Thank you for letting us know. Could a family member have placed this order? "
                     + "If not, please reply YES to confirm returning shipment " + shipment.getAwb() + " to origin (RTO).";
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_NOT_ORDERED_CONFIRM",
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_NOT_ORDERED_CONFIRM",
                     props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "NOT_ORDERED_CHECK", aiCalls, replyLang, true, PendingAction.RTO.name());
@@ -368,7 +368,7 @@ public class InboundTurnOrchestrator {
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
             String prompt = "Please confirm: switch shipment " + shipment.getAwb() + " from COD to prepaid payment mode? Reply YES to confirm.";
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_PREPAID",
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_PREPAID",
                     props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "CONFIRM_PREPAID", aiCalls, replyLang, true, PendingAction.PREPAID_SWITCH.name());
@@ -384,7 +384,7 @@ public class InboundTurnOrchestrator {
             conv.setUpdatedAt(Instant.now());
             conversationRepo.save(conv);
             String prompt = templates.addressDetailsPrompt(replyLang);
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_ADDRESS_DETAILS_PROMPT",
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_ADDRESS_DETAILS_PROMPT",
                     props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "ADDRESS_UPDATE_DETAILS", aiCalls, replyLang, false, null);
@@ -400,7 +400,7 @@ public class InboundTurnOrchestrator {
                     conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
                     conv.setUpdatedAt(Instant.now());
                     conversationRepo.save(conv);
-                    saveMessage(conv, "OUTBOUND", "BOT", "TEXT", vr.reason(), "TPL_INVALID_DATE_SLOT", null, null);
+                    saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", vr.reason(), "TPL_INVALID_DATE_SLOT", null, null);
                     return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                             vr.reason(), "INVALID_DATE_OR_SLOT", aiCalls, replyLang, false, null);
                 }
@@ -414,7 +414,7 @@ public class InboundTurnOrchestrator {
                         : "";
                 String prompt = nightNote + "Please confirm: reschedule shipment " + shipment.getAwb()
                         + " for " + date + " (" + slot + " slot)? Reply YES to confirm.";
-                saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_REATTEMPT",
+                saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_REATTEMPT",
                         props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
                 return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                         prompt, "CONFIRM_REATTEMPT", aiCalls, replyLang, true, PendingAction.REATTEMPT.name());
@@ -455,7 +455,7 @@ public class InboundTurnOrchestrator {
             fallbackOrAiReply = templates.clarificationFallback(replyLang);
             tplKey = "TPL_CLARIFICATION_FALLBACK";
         }
-        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", fallbackOrAiReply, tplKey,
+        saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", fallbackOrAiReply, tplKey,
                 modelUsed, BigDecimal.valueOf(decision.confidence()));
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                 fallbackOrAiReply, decision.intent().name(), aiCalls, replyLang, false, null);
@@ -488,7 +488,7 @@ public class InboundTurnOrchestrator {
         String pincode = rawPincode == null ? "" : rawPincode.trim();
         DeliveryPolicyValidator.ValidationResult pinCheck = policyValidator.validatePincodeFormat(pincode);
         if (!pinCheck.valid()) {
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", pinCheck.reason(), "TPL_INVALID_PINCODE", null, null);
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", pinCheck.reason(), "TPL_INVALID_PINCODE", null, null);
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     pinCheck.reason(), "INVALID_PINCODE", aiCalls, lang, false, null);
         }
@@ -498,10 +498,10 @@ public class InboundTurnOrchestrator {
         if (!serviceability.serviceable()) {
             String warm = templates.unserviceablePincode(pincode, lang);
             if (fromForm) {
-                saveMessage(conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",
+                saveMessage(shipment, conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",
                         "Address submitted for pincode " + pincode + " (street redacted)", null, null, null);
             }
-            saveMessage(conv, "OUTBOUND", "BOT", "TEXT", warm, "TPL_UNSERVICEABLE_PINCODE", null, null);
+            saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", warm, "TPL_UNSERVICEABLE_PINCODE", null, null);
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "PINCODE_UNSERVICEABLE", "POLICY_GATE",
                     "Blocked /address write for unserviceable pincode " + pincode);
             conv.setStatus(ConversationStatus.COLLECTING_DETAILS);
@@ -521,7 +521,7 @@ public class InboundTurnOrchestrator {
                     : fallbackCity);
 
         if (fromForm) {
-            saveMessage(conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",
+            saveMessage(shipment, conv, "INBOUND", "CUSTOMER", "ADDRESS_FORM",
                     "Address form submitted [REDACTED_ADDRESS], pincode=" + pincode, null, null, null);
         }
         conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
@@ -544,7 +544,7 @@ public class InboundTurnOrchestrator {
             String cityLabel = resolvedCity.isBlank() ? "" : " (" + resolvedCity + ")";
             prompt = templates.confirmPincodeUpdate(pincode, cityLabel, shipment.getAwb(), lang);
         }
-        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_ADDRESS", null, null);
+        saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_ADDRESS", null, null);
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                 prompt, "CONFIRM_ADDRESS", aiCalls, lang, true, PendingAction.ADDRESS_UPDATE.name());
     }
@@ -581,7 +581,7 @@ public class InboundTurnOrchestrator {
                 "Permanent opt-out enforced (" + sourceReason + ", key=" + key + ")");
 
         String closing = templates.optOutClosing(conv.getLanguage());
-        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", closing, "TPL_OPT_OUT_CLOSING", null, null);
+        saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", closing, "TPL_OPT_OUT_CLOSING", null, null);
         return new TurnResponse(conv.getId(), shipment.getAwb(), ConversationStatus.OPTED_OUT.name(),
                 closing, "OPTED_OUT", 0, conv.getLanguage(), false, null);
     }
@@ -676,7 +676,7 @@ public class InboundTurnOrchestrator {
             log.warn("[TURN] Confirmed action failed awb={} action={} statusCode={} error={} body={}",
                     shipment.getAwb(), action, result.statusCode(), result.errorMessage(), result.body());
         }
-        saveMessage(conv, "OUTBOUND", "BOT", "TEXT", replyMsg, tplKey, null, null);
+        saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", replyMsg, tplKey, null, null);
 
         return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                 replyMsg, route, aiCalls, lang, false, null);
@@ -705,9 +705,9 @@ public class InboundTurnOrchestrator {
         ledger.recordOutcome(shipment, conv, outcomeLabel, actionTaken, idempotencyKey);
     }
 
-    private void saveMessage(Conversation conv, String dir, String sender, String contentType,
+    private void saveMessage(Shipment shipment, Conversation conv, String dir, String sender, String contentType,
                              String bodyMasked, String tplKey, String model, BigDecimal conf) {
-        ledger.appendMessage(conv, dir, sender, contentType, bodyMasked, tplKey, model, conf);
+        ledger.appendMessage(conv, shipment.getAwb(), dir, sender, contentType, bodyMasked, tplKey, model, conf);
     }
 
     private void recordEvent(Long shipmentId, Long convId, String awb, String type, String source, String summary) {

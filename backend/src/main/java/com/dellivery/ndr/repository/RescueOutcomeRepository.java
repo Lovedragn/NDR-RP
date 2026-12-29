@@ -6,6 +6,6 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import java.util.List;
 
 public interface RescueOutcomeRepository extends JpaRepository<RescueOutcome, Long> {
-    List<RescueOutcome> findByAwbOrderByCreatedAtDesc(String awb);
+    List<RescueOutcome> findByShipmentIdOrderByCreatedAtDesc(Long shipmentId);
     List<RescueOutcome> findAllByOrderByCreatedAtDesc();
 }

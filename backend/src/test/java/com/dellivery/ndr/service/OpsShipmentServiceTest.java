@@ -68,13 +68,13 @@ class OpsShipmentServiceTest {
 
         Conversation conv = new Conversation();
         conv.setId(10L);
-        conv.setAwb("AWB-PII-1");
+        conv.setShipmentId(1L);
         conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
         conv.setPendingAction("ADDRESS_UPDATE");
         conv.setPendingActionPayload("{\"line1\":\"Flat 402 Sunshine Apartments\",\"landmark\":\"Near Metro\",\"city\":\"Bengaluru\",\"pincode\":\"560034\"}");
-        when(conversationRepo.findByAwbOrderByCreatedAtDesc("AWB-PII-1")).thenReturn(List.of(conv));
+        when(conversationRepo.findByShipmentIdOrderByCreatedAtDesc(1L)).thenReturn(List.of(conv));
         when(messageRepo.findByConversationIdOrderByCreatedAtAsc(10L)).thenReturn(List.of());
-        when(eventRepo.findByAwbOrderByCreatedAtAsc("AWB-PII-1")).thenReturn(List.of());
+        when(eventRepo.findByShipmentIdOrderByCreatedAtAsc(1L)).thenReturn(List.of());
         when(aiUsageRepo.findByAwbOrderByCreatedAtAsc("AWB-PII-1")).thenReturn(List.of());
         when(costLedger.toInr(BigDecimal.ZERO)).thenReturn(BigDecimal.ZERO);
 
@@ -109,7 +109,6 @@ class OpsShipmentServiceTest {
         Conversation conv = new Conversation();
         conv.setId(20L);
         conv.setShipmentId(2L);
-        conv.setAwb("AWB-OP-1");
         conv.setLanguage("en");
         conv.setStatus(ConversationStatus.ESCALATED);
 
@@ -126,7 +125,8 @@ class OpsShipmentServiceTest {
 
         ManualReplyResult sent = service.sendManualReply(20L, "Call 9876543210 if needed");
         ManualReplyResult.Sent sentResult = assertInstanceOf(ManualReplyResult.Sent.class, sent);
-        assertFalse(sentResult.message().getBodyMasked().contains("9876543210"));
+        assertEquals("AWB-OP-1", sentResult.message().awb());
+        assertFalse(sentResult.message().bodyMasked().contains("9876543210"));
         verify(redis).appendConversationTurn(eq("AWB-OP-1"), eq(20L), eq("OPERATOR"), any());
 
         shipment.setOptedOut(true);
@@ -149,11 +149,10 @@ class OpsShipmentServiceTest {
         Conversation conv = new Conversation();
         conv.setId(30L);
         conv.setShipmentId(3L);
-        conv.setAwb("AWB-HT-1");
         when(conversationRepo.findById(30L)).thenReturn(Optional.of(conv));
 
-        Conversation updated = service.setHumanTakeover(30L, true).orElseThrow();
-        assertTrue(updated.isHumanTakeover());
+        MaskedConversation updated = service.setHumanTakeover(30L, true).orElseThrow();
+        assertTrue(updated.humanTakeover());
 
         ArgumentCaptor<ShipmentEvent> evCaptor = ArgumentCaptor.forClass(ShipmentEvent.class);
         verify(eventRepo).save(evCaptor.capture());
@@ -192,9 +191,9 @@ class OpsShipmentServiceTest {
 
         Conversation conv = new Conversation();
         conv.setId(40L);
-        conv.setAwb("AWB-ENRICH-1");
+        conv.setShipmentId(4L);
         conv.setStatus(ConversationStatus.WAITING_FOR_CUSTOMER);
-        when(conversationRepo.findByAwbOrderByCreatedAtDesc("AWB-ENRICH-1")).thenReturn(List.of(conv));
+        when(conversationRepo.findByShipmentIdOrderByCreatedAtDesc(4L)).thenReturn(List.of(conv));
 
         MessageTemplate tpl = new MessageTemplate("NDR_STARTER_EN");
         tpl.setId((short) 7);
@@ -203,13 +202,12 @@ class OpsShipmentServiceTest {
         Message botMsg = new Message();
         botMsg.setId(100L);
         botMsg.setConversationId(40L);
-        botMsg.setAwb("AWB-ENRICH-1");
         botMsg.setDirection("OUTBOUND");
         botMsg.setSenderType("BOT");
         botMsg.setBodyMasked("Hi, delivery failed.");
         botMsg.setTemplateId((short) 7);
         when(messageRepo.findByConversationIdOrderByCreatedAtAsc(40L)).thenReturn(List.of(botMsg));
-        when(eventRepo.findByAwbOrderByCreatedAtAsc("AWB-ENRICH-1")).thenReturn(List.of());
+        when(eventRepo.findByShipmentIdOrderByCreatedAtAsc(4L)).thenReturn(List.of());
 
         AiModel model = new AiModel("gemini-2.5-flash");
         model.setId((short) 3);
