@@ -16,6 +16,7 @@ Multilingual, policy-safe Cash-on-Delivery **NDR** rescue modular monolith (**Ja
 
 - **Frontend (Vercel):** [https://ndr-rp.vercel.app](https://ndr-rp.vercel.app)
 - **Backend API (Render Docker):** [https://ndr-rp.onrender.com](https://ndr-rp.onrender.com) ([`/actuator/health`](https://ndr-rp.onrender.com/actuator/health), [`/v1/health`](https://ndr-rp.onrender.com/v1/health))
+- **Local Development Guide:** [`docs/installation.md`](docs/installation.md)
 - **Deployment Guide:** [`docs/deployment.md`](docs/deployment.md)
 
 ## Architecture
@@ -38,6 +39,8 @@ Explore the generated knowledge graph:
 - `docs/` — Context summary, ADRs `0001`–`0007`, discovery doc, deployment guide, test log, AI usage log.
 
 ## Quick Start
+
+For full step-by-step local setup (PostgreSQL + `pgmq`, Redis Stack, backend, frontend, and troubleshooting), see **[`docs/installation.md`](docs/installation.md)**.
 
 ### 1. Environment Variables (`.env.example`)
 
