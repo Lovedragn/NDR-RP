@@ -8,7 +8,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -114,9 +113,14 @@ public class InMemoryPgmqClient implements PgmqClient {
 
     @Override
     public long moveToDlq(String sourceQueue, String dlqQueue, long msgId, String dlqMessageJson) {
-        long dlqMsgId = send(dlqQueue, dlqMessageJson);
-        archive(sourceQueue, msgId);
-        return dlqMsgId;
+        PgmqClient.validateQueueName(sourceQueue);
+        PgmqClient.validateQueueName(dlqQueue);
+        if (!archive(sourceQueue, msgId)) {
+            throw new IllegalStateException(
+                    "Cannot move missing or already archived msg_id=" + msgId + " from queue " + sourceQueue
+            );
+        }
+        return send(dlqQueue, dlqMessageJson);
     }
 
     @Override
@@ -134,7 +138,6 @@ public class InMemoryPgmqClient implements PgmqClient {
         QueueState state = stateFor(queueName);
         synchronized (state) {
             return state.archive.descendingMap().values().stream()
-                    .sorted(Comparator.comparingLong(PgmqMessage::msgId).reversed())
                     .limit(Math.max(1, limit))
                     .toList();
         }
@@ -156,14 +159,8 @@ public class InMemoryPgmqClient implements PgmqClient {
         }
     }
 
-    public void clearAll() {
-        queues.clear();
-    }
-
     private QueueState stateFor(String queueName) {
-        if (queueName == null || queueName.isBlank()) {
-            throw new IllegalArgumentException("Queue name must not be blank");
-        }
+        PgmqClient.validateQueueName(queueName);
         return queues.computeIfAbsent(queueName, ignored -> new QueueState());
     }
 

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class InMemoryPgmqClientTest {
 
@@ -123,5 +124,20 @@ class InMemoryPgmqClientTest {
         assertThat(dlqMessages).hasSize(1);
         assertThat(dlqMessages.getFirst().msgId()).isEqualTo(dlqId);
         assertThat(dlqMessages.getFirst().message()).contains("\"error\":\"boom\"");
+    }
+
+    @Test
+    void moveToDlqFailsWithoutPublishingWhenSourceMessageIsMissing() {
+        assertThatThrownBy(() -> client.moveToDlq(QUEUE, DLQ, 999L, "{\"error\":\"missing\"}"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("999");
+
+        assertThat(client.queueDepth(DLQ)).isZero();
+    }
+
+    @Test
+    void rejectsInvalidQueueNamesConsistently() {
+        assertThatThrownBy(() -> client.send("ndr-events; DROP TABLE x", "{}"))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 }

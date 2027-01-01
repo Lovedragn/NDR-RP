@@ -1,6 +1,7 @@
 package com.dellivery.ndr.queue;
 
 import java.util.List;
+import java.util.regex.Pattern;
 
 /**
  * Seam for interacting with {@code pgmq} queues.
@@ -9,6 +10,14 @@ import java.util.List;
  * {@link InMemoryPgmqClient}.</p>
  */
 public interface PgmqClient {
+
+    Pattern SAFE_QUEUE_NAME = Pattern.compile("^[a-zA-Z0-9_]+$");
+
+    static void validateQueueName(String queueName) {
+        if (queueName == null || !SAFE_QUEUE_NAME.matcher(queueName).matches()) {
+            throw new IllegalArgumentException("Invalid pgmq queue name: " + queueName);
+        }
+    }
 
     long send(String queueName, String messageJson);
 

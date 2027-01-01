@@ -20,7 +20,7 @@ Multilingual, policy-safe Cash-on-Delivery **NDR** rescue modular monolith (**Ja
 
 ## Architecture
 
-See **[`ARCHITECTURE.md`](ARCHITECTURE.md)** for full system, safety-pipeline, and data-model diagrams, the 12-table PostgreSQL data model, 4 Redis key patterns, exact API endpoints, and trade-offs (ADRs `0001`–`0005`).
+See **[`ARCHITECTURE.md`](ARCHITECTURE.md)** for full system, safety-pipeline, and data-model diagrams, the 12-table PostgreSQL data model, 4 Redis key patterns, exact API endpoints, and trade-offs (ADRs `0001`–`0007`).
 
 ![Dellivery NDR Rescue Architecture Map](graphify-out/graph.svg)
 
@@ -35,7 +35,7 @@ Explore the generated knowledge graph:
 - `frontend/` — Next.js 15 (JS, Tailwind CSS, shadcn/ui, Recharts, Lucide React) Ops Console (`Dashboard`, `Live Agent`, `Shipments`, `Analytics`, `Chat Simulator`, `Settings`). Visual tokens in [`DESIGN.md`](DESIGN.md).
 - `docker-compose.yml` — Ephemeral local `redis/redis-stack` (`6379` Redis + `8001` RedisInsight UI, no persistent volume).
 - `render.yaml` — Render Docker blueprint for the backend.
-- `docs/` — Context summary, ADRs `0001`–`0005`, discovery doc, deployment guide, test log, AI usage log.
+- `docs/` — Context summary, ADRs `0001`–`0007`, discovery doc, deployment guide, test log, AI usage log.
 
 ## Quick Start
 
