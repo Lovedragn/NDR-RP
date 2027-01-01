@@ -1,6 +1,6 @@
 package com.dellivery.ndr.repository;
 
-import com.dellivery.ndr.domain.entity.ShipmentEvent;
+import com.dellivery.ndr.entity.ShipmentEvent;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;

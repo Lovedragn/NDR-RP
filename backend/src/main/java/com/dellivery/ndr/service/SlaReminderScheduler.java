@@ -1,14 +1,14 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
-import com.dellivery.ndr.domain.ConversationStatus;
-import com.dellivery.ndr.domain.entity.BrandConfig;
-import com.dellivery.ndr.domain.entity.Conversation;
-import com.dellivery.ndr.domain.entity.Shipment;
+import com.dellivery.ndr.entity.domain.ConversationStatus;
+import com.dellivery.ndr.entity.BrandConfig;
+import com.dellivery.ndr.entity.Conversation;
+import com.dellivery.ndr.entity.Shipment;
 import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
-import com.dellivery.ndr.safety.TemplateCatalogService;
+import com.dellivery.ndr.service.safety.TemplateCatalogService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;

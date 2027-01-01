@@ -1,6 +1,6 @@
 package com.dellivery.ndr.config;
 
-import com.dellivery.ndr.api.OpsAuthInterceptor;
+import com.dellivery.ndr.auth.OpsAuthInterceptor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;

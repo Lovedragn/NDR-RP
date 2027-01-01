@@ -1,9 +1,9 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
-import com.dellivery.ndr.domain.NdrReasonCode;
-import com.dellivery.ndr.domain.entity.NdrEventLog;
-import com.dellivery.ndr.domain.entity.QueueControl;
+import com.dellivery.ndr.entity.domain.NdrReasonCode;
+import com.dellivery.ndr.entity.NdrEventLog;
+import com.dellivery.ndr.entity.QueueControl;
 import com.dellivery.ndr.queue.PgmqClient;
 import com.dellivery.ndr.queue.PgmqMessage;
 import com.dellivery.ndr.repository.NdrEventLogRepository;

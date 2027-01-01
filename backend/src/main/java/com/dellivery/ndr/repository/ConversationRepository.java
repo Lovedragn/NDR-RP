@@ -1,7 +1,7 @@
 package com.dellivery.ndr.repository;
 
-import com.dellivery.ndr.domain.ConversationStatus;
-import com.dellivery.ndr.domain.entity.Conversation;
+import com.dellivery.ndr.entity.domain.ConversationStatus;
+import com.dellivery.ndr.entity.Conversation;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Collection;

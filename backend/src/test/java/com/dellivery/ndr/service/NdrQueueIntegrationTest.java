@@ -1,10 +1,10 @@
 package com.dellivery.ndr.service;
 
-import com.dellivery.ndr.api.OpsQueueController;
-import com.dellivery.ndr.api.WebhookController;
+import com.dellivery.ndr.controller.OpsQueueController;
+import com.dellivery.ndr.controller.WebhookController;
 import com.dellivery.ndr.auth.AdminAuthService;
-import com.dellivery.ndr.domain.entity.NdrEventLog;
-import com.dellivery.ndr.domain.entity.OpsUser;
+import com.dellivery.ndr.entity.NdrEventLog;
+import com.dellivery.ndr.entity.OpsUser;
 import com.dellivery.ndr.queue.InMemoryPgmqClient;
 import com.dellivery.ndr.queue.PgmqMessage;
 import com.dellivery.ndr.repository.IdempotencyRecordRepository;
@@ -18,7 +18,7 @@ import com.dellivery.ndr.service.NdrQueueService.EnqueueCandidate;
 import com.dellivery.ndr.service.NdrQueueService.EnqueueResult;
 import com.dellivery.ndr.service.NdrQueueService.QueueSnapshot;
 import com.dellivery.ndr.service.TmsPollingService.SyncResult;
-import com.dellivery.ndr.tms.TmsClient;
+import com.dellivery.ndr.service.tms.TmsClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

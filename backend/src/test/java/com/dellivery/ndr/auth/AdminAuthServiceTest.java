@@ -1,7 +1,7 @@
 package com.dellivery.ndr.auth;
 
 import com.dellivery.ndr.config.AppProperties;
-import com.dellivery.ndr.domain.entity.OpsUser;
+import com.dellivery.ndr.entity.OpsUser;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;

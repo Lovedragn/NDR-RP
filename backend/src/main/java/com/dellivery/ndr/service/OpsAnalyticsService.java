@@ -2,8 +2,8 @@ package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.ai.AiCostLedgerService;
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.domain.LanguageSupport;
-import com.dellivery.ndr.domain.NdrReasonCode;
+import com.dellivery.ndr.entity.domain.LanguageSupport;
+import com.dellivery.ndr.entity.domain.NdrReasonCode;
 import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;

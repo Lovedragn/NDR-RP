@@ -1,6 +1,6 @@
 package com.dellivery.ndr.repository;
 
-import com.dellivery.ndr.domain.entity.Shipment;
+import com.dellivery.ndr.entity.Shipment;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;

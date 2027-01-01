@@ -1,12 +1,12 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.domain.entity.AiUsageLog;
-import com.dellivery.ndr.domain.entity.Conversation;
-import com.dellivery.ndr.domain.entity.Message;
-import com.dellivery.ndr.domain.entity.RescueOutcome;
-import com.dellivery.ndr.domain.entity.Shipment;
-import com.dellivery.ndr.domain.entity.ShipmentEvent;
+import com.dellivery.ndr.entity.AiUsageLog;
+import com.dellivery.ndr.entity.Conversation;
+import com.dellivery.ndr.entity.Message;
+import com.dellivery.ndr.entity.RescueOutcome;
+import com.dellivery.ndr.entity.Shipment;
+import com.dellivery.ndr.entity.ShipmentEvent;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;

@@ -6,28 +6,28 @@ import com.dellivery.ndr.ai.GeminiConversationService;
 import com.dellivery.ndr.ai.GeminiDecisionService;
 import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.config.AppProperties;
-import com.dellivery.ndr.domain.ConversationStatus;
-import com.dellivery.ndr.domain.entity.Conversation;
-import com.dellivery.ndr.domain.entity.Message;
-import com.dellivery.ndr.domain.entity.Shipment;
-import com.dellivery.ndr.domain.entity.ShipmentEvent;
+import com.dellivery.ndr.entity.domain.ConversationStatus;
+import com.dellivery.ndr.entity.Conversation;
+import com.dellivery.ndr.entity.Message;
+import com.dellivery.ndr.entity.Shipment;
+import com.dellivery.ndr.entity.ShipmentEvent;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
-import com.dellivery.ndr.safety.DeliveryPolicyValidator;
-import com.dellivery.ndr.safety.PiiProtectionService;
-import com.dellivery.ndr.safety.StopDetectionService;
-import com.dellivery.ndr.safety.TemplateCatalogService;
+import com.dellivery.ndr.service.safety.DeliveryPolicyValidator;
+import com.dellivery.ndr.service.safety.PiiProtectionService;
+import com.dellivery.ndr.service.safety.StopDetectionService;
+import com.dellivery.ndr.service.safety.TemplateCatalogService;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.AddressForm;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.TurnRequest;
 import com.dellivery.ndr.service.InboundTurnOrchestrator.TurnResponse;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
-import com.dellivery.ndr.tms.TmsClient;
-import com.dellivery.ndr.tms.TmsModels.PincodeServiceability;
-import com.dellivery.ndr.tms.TmsModels.TmsActionResult;
+import com.dellivery.ndr.service.tms.TmsClient;
+import com.dellivery.ndr.service.tms.TmsModels.PincodeServiceability;
+import com.dellivery.ndr.service.tms.TmsModels.TmsActionResult;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -466,7 +466,7 @@ class InboundTurnOrchestratorTest {
                 .thenReturn(new DecisionResult(Intent.CONFIRM_YES, 0.95, 0.0, 0.0, 0.0, 0.0, true, 0, 0));
         when(tmsClient.changePaymentMode(eq(awbPolled), any(), any()))
                 .thenReturn(new TmsActionResult(true, 200, "K2", "{\"status\":\"pending\"}", false, null));
-        com.dellivery.ndr.tms.TmsModels.TmsShipment readyShip = new com.dellivery.ndr.tms.TmsModels.TmsShipment(
+        com.dellivery.ndr.service.tms.TmsModels.TmsShipment readyShip = new com.dellivery.ndr.service.tms.TmsModels.TmsShipment(
                 awbPolled, "WAKEFIT", "Wakefit", "User", "999", "en", "PREPAID",
                 BigDecimal.TEN, 1, "COD_NOT_READY", "", "560034", "Bengaluru", "KA", "PREPAID", "https://pay.test/polled");
         when(tmsClient.getShipment(awbPolled))
@@ -792,8 +792,8 @@ class InboundTurnOrchestratorTest {
         TurnResponse confirm = orchestrator.handleCustomerTurn(new TurnRequest(awb, "TEXT", "YES", null));
         assertEquals("RESOLVED", confirm.status());
         assertEquals("RESCUED_ADDRESS_UPDATE", confirm.route());
-        org.mockito.ArgumentCaptor<com.dellivery.ndr.tms.TmsModels.AddressUpdateRequest> addrCaptor =
-                org.mockito.ArgumentCaptor.forClass(com.dellivery.ndr.tms.TmsModels.AddressUpdateRequest.class);
+        org.mockito.ArgumentCaptor<com.dellivery.ndr.service.tms.TmsModels.AddressUpdateRequest> addrCaptor =
+                org.mockito.ArgumentCaptor.forClass(com.dellivery.ndr.service.tms.TmsModels.AddressUpdateRequest.class);
         verify(tmsClient).updateAddress(eq(awb), addrCaptor.capture(), any());
         assertEquals("600016", addrCaptor.getValue().pincode());
         assertEquals("Chennai", addrCaptor.getValue().city());

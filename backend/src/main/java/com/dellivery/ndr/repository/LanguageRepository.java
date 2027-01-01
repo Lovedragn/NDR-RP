@@ -1,6 +1,6 @@
 package com.dellivery.ndr.repository;
 
-import com.dellivery.ndr.domain.entity.Language;
+import com.dellivery.ndr.entity.Language;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Locale;

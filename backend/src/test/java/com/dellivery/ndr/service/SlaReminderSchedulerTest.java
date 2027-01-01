@@ -1,14 +1,14 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
-import com.dellivery.ndr.domain.ConversationStatus;
-import com.dellivery.ndr.domain.entity.Conversation;
-import com.dellivery.ndr.domain.entity.Shipment;
+import com.dellivery.ndr.entity.domain.ConversationStatus;
+import com.dellivery.ndr.entity.Conversation;
+import com.dellivery.ndr.entity.Shipment;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
-import com.dellivery.ndr.safety.TemplateCatalogService;
+import com.dellivery.ndr.service.safety.TemplateCatalogService;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

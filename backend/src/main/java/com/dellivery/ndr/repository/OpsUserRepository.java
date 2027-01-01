@@ -1,6 +1,6 @@
 package com.dellivery.ndr.repository;
 
-import com.dellivery.ndr.domain.entity.OpsUser;
+import com.dellivery.ndr.entity.OpsUser;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;

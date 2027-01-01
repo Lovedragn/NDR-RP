@@ -1,6 +1,6 @@
 package com.dellivery.ndr.repository;
 
-import com.dellivery.ndr.domain.entity.IdempotencyRecord;
+import com.dellivery.ndr.entity.IdempotencyRecord;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;

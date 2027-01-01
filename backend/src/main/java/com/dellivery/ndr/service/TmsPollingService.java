@@ -5,7 +5,7 @@ import com.dellivery.ndr.service.NdrPayloadParser.ParsedNdr;
 import com.dellivery.ndr.service.NdrPayloadParser.ParsedPage;
 import com.dellivery.ndr.service.NdrQueueService.BatchEnqueueResult;
 import com.dellivery.ndr.service.NdrQueueService.EnqueueCandidate;
-import com.dellivery.ndr.tms.TmsClient;
+import com.dellivery.ndr.service.tms.TmsClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.scheduling.annotation.Scheduled;

@@ -1,8 +1,8 @@
 package com.dellivery.ndr.ai;
 
 import com.dellivery.ndr.config.AppProperties;
-import com.dellivery.ndr.domain.entity.AiModel;
-import com.dellivery.ndr.domain.entity.AiUsageLog;
+import com.dellivery.ndr.entity.AiModel;
+import com.dellivery.ndr.entity.AiUsageLog;
 import com.dellivery.ndr.repository.AiModelRepository;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import lombok.extern.slf4j.Slf4j;

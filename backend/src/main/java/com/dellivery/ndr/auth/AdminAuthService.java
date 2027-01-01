@@ -1,7 +1,7 @@
 package com.dellivery.ndr.auth;
 
 import com.dellivery.ndr.config.AppProperties;
-import com.dellivery.ndr.domain.entity.OpsUser;
+import com.dellivery.ndr.entity.OpsUser;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

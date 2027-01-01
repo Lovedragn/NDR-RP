@@ -17,7 +17,7 @@
         </appender>
 
         <!-- Only log our application triggers to file (no Spring/Hibernate/Tomcat/Hikari noise) -->
-        <logger name="com.dellivery.ndr.api" level="INFO" additivity="true">
+        <logger name="com.dellivery.ndr.controller" level="INFO" additivity="true">
             <appender-ref ref="APP_FILE"/>
         </logger>
         <logger name="com.dellivery.ndr.service" level="INFO" additivity="true">
@@ -26,16 +26,13 @@
         <logger name="com.dellivery.ndr.ai" level="INFO" additivity="true">
             <appender-ref ref="APP_FILE"/>
         </logger>
-        <logger name="com.dellivery.ndr.tms" level="INFO" additivity="true">
-            <appender-ref ref="APP_FILE"/>
-        </logger>
-        <logger name="com.dellivery.ndr.safety" level="INFO" additivity="true">
-            <appender-ref ref="APP_FILE"/>
-        </logger>
         <logger name="com.dellivery.ndr.auth" level="INFO" additivity="true">
             <appender-ref ref="APP_FILE"/>
         </logger>
         <logger name="com.dellivery.ndr.cache" level="INFO" additivity="true">
+            <appender-ref ref="APP_FILE"/>
+        </logger>
+        <logger name="com.dellivery.ndr.queue" level="INFO" additivity="true">
             <appender-ref ref="APP_FILE"/>
         </logger>
         <logger name="com.dellivery.ndr.config" level="INFO" additivity="true">
