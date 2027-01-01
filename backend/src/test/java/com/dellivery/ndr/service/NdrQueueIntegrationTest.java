@@ -254,7 +254,7 @@ class NdrQueueIntegrationTest {
     }
 
     @Test
-    void retriesUpToThreeTimesThenMarksFailed() {
+    void retriesUpToMaxRetriesThenMarksFailed() {
         when(ingestionService.ingestNdrCreated(any()))
                 .thenThrow(new RuntimeException("Downstream boom"));
 
@@ -264,22 +264,19 @@ class NdrQueueIntegrationTest {
                 "Retry test", "560034", "Bengaluru", "Karnataka"
         ), "WEBHOOK", null);
 
-        assertTrue(queueService.drainOne());
-        NdrQueueEntry after1 = queueRepo.findByDedupKey("evt-fail-1").orElseThrow();
-        assertEquals("QUEUED", after1.getStatus());
-        assertEquals(1, after1.getRetryCount());
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            assertTrue(queueService.drainOne());
+            NdrQueueEntry after = queueRepo.findByDedupKey("evt-fail-1").orElseThrow();
+            assertEquals("QUEUED", after.getStatus());
+            assertEquals(attempt, after.getRetryCount());
+        }
 
         assertTrue(queueService.drainOne());
-        NdrQueueEntry after2 = queueRepo.findByDedupKey("evt-fail-1").orElseThrow();
-        assertEquals("QUEUED", after2.getStatus());
-        assertEquals(2, after2.getRetryCount());
-
-        assertTrue(queueService.drainOne());
-        NdrQueueEntry after3 = queueRepo.findByDedupKey("evt-fail-1").orElseThrow();
-        assertEquals("FAILED", after3.getStatus());
-        assertEquals(3, after3.getRetryCount());
-        assertNotNull(after3.getLastError());
-        assertTrue(after3.getLastError().contains("Downstream boom"));
+        NdrQueueEntry after5 = queueRepo.findByDedupKey("evt-fail-1").orElseThrow();
+        assertEquals("FAILED", after5.getStatus());
+        assertEquals(5, after5.getRetryCount());
+        assertNotNull(after5.getLastError());
+        assertTrue(after5.getLastError().contains("Downstream boom"));
     }
 
     @Test

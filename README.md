@@ -59,6 +59,17 @@ docker compose up -d
 
 ### 3. Backend
 
+#### Local PostgreSQL: Install `pgmq` Extension (One-Time)
+
+Clone `pgmq` into the gitignored `backend/pgmq/` folder and apply `pgmq-extension/sql/pgmq.sql` to your local database (replace `<password>` with your local Postgres password — never commit real credentials):
+
+```powershell
+git clone https://github.com/pgmq/pgmq.git backend/pgmq
+psql "postgresql://postgres:<password>@localhost:5432/ndr_rescue" -f backend/pgmq/pgmq-extension/sql/pgmq.sql
+```
+
+On Supabase production, enable the `pgmq` extension in the SQL Editor (`CREATE EXTENSION IF NOT EXISTS pgmq;`) before applying `schema.sql`. See [`docs/deployment.md`](docs/deployment.md).
+
 Apply [`backend/src/main/resources/schema.sql`](backend/src/main/resources/schema.sql) to PostgreSQL (local dev or Supabase prod), then run:
 
 ```powershell

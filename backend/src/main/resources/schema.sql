@@ -346,3 +346,20 @@ INSERT INTO queue_statuses (code) VALUES
     ('RETRY_WAIT'),
     ('FAILED')
 ON CONFLICT (code) DO NOTHING;
+
+-- Seed NDR enqueue operation type for idempotency_records deduplication
+INSERT INTO operation_types (code) VALUES
+    ('NDR_ENQUEUE')
+ON CONFLICT (code) DO NOTHING;
+
+-- Idempotently create pgmq queues (requires pgmq extension enabled first)
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pgmq.meta WHERE queue_name = 'ndr_events') THEN
+        PERFORM pgmq.create('ndr_events');
+    END IF;
+    IF NOT EXISTS (SELECT 1 FROM pgmq.meta WHERE queue_name = 'ndr_events_dlq') THEN
+        PERFORM pgmq.create('ndr_events_dlq');
+    END IF;
+END;
+$$;

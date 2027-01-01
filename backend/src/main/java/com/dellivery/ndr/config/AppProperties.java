@@ -58,7 +58,10 @@ public class AppProperties {
         private int workerThreads = 2;
         private boolean workersEnabled = true;
         private long pollIntervalMs = 500;
-        private int maxRetries = 3;
+        private int maxRetries = 5;
+        private int visibilityTimeoutSeconds = 10;
+        private String name = "ndr_events";
+        private String dlqName = "ndr_events_dlq";
     }
 
     @Getter

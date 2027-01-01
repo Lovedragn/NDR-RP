@@ -29,5 +29,8 @@ graphify-out/manifest.json
 .vercel
 .env*
 !.env.example
+# Local pgmq extension clone
+backend/pgmq/
+
 # Folders
 logs

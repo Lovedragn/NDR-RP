@@ -2,8 +2,11 @@
 
 ## 1. Supabase PostgreSQL (Database)
 
-1. Open your Supabase project -> **SQL Editor**.
-2. Run the full canonical schema: [schema.sql](../backend/src/main/resources/schema.sql) (idempotent `CREATE TABLE IF NOT EXISTS` + `ON CONFLICT DO NOTHING`, safe to re-run to add `user_preferences`).
+1. Open your Supabase project -> **SQL Editor** (or **Database -> Extensions**) and enable the `pgmq` extension **before** running `schema.sql` or starting the backend:
+   ```sql
+   CREATE EXTENSION IF NOT EXISTS pgmq;
+   ```
+2. Run the full canonical schema: [schema.sql](../backend/src/main/resources/schema.sql) (idempotent `CREATE TABLE IF NOT EXISTS` + `ON CONFLICT DO NOTHING` + `pgmq.create('ndr_events')` / `pgmq.create('ndr_events_dlq')`, safe to re-run).
 3. Run [supabase-verify.sql](./supabase-verify.sql) and confirm:
    - **12 tables** returned (including `user_preferences` and `ops_users`)
    - `brand_configs_count` >= 11

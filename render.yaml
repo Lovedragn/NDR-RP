@@ -57,3 +57,13 @@ services:
       # Currency conversion
       - key: USD_TO_INR
         value: "85.00"
+
+      # pgmq Queue Configuration
+      - key: QUEUE_MAX_RETRIES
+        value: "5"
+      - key: QUEUE_VISIBILITY_TIMEOUT_SECONDS
+        value: "10"
+      - key: QUEUE_NAME
+        value: ndr_events
+      - key: QUEUE_DLQ_NAME
+        value: ndr_events_dlq
