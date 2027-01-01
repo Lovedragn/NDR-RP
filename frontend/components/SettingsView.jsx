@@ -59,7 +59,7 @@ export default function SettingsView({
             NDR intake control
           </h2>
           <p className="mt-0.5 text-xs text-zinc-500">
-            Pause or resume automated TMS polling and PostgreSQL queue workers.
+            Pause or resume automated TMS polling and pgmq queue workers.
           </p>
         </div>
 

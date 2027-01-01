@@ -217,27 +217,8 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_conv ON ai_usage_logs(conversation_
 CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_awb ON ai_usage_logs(awb);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_model_name ON ai_usage_logs(model_name);
 
-CREATE TABLE IF NOT EXISTS ndr_queue (
-    id             BIGSERIAL PRIMARY KEY,
-    dedup_key      VARCHAR(255) NOT NULL UNIQUE,
-    source         VARCHAR(24) NOT NULL CHECK (source IN ('POLL', 'MANUAL_SYNC', 'WEBHOOK')),
-    awb            VARCHAR(64) NOT NULL,
-    attempt_no     INTEGER NOT NULL DEFAULT 1 CHECK (attempt_no >= 1),
-    reason_code    VARCHAR(64) REFERENCES ndr_reasons(code),
-    brand_name     VARCHAR(128),
-    payload_json   JSONB NOT NULL,
-    status         VARCHAR(24) NOT NULL DEFAULT 'QUEUED' REFERENCES queue_statuses(code),
-    retry_count    INTEGER NOT NULL DEFAULT 0 CHECK (retry_count >= 0),
-    last_error     TEXT,
-    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    processed_at   TIMESTAMPTZ
-);
-
-CREATE INDEX IF NOT EXISTS idx_ndr_queue_status_created ON ndr_queue(status, created_at);
-CREATE INDEX IF NOT EXISTS idx_ndr_queue_queued_fifo ON ndr_queue(created_at ASC, id ASC) WHERE status = 'QUEUED';
-CREATE INDEX IF NOT EXISTS idx_ndr_queue_status_processed ON ndr_queue(status, processed_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_ndr_queue_reason_code ON ndr_queue(reason_code);
+-- Legacy table ndr_queue removed in ADR-0007 (replaced by pgmq queues ndr_events & ndr_events_dlq).
+-- For existing environments migrating from ADR-0004, run: DROP TABLE IF EXISTS ndr_queue;
 
 CREATE TABLE IF NOT EXISTS queue_control (
     id                   INTEGER PRIMARY KEY CHECK (id = 1),
@@ -284,10 +265,6 @@ CREATE TRIGGER trg_shipments_updated_at BEFORE UPDATE ON shipments
 
 DROP TRIGGER IF EXISTS trg_conversations_updated_at ON conversations;
 CREATE TRIGGER trg_conversations_updated_at BEFORE UPDATE ON conversations
-    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
-
-DROP TRIGGER IF EXISTS trg_ndr_queue_updated_at ON ndr_queue;
-CREATE TRIGGER trg_ndr_queue_updated_at BEFORE UPDATE ON ndr_queue
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- Seed canonical languages

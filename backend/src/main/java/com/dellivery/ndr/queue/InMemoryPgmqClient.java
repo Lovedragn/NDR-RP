@@ -159,6 +159,13 @@ public class InMemoryPgmqClient implements PgmqClient {
         }
     }
 
+    /**
+     * Clears all in-memory queues and archives (for test isolation between cases).
+     */
+    public void reset() {
+        queues.clear();
+    }
+
     private QueueState stateFor(String queueName) {
         PgmqClient.validateQueueName(queueName);
         return queues.computeIfAbsent(queueName, ignored -> new QueueState());

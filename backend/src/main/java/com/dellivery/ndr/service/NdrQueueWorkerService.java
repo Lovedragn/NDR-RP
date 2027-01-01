@@ -25,7 +25,6 @@ public class NdrQueueWorkerService implements SmartLifecycle {
         if (!running.compareAndSet(false, true)) {
             return;
         }
-        queueService.resetStuckProcessingRows();
 
         if (!props.getQueue().isWorkersEnabled()) {
             log.info("NDR queue workers disabled (app.queue.workers-enabled=false)");

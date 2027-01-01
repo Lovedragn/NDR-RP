@@ -3,9 +3,11 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.api.OpsQueueController;
 import com.dellivery.ndr.api.WebhookController;
 import com.dellivery.ndr.auth.AdminAuthService;
-import com.dellivery.ndr.domain.entity.NdrQueueEntry;
+import com.dellivery.ndr.domain.entity.IdempotencyRecord;
 import com.dellivery.ndr.domain.entity.OpsUser;
-import com.dellivery.ndr.repository.NdrQueueRepository;
+import com.dellivery.ndr.queue.InMemoryPgmqClient;
+import com.dellivery.ndr.queue.PgmqMessage;
+import com.dellivery.ndr.repository.IdempotencyRecordRepository;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.IngestionResult;
@@ -18,6 +20,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -26,12 +31,17 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.web.client.HttpClientErrorException;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -47,6 +57,49 @@ import static org.mockito.Mockito.when;
 @ActiveProfiles("test")
 class NdrQueueIntegrationTest {
 
+    private static final String QUEUE = "ndr_events";
+    private static final String DLQ = "ndr_events_dlq";
+
+    @TestConfiguration
+    static class MutableClockConfig {
+        @Bean
+        @Primary
+        MutableClock testClock() {
+            return new MutableClock(Instant.parse("2027-01-01T00:00:00Z"));
+        }
+    }
+
+    static class MutableClock extends Clock {
+        private final AtomicReference<Instant> current;
+
+        MutableClock(Instant start) {
+            this.current = new AtomicReference<>(start);
+        }
+
+        void advance(Duration duration) {
+            current.updateAndGet(t -> t.plus(duration));
+        }
+
+        void resetTo(Instant instant) {
+            current.set(instant);
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return current.get();
+        }
+    }
+
     @Autowired
     private WebhookController webhookController;
 
@@ -57,7 +110,10 @@ class NdrQueueIntegrationTest {
     private NdrQueueService queueService;
 
     @Autowired
-    private NdrQueueRepository queueRepo;
+    private InMemoryPgmqClient pgmqClient;
+
+    @Autowired
+    private IdempotencyRecordRepository idempotencyRepo;
 
     @Autowired
     private QueueControlRepository controlRepo;
@@ -68,17 +124,20 @@ class NdrQueueIntegrationTest {
     @Autowired
     private OpsUserRepository opsUserRepo;
 
+    @Autowired
+    private MutableClock testClock;
+
     @MockitoBean
     private TmsClient tmsClient;
 
     @MockitoBean
     private NdrIngestionService ingestionService;
 
-    private String authHeader;
-
     @BeforeEach
     void setUp() {
-        queueRepo.deleteAll();
+        testClock.resetTo(Instant.parse("2027-01-01T00:00:00Z"));
+        pgmqClient.reset();
+        idempotencyRepo.deleteAll();
         controlRepo.deleteAll();
         queueService.setPaused(false);
         reset(tmsClient, ingestionService);
@@ -91,8 +150,7 @@ class NdrQueueIntegrationTest {
                     true
             ));
         }
-        authHeader = "Bearer " + authService.authenticate("admin@dellivery.demo", "demo-admin-2026")
-                .orElseThrow().token();
+        authService.authenticate("admin@dellivery.demo", "demo-admin-2026").orElseThrow();
         when(ingestionService.ingestNdrCreated(any()))
                 .thenReturn(new IngestionResult(false, "AWB-OK", 1L, "WAITING_FOR_CUSTOMER", "Starter sent"));
     }
@@ -158,7 +216,7 @@ class NdrQueueIntegrationTest {
         assertTrue(attempt2Res.queued());
         assertEquals("AWB-101:2:ADDRESS_ISSUE", attempt2Res.dedupKey());
 
-        // Missing or legacy reason_code normalizes to OTHERS_REASON in dedup key and stored queue row
+        // Missing or legacy reason_code normalizes to OTHERS_REASON in dedup key and idempotency record
         NdrWebhookPayload legacyReason = new NdrWebhookPayload(
                 null, "AWB-102", "boAt", "Riya", "9876543211",
                 "en", "COD", new BigDecimal("500.00"), 1, "CUSTOMER_UNAVAILABLE",
@@ -167,11 +225,12 @@ class NdrQueueIntegrationTest {
         EnqueueResult legacyRes = queueService.enqueue(legacyReason, "WEBHOOK", null);
         assertTrue(legacyRes.queued());
         assertEquals("AWB-102:1:OTHERS_REASON", legacyRes.dedupKey());
-        assertEquals("OTHERS_REASON", queueRepo.findByDedupKey("AWB-102:1:OTHERS_REASON").orElseThrow().getReasonCode());
+        IdempotencyRecord record = idempotencyRepo.findByIdempotencyKey("AWB-102:1:OTHERS_REASON").orElseThrow();
+        assertEquals("NDR_ENQUEUE", record.getOperationType());
+        assertEquals("PENDING", record.getState());
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void pauseStopsDrainingAndSnapshotReflectsState() {
         NdrWebhookPayload payload = new NdrWebhookPayload(
                 "evt-pause-1", "AWB-PAUSE", "Wakefit", "Dev", "9876543212",
@@ -191,6 +250,7 @@ class NdrQueueIntegrationTest {
         ResponseEntity<?> snapResp = opsQueueController.getQueueSnapshot();
         assertEquals(200, snapResp.getStatusCode().value());
         QueueSnapshot snap = (QueueSnapshot) snapResp.getBody();
+        assertNotNull(snap);
         assertTrue(snap.paused());
         assertEquals(2, snap.workerThreads());
         assertEquals(1L, snap.counts().get("QUEUED"));
@@ -205,6 +265,9 @@ class NdrQueueIntegrationTest {
         assertEquals(0L, afterDrain.counts().get("QUEUED"));
         assertEquals(1L, afterDrain.counts().get("SENT"));
         assertEquals(1, afterDrain.recentSentIds().size());
+
+        IdempotencyRecord completed = idempotencyRepo.findByIdempotencyKey("evt-pause-1").orElseThrow();
+        assertEquals("COMPLETED", completed.getState());
     }
 
     @Test
@@ -244,6 +307,7 @@ class NdrQueueIntegrationTest {
         assertEquals(2, res1.fetched());
         assertEquals(2, res1.enqueued());
         assertEquals(0, res1.duplicates());
+        assertEquals(2L, pgmqClient.queueDepth(QUEUE));
 
         ResponseEntity<?> secondSync = opsQueueController.manualSync();
         assertEquals(200, secondSync.getStatusCode().value());
@@ -251,10 +315,11 @@ class NdrQueueIntegrationTest {
         assertEquals(2, res2.fetched());
         assertEquals(0, res2.enqueued());
         assertEquals(2, res2.duplicates());
+        assertEquals(2L, pgmqClient.queueDepth(QUEUE));
     }
 
     @Test
-    void retriesUpToMaxRetriesThenMarksFailed() {
+    void retriesUpToMaxRetriesThenMovesToDlqAndMarksFailed() {
         when(ingestionService.ingestNdrCreated(any()))
                 .thenThrow(new RuntimeException("Downstream boom"));
 
@@ -266,39 +331,31 @@ class NdrQueueIntegrationTest {
 
         for (int attempt = 1; attempt <= 4; attempt++) {
             assertTrue(queueService.drainOne());
-            NdrQueueEntry after = queueRepo.findByDedupKey("evt-fail-1").orElseThrow();
-            assertEquals("QUEUED", after.getStatus());
-            assertEquals(attempt, after.getRetryCount());
+            assertEquals(1L, pgmqClient.queueDepth(QUEUE));
+            assertEquals(0L, pgmqClient.queueDepth(DLQ));
+            PgmqMessage inFlight = pgmqClient.peekQueue(QUEUE, 1).getFirst();
+            assertEquals(attempt, inFlight.readCt());
+
+            // Advance past 10s visibility timeout so pgmq redelivers
+            testClock.advance(Duration.ofSeconds(11));
         }
 
+        // 5th attempt moves message to DLQ and archives from source queue
         assertTrue(queueService.drainOne());
-        NdrQueueEntry after5 = queueRepo.findByDedupKey("evt-fail-1").orElseThrow();
-        assertEquals("FAILED", after5.getStatus());
-        assertEquals(5, after5.getRetryCount());
-        assertNotNull(after5.getLastError());
-        assertTrue(after5.getLastError().contains("Downstream boom"));
-    }
+        assertEquals(0L, pgmqClient.queueDepth(QUEUE));
+        assertEquals(1L, pgmqClient.archiveDepth(QUEUE));
+        assertEquals(1L, pgmqClient.queueDepth(DLQ));
 
-    @Test
-    void startupRecoveryResetsStuckProcessingRowsToQueued() {
-        NdrQueueEntry stuck = new NdrQueueEntry();
-        stuck.setDedupKey("evt-stuck-1");
-        stuck.setSource("WEBHOOK");
-        stuck.setAwb("AWB-STUCK");
-        stuck.setAttemptNo(1);
-        stuck.setReasonCode("CUSTOMER_UNAVAILABLE");
-        stuck.setBrandName("Wakefit");
-        stuck.setPayloadJson("{\"awb\":\"AWB-STUCK\",\"attemptNo\":1}");
-        stuck.setStatus("PROCESSING");
-        stuck.setCreatedAt(Instant.now());
-        stuck.setUpdatedAt(Instant.now());
-        queueRepo.save(stuck);
+        IdempotencyRecord failed = idempotencyRepo.findByIdempotencyKey("evt-fail-1").orElseThrow();
+        assertEquals("FAILED", failed.getState());
+        assertNotNull(failed.getResponseBody());
+        assertTrue(failed.getResponseBody().contains("Downstream boom"));
 
-        int resetCount = queueService.resetStuckProcessingRows();
-        assertEquals(1, resetCount);
-
-        NdrQueueEntry recovered = queueRepo.findByDedupKey("evt-stuck-1").orElseThrow();
-        assertEquals("QUEUED", recovered.getStatus());
+        QueueSnapshot snap = queueService.getSnapshot();
+        assertEquals(1L, snap.counts().get("FAILED"));
+        assertEquals(1, snap.failedItems().size());
+        assertEquals("FAILED", snap.failedItems().getFirst().status());
+        assertTrue(snap.failedItems().getFirst().lastError().contains("Downstream boom"));
     }
 
     @Test
@@ -329,9 +386,10 @@ class NdrQueueIntegrationTest {
 
         assertEquals(1, processedCount.get());
         verify(ingestionService, times(1)).ingestNdrCreated(any());
-        List<NdrQueueEntry> rows = queueRepo.findAll();
-        assertEquals(1, rows.size());
-        assertEquals("SENT", rows.get(0).getStatus());
+        assertEquals(0L, pgmqClient.queueDepth(QUEUE));
+        assertEquals(1L, pgmqClient.archiveDepth(QUEUE));
+        IdempotencyRecord completed = idempotencyRepo.findByIdempotencyKey("evt-conc-1").orElseThrow();
+        assertEquals("COMPLETED", completed.getState());
     }
 
     @Test
@@ -375,6 +433,7 @@ class NdrQueueIntegrationTest {
         SyncResult res = (SyncResult) resp.getBody();
         assertEquals(50, res.enqueued());
         assertEquals(50, res.fetched());
+        assertEquals(50L, pgmqClient.queueDepth(QUEUE));
         verify(tmsClient, times(0)).listNdr("open", 2, 50);
     }
 }
