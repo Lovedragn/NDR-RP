@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
+import { OPS_POLL_INTERVAL_MS } from "../lib/config";
 
 const INITIAL_FILTER_OPTIONS = {
   brands: [],
@@ -73,7 +74,7 @@ export function useOpsConsole({ token, activeTab, client = api, onNotify } = {})
           if (q) setQueueSnapshot(q);
         })
         .catch(() => {});
-    }, 5000);
+    }, OPS_POLL_INTERVAL_MS);
     return () => clearInterval(interval);
   }, [token, activeTab, client]);
 
@@ -89,7 +90,7 @@ export function useOpsConsole({ token, activeTab, client = api, onNotify } = {})
         .catch(() => {});
     };
     fetchAnalytics();
-    const interval = setInterval(fetchAnalytics, 5000);
+    const interval = setInterval(fetchAnalytics, OPS_POLL_INTERVAL_MS);
     return () => clearInterval(interval);
   }, [token, activeTab, client]);
 
