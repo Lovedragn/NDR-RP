@@ -63,9 +63,8 @@ class ApplicationPropertiesConfigTest {
         assertThat(env.getProperty("app.queue.workers-enabled", Boolean.class)).isTrue();
         assertThat(env.getProperty("app.queue.poll-interval-ms", Long.class)).isEqualTo(500L);
         assertThat(env.getProperty("app.queue.max-retries", Integer.class)).isEqualTo(5);
-        assertThat(env.getProperty("app.queue.visibility-timeout-seconds", Integer.class)).isEqualTo(10);
+        assertThat(env.getProperty("app.queue.visibility-timeout-seconds", Integer.class)).isEqualTo(30);
         assertThat(env.getProperty("app.queue.name")).isEqualTo("ndr_events");
-        assertThat(env.getProperty("app.queue.dlq-name")).isEqualTo("ndr_events_dlq");
         assertThat(env.getProperty("app.ai.base-url")).isEqualTo("https://generativelanguage.googleapis.com");
     }
 }

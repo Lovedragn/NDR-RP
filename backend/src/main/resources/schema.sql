@@ -217,8 +217,20 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_conv ON ai_usage_logs(conversation_
 CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_awb ON ai_usage_logs(awb);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_logs_model_name ON ai_usage_logs(model_name);
 
--- Legacy table ndr_queue removed in ADR-0007 (replaced by pgmq queues ndr_events & ndr_events_dlq).
+-- Legacy table ndr_queue removed in ADR-0007 (replaced by pgmq queue ndr_events).
 -- For existing environments migrating from ADR-0004, run: DROP TABLE IF EXISTS ndr_queue;
+
+CREATE TABLE IF NOT EXISTS public.ndr_event_log (
+    event_key      VARCHAR(150) PRIMARY KEY,
+    awb_number     VARCHAR(50) NOT NULL,
+    attempt_number INT NOT NULL,
+    customer_id    VARCHAR(50),
+    status         VARCHAR(20) NOT NULL DEFAULT 'PROCESSING' CHECK (status IN ('PROCESSING', 'COMPLETED', 'FAILED')),
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ndr_event_log_awb ON public.ndr_event_log(awb_number);
 
 CREATE TABLE IF NOT EXISTS queue_control (
     id                   INTEGER PRIMARY KEY CHECK (id = 1),
@@ -324,19 +336,11 @@ INSERT INTO queue_statuses (code) VALUES
     ('FAILED')
 ON CONFLICT (code) DO NOTHING;
 
--- Seed NDR enqueue operation type for idempotency_records deduplication
-INSERT INTO operation_types (code) VALUES
-    ('NDR_ENQUEUE')
-ON CONFLICT (code) DO NOTHING;
-
--- Idempotently create pgmq queues (requires pgmq extension enabled first)
+-- Idempotently create single pgmq queue (requires pgmq extension enabled first)
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pgmq.meta WHERE queue_name = 'ndr_events') THEN
         PERFORM pgmq.create('ndr_events');
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pgmq.meta WHERE queue_name = 'ndr_events_dlq') THEN
-        PERFORM pgmq.create('ndr_events_dlq');
     END IF;
 END;
 $$;

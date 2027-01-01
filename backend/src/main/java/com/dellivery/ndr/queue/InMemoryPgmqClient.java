@@ -91,36 +91,11 @@ public class InMemoryPgmqClient implements PgmqClient {
     }
 
     @Override
-    public boolean archive(String queueName, long msgId) {
-        QueueState state = stateFor(queueName);
-        synchronized (state) {
-            PgmqMessage removed = state.active.remove(msgId);
-            if (removed == null) {
-                return false;
-            }
-            state.archive.put(msgId, removed);
-            return true;
-        }
-    }
-
-    @Override
     public boolean delete(String queueName, long msgId) {
         QueueState state = stateFor(queueName);
         synchronized (state) {
             return state.active.remove(msgId) != null;
         }
-    }
-
-    @Override
-    public long moveToDlq(String sourceQueue, String dlqQueue, long msgId, String dlqMessageJson) {
-        PgmqClient.validateQueueName(sourceQueue);
-        PgmqClient.validateQueueName(dlqQueue);
-        if (!archive(sourceQueue, msgId)) {
-            throw new IllegalStateException(
-                    "Cannot move missing or already archived msg_id=" + msgId + " from queue " + sourceQueue
-            );
-        }
-        return send(dlqQueue, dlqMessageJson);
     }
 
     @Override
@@ -134,16 +109,6 @@ public class InMemoryPgmqClient implements PgmqClient {
     }
 
     @Override
-    public List<PgmqMessage> listArchive(String queueName, int limit) {
-        QueueState state = stateFor(queueName);
-        synchronized (state) {
-            return state.archive.descendingMap().values().stream()
-                    .limit(Math.max(1, limit))
-                    .toList();
-        }
-    }
-
-    @Override
     public long queueDepth(String queueName) {
         QueueState state = stateFor(queueName);
         synchronized (state) {
@@ -151,16 +116,8 @@ public class InMemoryPgmqClient implements PgmqClient {
         }
     }
 
-    @Override
-    public long archiveDepth(String queueName) {
-        QueueState state = stateFor(queueName);
-        synchronized (state) {
-            return state.archive.size();
-        }
-    }
-
     /**
-     * Clears all in-memory queues and archives (for test isolation between cases).
+     * Clears all in-memory queues (for test isolation between cases).
      */
     public void reset() {
         queues.clear();
@@ -174,6 +131,5 @@ public class InMemoryPgmqClient implements PgmqClient {
     private static final class QueueState {
         private final AtomicLong sequence = new AtomicLong(0);
         private final NavigableMap<Long, PgmqMessage> active = new TreeMap<>();
-        private final NavigableMap<Long, PgmqMessage> archive = new TreeMap<>();
     }
 }

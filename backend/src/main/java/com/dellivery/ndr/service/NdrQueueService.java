@@ -2,9 +2,11 @@ package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.domain.NdrReasonCode;
+import com.dellivery.ndr.domain.entity.NdrEventLog;
 import com.dellivery.ndr.domain.entity.QueueControl;
 import com.dellivery.ndr.queue.PgmqClient;
 import com.dellivery.ndr.queue.PgmqMessage;
+import com.dellivery.ndr.repository.NdrEventLogRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -20,12 +22,9 @@ import java.sql.Timestamp;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
@@ -33,19 +32,20 @@ import java.util.stream.Collectors;
 public class NdrQueueService {
 
     private static final int CONTROL_ROW_ID = 1;
-    public static final String OPERATION_NDR_ENQUEUE = "NDR_ENQUEUE";
 
-    private static final String IDEMPOTENCY_PENDING = "PENDING";
-    private static final String IDEMPOTENCY_COMPLETED = "COMPLETED";
-    private static final String IDEMPOTENCY_FAILED = "FAILED";
+    public static final String EVENT_PROCESSING = "PROCESSING";
+    public static final String EVENT_COMPLETED = "COMPLETED";
+    public static final String EVENT_FAILED = "FAILED";
 
     private static final String STATUS_QUEUED = "QUEUED";
     private static final String STATUS_PROCESSING = "PROCESSING";
+    private static final String STATUS_COMPLETED = "COMPLETED";
     private static final String STATUS_SENT = "SENT";
     private static final String STATUS_FAILED = "FAILED";
 
     private final PgmqClient pgmqClient;
     private final QueueControlRepository controlRepo;
+    private final NdrEventLogRepository eventLogRepo;
     private final JdbcTemplate jdbcTemplate;
     private final NdrIngestionService ingestionService;
     private final ObjectMapper objectMapper;
@@ -53,174 +53,62 @@ public class NdrQueueService {
     private final Clock clock;
 
     /**
-     * Dedup key fallback chain: event_id -> ndr_id -> awb:attempt_no:reason_code
+     * Consumer-side deduplication key: {awb_number}_{attempt_number} (ADR-0008).
      */
-    public String computeDedupKey(NdrWebhookPayload payload, String ndrId) {
-        if (payload.eventId() != null && !payload.eventId().isBlank()) {
-            return payload.eventId().trim();
-        }
-        if (ndrId != null && !ndrId.isBlank()) {
-            return ndrId.trim();
-        }
-        String awb = payload.awb() == null ? "" : payload.awb().trim();
-        int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
-        String reason = NdrReasonCode.normalize(payload.reasonCode());
-        return awb + ":" + attemptNo + ":" + reason;
+    public String computeEventKey(String awb, int attemptNo) {
+        String cleanAwb = awb == null ? "" : awb.trim();
+        return cleanAwb + "_" + attemptNo;
     }
 
+    /**
+     * Push a raw NDR payload straight into pgmq {@code ndr_events} without producer-side deduplication.
+     */
     public EnqueueResult enqueue(NdrWebhookPayload payload, String source, String ndrId) {
         String awb = payload.awb().trim();
         int attemptNo = payload.attemptNo() == null ? 1 : payload.attemptNo();
         String reasonCode = NdrReasonCode.normalize(payload.reasonCode());
         String brandName = NdrIngestionService.normalizeBrandName(payload.brandName());
-        String dedupKey = computeDedupKey(payload, ndrId);
+        String eventKey = computeEventKey(awb, attemptNo);
         Instant now = clock.instant();
-        Timestamp ts = Timestamp.from(now);
-
-        int inserted;
-        try {
-            inserted = jdbcTemplate.update(
-                    """
-                    INSERT INTO idempotency_records (idempotency_key, operation_type, awb, state, created_at, updated_at)
-                    SELECT ?, ?, ?, ?, ?, ?
-                    WHERE NOT EXISTS (SELECT 1 FROM idempotency_records WHERE idempotency_key = ?)
-                    """,
-                    dedupKey, OPERATION_NDR_ENQUEUE, awb, IDEMPOTENCY_PENDING, ts, ts, dedupKey
-            );
-        } catch (DuplicateKeyException race) {
-            inserted = 0;
-        }
-
-        if (inserted == 0) {
-            log.info("[QUEUE] Duplicate ignored awb={} source={} dedupKey={}", awb, source, dedupKey);
-            return new EnqueueResult(false, "duplicate", dedupKey, awb, source);
-        }
 
         QueuedNdrEnvelope envelope = new QueuedNdrEnvelope(
-                dedupKey, source, awb, attemptNo, reasonCode, brandName, payload, now, null
+                eventKey, source, awb, attemptNo, reasonCode, brandName, payload, now, null
         );
-        try {
-            long msgId = pgmqClient.send(queueName(), serializeJson(envelope));
-            log.info("[QUEUE] Enqueued to pgmq msgId={} awb={} source={} dedupKey={} reason={} attempt={}",
-                    msgId, awb, source, dedupKey, reasonCode, attemptNo);
-            return new EnqueueResult(true, "queued", dedupKey, awb, source);
-        } catch (Exception ex) {
-            jdbcTemplate.update(
-                    "DELETE FROM idempotency_records WHERE idempotency_key = ? AND state = ?",
-                    dedupKey, IDEMPOTENCY_PENDING
-            );
-            throw ex;
-        }
+        long msgId = pgmqClient.send(queueName(), serializeJson(envelope));
+        log.info("[QUEUE] Enqueued raw NDR to pgmq msgId={} awb={} source={} eventKey={} reason={} attempt={}",
+                msgId, awb, source, eventKey, reasonCode, attemptNo);
+        return new EnqueueResult(true, "queued", eventKey, awb, source);
     }
 
     /**
-     * Batch deduplicate against idempotency_records + send to pgmq in minimal round-trips.
+     * Push all raw NDR payloads from a batch straight into pgmq {@code ndr_events}
+     * via a single {@code pgmq.send_batch()} call without producer-side deduplication.
      */
     public BatchEnqueueResult enqueueBatch(List<EnqueueCandidate> candidates, String source, int maxToEnqueue) {
         if (candidates == null || candidates.isEmpty() || maxToEnqueue <= 0) {
             return new BatchEnqueueResult(0, 0, 0);
         }
 
-        List<PreparedRow> prepared = new ArrayList<>(candidates.size());
-        Set<String> seenInBatch = new HashSet<>();
-        int intraBatchDuplicates = 0;
-        for (EnqueueCandidate c : candidates) {
-            String dedupKey = computeDedupKey(c.payload(), c.ndrId());
-            if (!seenInBatch.add(dedupKey)) {
-                intraBatchDuplicates++;
-                continue;
-            }
+        int limit = Math.min(candidates.size(), maxToEnqueue);
+        Instant now = clock.instant();
+        List<String> messagesJson = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            EnqueueCandidate c = candidates.get(i);
             String awb = c.payload().awb().trim();
             int attemptNo = c.payload().attemptNo() == null ? 1 : c.payload().attemptNo();
             String reasonCode = NdrReasonCode.normalize(c.payload().reasonCode());
             String brandName = NdrIngestionService.normalizeBrandName(c.payload().brandName());
-            prepared.add(new PreparedRow(dedupKey, awb, attemptNo, reasonCode, brandName, c.payload()));
-        }
-
-        Set<String> existingKeys = new HashSet<>();
-        if (!prepared.isEmpty()) {
-            String placeholders = prepared.stream().map(r -> "?").collect(Collectors.joining(","));
-            Object[] params = prepared.stream().map(PreparedRow::dedupKey).toArray();
-            List<String> found = jdbcTemplate.queryForList(
-                    "SELECT idempotency_key FROM idempotency_records WHERE idempotency_key IN (" + placeholders + ")",
-                    String.class,
-                    params
+            String eventKey = computeEventKey(awb, attemptNo);
+            QueuedNdrEnvelope envelope = new QueuedNdrEnvelope(
+                    eventKey, source, awb, attemptNo, reasonCode, brandName, c.payload(), now, null
             );
-            existingKeys.addAll(found);
+            messagesJson.add(serializeJson(envelope));
         }
 
-        int duplicates = intraBatchDuplicates;
-        List<PreparedRow> toInsert = new ArrayList<>();
-        for (PreparedRow row : prepared) {
-            if (existingKeys.contains(row.dedupKey())) {
-                duplicates++;
-            } else if (toInsert.size() < maxToEnqueue) {
-                toInsert.add(row);
-            }
-        }
-
-        int fetched = prepared.size() + intraBatchDuplicates - Math.max(0, prepared.size() - existingKeys.size() - toInsert.size());
-        int enqueued = 0;
-        if (!toInsert.isEmpty()) {
-            Instant now = clock.instant();
-            Timestamp ts = Timestamp.from(now);
-            List<Object[]> batchArgs = new ArrayList<>(toInsert.size());
-            for (PreparedRow row : toInsert) {
-                batchArgs.add(new Object[]{
-                        row.dedupKey(),
-                        OPERATION_NDR_ENQUEUE,
-                        row.awb(),
-                        IDEMPOTENCY_PENDING,
-                        ts,
-                        ts,
-                        row.dedupKey()
-                });
-            }
-            int[] results = jdbcTemplate.batchUpdate(
-                    """
-                    INSERT INTO idempotency_records (idempotency_key, operation_type, awb, state, created_at, updated_at)
-                    SELECT ?, ?, ?, ?, ?, ?
-                    WHERE NOT EXISTS (SELECT 1 FROM idempotency_records WHERE idempotency_key = ?)
-                    """,
-                    batchArgs
-            );
-
-            List<String> messagesJson = new ArrayList<>(toInsert.size());
-            List<String> insertedKeys = new ArrayList<>(toInsert.size());
-            for (int i = 0; i < results.length; i++) {
-                if (results[i] > 0) {
-                    PreparedRow row = toInsert.get(i);
-                    QueuedNdrEnvelope envelope = new QueuedNdrEnvelope(
-                            row.dedupKey(), source, row.awb(), row.attemptNo(),
-                            row.reasonCode(), row.brandName(), row.payload(), now, null
-                    );
-                    messagesJson.add(serializeJson(envelope));
-                    insertedKeys.add(row.dedupKey());
-                } else {
-                    duplicates++;
-                }
-            }
-
-            if (!messagesJson.isEmpty()) {
-                try {
-                    pgmqClient.sendBatch(queueName(), messagesJson);
-                    enqueued = messagesJson.size();
-                } catch (Exception ex) {
-                    for (String key : insertedKeys) {
-                        jdbcTemplate.update(
-                                "DELETE FROM idempotency_records WHERE idempotency_key = ? AND state = ?",
-                                key, IDEMPOTENCY_PENDING
-                        );
-                    }
-                    throw ex;
-                }
-            }
-            log.info("[QUEUE] Batch enqueued {} new message(s) to pgmq, {} duplicate(s) skipped (source={})",
-                    enqueued, duplicates, source);
-        } else {
-            log.info("[QUEUE] Batch skipped all {} duplicate(s) in 1 query (source={})", duplicates, source);
-        }
-        return new BatchEnqueueResult(fetched, enqueued, duplicates);
+        pgmqClient.sendBatch(queueName(), messagesJson);
+        int enqueued = messagesJson.size();
+        log.info("[QUEUE] Batch enqueued {} raw message(s) to pgmq (source={})", enqueued, source);
+        return new BatchEnqueueResult(limit, enqueued, 0);
     }
 
     @Transactional
@@ -255,51 +143,101 @@ public class NdrQueueService {
         PgmqMessage msg = messages.getFirst();
         int maxRetries = Math.max(1, props.getQueue().getMaxRetries());
         QueuedNdrEnvelope envelope = deserializeEnvelope(msg.message());
+        String awb = envelope.awb() == null ? "" : envelope.awb().trim();
+        int attemptNo = envelope.attemptNo() > 0 ? envelope.attemptNo() : 1;
+        String eventKey = computeEventKey(awb, attemptNo);
+        Instant now = clock.instant();
+
+        ClaimOutcome claim = claimEvent(eventKey, awb, attemptNo, null, msg.readCt(), maxRetries, now);
+        if (claim == ClaimOutcome.SKIP_AND_DELETE) {
+            pgmqClient.delete(queueName(), msg.msgId());
+            log.info("[QUEUE] Duplicate or exhausted event skipped & deleted msgId={} eventKey={}", msg.msgId(), eventKey);
+            return true;
+        }
+        if (claim == ClaimOutcome.IN_FLIGHT) {
+            log.info("[QUEUE] Event already PROCESSING, skipping msgId={} eventKey={}", msg.msgId(), eventKey);
+            return true;
+        }
 
         try {
-            log.info("[QUEUE] Processing pgmq msgId={} awb={} source={} readCt={}/{}",
-                    msg.msgId(), envelope.awb(), envelope.source(), msg.readCt(), maxRetries);
+            log.info("[QUEUE] Processing pgmq msgId={} awb={} source={} eventKey={} readCt={}/{}",
+                    msg.msgId(), awb, envelope.source(), eventKey, msg.readCt(), maxRetries);
             ingestionService.ingestNdrCreated(envelope.payload());
-            pgmqClient.archive(queueName(), msg.msgId());
-            updateIdempotencyState(envelope.dedupKey(), IDEMPOTENCY_COMPLETED, 200, "archived");
-            log.info("[QUEUE] Archived pgmq msgId={} awb={}", msg.msgId(), envelope.awb());
+            updateEventStatus(eventKey, EVENT_COMPLETED);
+            pgmqClient.delete(queueName(), msg.msgId());
+            log.info("[QUEUE] Completed & deleted pgmq msgId={} eventKey={}", msg.msgId(), eventKey);
         } catch (Exception ex) {
             String error = truncate(ex.getMessage(), 1000);
-            log.warn("Queue worker failed for pgmq msgId={} awb={} (attempt {}/{}): {}",
-                    msg.msgId(), envelope.awb(), msg.readCt(), maxRetries, error);
+            log.warn("Queue worker failed for pgmq msgId={} eventKey={} (attempt {}/{}): {}",
+                    msg.msgId(), eventKey, msg.readCt(), maxRetries, error);
+            updateEventStatus(eventKey, EVENT_FAILED);
             if (msg.readCt() >= maxRetries) {
-                QueuedNdrEnvelope dlqEnvelope = new QueuedNdrEnvelope(
-                        envelope.dedupKey(),
-                        envelope.source(),
-                        envelope.awb(),
-                        envelope.attemptNo(),
-                        envelope.reasonCode(),
-                        envelope.brandName(),
-                        envelope.payload(),
-                        envelope.enqueuedAt(),
-                        error
-                );
-                pgmqClient.moveToDlq(queueName(), dlqName(), msg.msgId(), serializeJson(dlqEnvelope));
-                updateIdempotencyState(envelope.dedupKey(), IDEMPOTENCY_FAILED, 500, error);
-                log.warn("[QUEUE] Moved pgmq msgId={} awb={} to DLQ {}", msg.msgId(), envelope.awb(), dlqName());
-            } else {
-                updateIdempotencyState(envelope.dedupKey(), IDEMPOTENCY_PENDING, null, error);
+                pgmqClient.delete(queueName(), msg.msgId());
+                log.warn("[QUEUE] Exhausted retries, marked FAILED & deleted pgmq msgId={} eventKey={}",
+                        msg.msgId(), eventKey);
             }
         }
         return true;
     }
 
-    private void updateIdempotencyState(String dedupKey, String state, Integer status, String body) {
-        if (dedupKey == null || dedupKey.isBlank()) {
-            return;
+    private ClaimOutcome claimEvent(
+            String eventKey,
+            String awb,
+            int attemptNo,
+            String customerId,
+            int readCt,
+            int maxRetries,
+            Instant now
+    ) {
+        Timestamp ts = Timestamp.from(now);
+        int inserted;
+        try {
+            inserted = jdbcTemplate.update(
+                    """
+                    INSERT INTO ndr_event_log (event_key, awb_number, attempt_number, customer_id, status, created_at, updated_at)
+                    SELECT ?, ?, ?, ?, ?, ?, ?
+                    WHERE NOT EXISTS (SELECT 1 FROM ndr_event_log WHERE event_key = ?)
+                    """,
+                    eventKey, awb, attemptNo, customerId, EVENT_PROCESSING, ts, ts, eventKey
+            );
+        } catch (DuplicateKeyException race) {
+            inserted = 0;
         }
+
+        if (inserted > 0) {
+            return ClaimOutcome.CLAIMED;
+        }
+
+        String existingStatus = jdbcTemplate.queryForObject(
+                "SELECT status FROM ndr_event_log WHERE event_key = ?",
+                String.class,
+                eventKey
+        );
+
+        if (EVENT_COMPLETED.equals(existingStatus)) {
+            return ClaimOutcome.SKIP_AND_DELETE;
+        }
+        if (EVENT_FAILED.equals(existingStatus)) {
+            if (readCt >= maxRetries) {
+                return ClaimOutcome.SKIP_AND_DELETE;
+            }
+            int flipped = jdbcTemplate.update(
+                    """
+                    UPDATE ndr_event_log
+                    SET status = ?, updated_at = ?
+                    WHERE event_key = ? AND status = ?
+                    """,
+                    EVENT_PROCESSING, ts, eventKey, EVENT_FAILED
+            );
+            return flipped > 0 ? ClaimOutcome.CLAIMED : ClaimOutcome.IN_FLIGHT;
+        }
+        return ClaimOutcome.IN_FLIGHT;
+    }
+
+    private void updateEventStatus(String eventKey, String status) {
         jdbcTemplate.update(
-                """
-                UPDATE idempotency_records
-                SET state = ?, response_status = ?, response_body = ?, updated_at = ?
-                WHERE idempotency_key = ?
-                """,
-                state, status, body, Timestamp.from(clock.instant()), dedupKey
+                "UPDATE ndr_event_log SET status = ?, updated_at = ? WHERE event_key = ?",
+                status, Timestamp.from(clock.instant()), eventKey
         );
     }
 
@@ -310,41 +248,62 @@ public class NdrQueueService {
 
         List<PgmqMessage> activeMsgs = pgmqClient.peekQueue(queueName(), 100);
         List<QueueItemView> activeItems = new ArrayList<>(activeMsgs.size());
-        long processingCount = 0;
         for (PgmqMessage msg : activeMsgs) {
             boolean inFlight = msg.readCt() > 0 && msg.vt().isAfter(now);
-            if (inFlight) {
-                processingCount++;
-            }
             activeItems.add(toItemView(msg, inFlight ? STATUS_PROCESSING : STATUS_QUEUED));
         }
 
-        long totalActive = pgmqClient.queueDepth(queueName());
-        long sentCount = pgmqClient.archiveDepth(queueName());
-        long failedCount = pgmqClient.queueDepth(dlqName());
-        long queuedCount = Math.max(0L, totalActive - processingCount);
+        long queuedCount = pgmqClient.queueDepth(queueName());
+        long processingCount = 0L;
+        long completedCount = 0L;
+        long failedCount = 0L;
+
+        List<Map<String, Object>> grouped = jdbcTemplate.queryForList(
+                "SELECT status, COUNT(*) AS cnt FROM ndr_event_log GROUP BY status"
+        );
+        for (Map<String, Object> row : grouped) {
+            String status = row.get("status") == null ? "" : row.get("status").toString();
+            long cnt = ((Number) row.get("cnt")).longValue();
+            switch (status) {
+                case EVENT_PROCESSING -> processingCount = cnt;
+                case EVENT_COMPLETED -> completedCount = cnt;
+                case EVENT_FAILED -> failedCount = cnt;
+                default -> {}
+            }
+        }
 
         Map<String, Long> counts = new LinkedHashMap<>();
         counts.put(STATUS_QUEUED, queuedCount);
         counts.put(STATUS_PROCESSING, processingCount);
-        counts.put(STATUS_SENT, sentCount);
+        counts.put(STATUS_COMPLETED, completedCount);
+        counts.put(STATUS_SENT, completedCount);
         counts.put(STATUS_FAILED, failedCount);
 
-        List<QueueItemView> failedItems = pgmqClient.peekQueue(dlqName(), 20).stream()
-                .map(msg -> toItemView(msg, STATUS_FAILED))
+        List<NdrEventLog> failedRows = eventLogRepo.findTop20ByStatusOrderByUpdatedAtDesc(EVENT_FAILED);
+        List<QueueItemView> failedItems = failedRows.stream()
+                .map(row -> new QueueItemView(
+                        null,
+                        row.getEventKey(),
+                        null,
+                        row.getAwbNumber(),
+                        row.getAttemptNumber(),
+                        null,
+                        null,
+                        STATUS_FAILED,
+                        0,
+                        null,
+                        row.getCreatedAt(),
+                        row.getUpdatedAt(),
+                        row.getUpdatedAt()
+                ))
                 .toList();
 
-        List<Long> recentSentIds = pgmqClient.listArchive(queueName(), 100).stream()
-                .map(PgmqMessage::msgId)
-                .toList();
-
-        return new QueueSnapshot(paused, workerThreads, counts, activeItems, failedItems, recentSentIds);
+        return new QueueSnapshot(paused, workerThreads, counts, activeItems, failedItems, List.of());
     }
 
     private QueueItemView toItemView(PgmqMessage msg, String status) {
         QueuedNdrEnvelope env = deserializeEnvelope(msg.message());
         Instant createdAt = env.enqueuedAt() != null ? env.enqueuedAt() : msg.enqueuedAt();
-        Instant processedAt = STATUS_FAILED.equals(status) ? msg.enqueuedAt() : null;
         return new QueueItemView(
                 msg.msgId(),
                 env.dedupKey(),
@@ -358,7 +317,7 @@ public class NdrQueueService {
                 env.lastError(),
                 createdAt,
                 msg.vt(),
-                processedAt
+                null
         );
     }
 
@@ -386,23 +345,16 @@ public class NdrQueueService {
         return props.getQueue().getName();
     }
 
-    private String dlqName() {
-        return props.getQueue().getDlqName();
-    }
-
     private static String truncate(String s, int maxLen) {
         if (s == null) return "Unknown error";
         return s.length() <= maxLen ? s : s.substring(0, maxLen);
     }
 
-    private record PreparedRow(
-            String dedupKey,
-            String awb,
-            int attemptNo,
-            String reasonCode,
-            String brandName,
-            NdrWebhookPayload payload
-    ) {}
+    private enum ClaimOutcome {
+        CLAIMED,
+        SKIP_AND_DELETE,
+        IN_FLIGHT
+    }
 
     public record QueuedNdrEnvelope(
             String dedupKey,

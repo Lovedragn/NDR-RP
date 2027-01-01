@@ -17,7 +17,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class InMemoryPgmqClientTest {
 
     private static final String QUEUE = "ndr_events";
-    private static final String DLQ = "ndr_events_dlq";
 
     private AtomicReference<Instant> now;
     private InMemoryPgmqClient client;
@@ -82,23 +81,7 @@ class InMemoryPgmqClientTest {
     }
 
     @Test
-    void archivesMessageOutOfActiveQueueAndIntoArchive() {
-        long msgId = client.send(QUEUE, "{\"awb\":\"AWB-OK\"}");
-
-        boolean archived = client.archive(QUEUE, msgId);
-
-        assertThat(archived).isTrue();
-        assertThat(client.archive(QUEUE, msgId)).isFalse();
-        assertThat(client.queueDepth(QUEUE)).isZero();
-        assertThat(client.archiveDepth(QUEUE)).isEqualTo(1);
-        assertThat(client.peekQueue(QUEUE, 10)).isEmpty();
-        assertThat(client.listArchive(QUEUE, 10))
-                .extracting(PgmqMessage::msgId)
-                .containsExactly(msgId);
-    }
-
-    @Test
-    void deletesMessageWithoutArchiving() {
+    void deletesMessageFromActiveQueue() {
         long msgId = client.send(QUEUE, "{\"awb\":\"AWB-DEL\"}");
 
         boolean deleted = client.delete(QUEUE, msgId);
@@ -106,33 +89,7 @@ class InMemoryPgmqClientTest {
         assertThat(deleted).isTrue();
         assertThat(client.delete(QUEUE, msgId)).isFalse();
         assertThat(client.queueDepth(QUEUE)).isZero();
-        assertThat(client.archiveDepth(QUEUE)).isZero();
-    }
-
-    @Test
-    void moveToDlqPublishesToDlqAndArchivesSourceMessage() {
-        long sourceId = client.send(QUEUE, "{\"awb\":\"AWB-FAIL\"}");
-        client.read(QUEUE, 10, 1);
-
-        long dlqId = client.moveToDlq(QUEUE, DLQ, sourceId, "{\"awb\":\"AWB-FAIL\",\"error\":\"boom\"}");
-
-        assertThat(client.queueDepth(QUEUE)).isZero();
-        assertThat(client.archiveDepth(QUEUE)).isEqualTo(1);
-        assertThat(client.queueDepth(DLQ)).isEqualTo(1);
-
-        List<PgmqMessage> dlqMessages = client.peekQueue(DLQ, 10);
-        assertThat(dlqMessages).hasSize(1);
-        assertThat(dlqMessages.getFirst().msgId()).isEqualTo(dlqId);
-        assertThat(dlqMessages.getFirst().message()).contains("\"error\":\"boom\"");
-    }
-
-    @Test
-    void moveToDlqFailsWithoutPublishingWhenSourceMessageIsMissing() {
-        assertThatThrownBy(() -> client.moveToDlq(QUEUE, DLQ, 999L, "{\"error\":\"missing\"}"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("999");
-
-        assertThat(client.queueDepth(DLQ)).isZero();
+        assertThat(client.peekQueue(QUEUE, 10)).isEmpty();
     }
 
     @Test

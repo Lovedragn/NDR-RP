@@ -1,5 +1,7 @@
 # pgmq NDR Queue with Idempotency Deduplication and DLQ
 
+_Status: Superseded by [ADR-0008 (Consumer-Side Deduplication and `ndr_event_log`)](./0008-consumer-side-dedup-and-ndr-event-log.md)._
+
 _Supersedes [ADR-0004 (PostgreSQL NDR Queue with Configurable Virtual-Thread Workers)](./0004-postgres-ndr-queue-virtual-threads.md). Keeps canonical manual `schema.sql` with no Flyway (ADR-0002) and persistent `queue_control` for **NDR Intake Pause**._
 
 ## Context

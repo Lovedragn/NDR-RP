@@ -25,17 +25,9 @@ public interface PgmqClient {
 
     List<PgmqMessage> read(String queueName, int visibilityTimeoutSeconds, int quantity);
 
-    boolean archive(String queueName, long msgId);
-
     boolean delete(String queueName, long msgId);
-
-    long moveToDlq(String sourceQueue, String dlqQueue, long msgId, String dlqMessageJson);
 
     List<PgmqMessage> peekQueue(String queueName, int limit);
 
-    List<PgmqMessage> listArchive(String queueName, int limit);
-
     long queueDepth(String queueName);
-
-    long archiveDepth(String queueName);
 }

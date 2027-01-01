@@ -5,7 +5,6 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Array;
 import java.sql.Connection;
@@ -91,26 +90,8 @@ public class JdbcPgmqClient implements PgmqClient {
     }
 
     @Override
-    public boolean archive(String queueName, long msgId) {
-        return callBooleanFn("pgmq.archive", queueName, msgId);
-    }
-
-    @Override
     public boolean delete(String queueName, long msgId) {
         return callBooleanFn("pgmq.delete", queueName, msgId);
-    }
-
-    @Override
-    @Transactional
-    public long moveToDlq(String sourceQueue, String dlqQueue, long msgId, String dlqMessageJson) {
-        PgmqClient.validateQueueName(sourceQueue);
-        PgmqClient.validateQueueName(dlqQueue);
-        if (!archive(sourceQueue, msgId)) {
-            throw new IllegalStateException(
-                    "Cannot move missing or already archived msg_id=" + msgId + " from queue " + sourceQueue
-            );
-        }
-        return send(dlqQueue, dlqMessageJson);
     }
 
     @Override
@@ -119,18 +100,8 @@ public class JdbcPgmqClient implements PgmqClient {
     }
 
     @Override
-    public List<PgmqMessage> listArchive(String queueName, int limit) {
-        return queryTable(queueName, "a_", "DESC", limit);
-    }
-
-    @Override
     public long queueDepth(String queueName) {
         return countTable(queueName, "q_");
-    }
-
-    @Override
-    public long archiveDepth(String queueName) {
-        return countTable(queueName, "a_");
     }
 
     private boolean callBooleanFn(String fnName, String queueName, long msgId) {

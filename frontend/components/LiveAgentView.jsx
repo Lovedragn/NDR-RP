@@ -15,6 +15,7 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart";
 import { api } from "../lib/api";
+import { LIVE_QUEUE_POLL_INTERVAL_MS } from "../lib/config";
 import { DEMO_TELEMETRY_SERIES } from "../lib/data";
 import { Button, StatusPill } from "./ui";
 
@@ -31,7 +32,7 @@ const TELEMETRY_CHART_CONFIG = {
 
 const EXIT_ANIMATION_MS = 900;
 const SYNC_COOLDOWN_SECONDS = 10;
-const POLL_INTERVAL_MS = 1500;
+const POLL_INTERVAL_MS = LIVE_QUEUE_POLL_INTERVAL_MS;
 
 function statusPillClass(status) {
   switch (status) {
@@ -154,12 +155,7 @@ export default function LiveAgentView({
     setSyncBusy(true);
     setCooldownSec(SYNC_COOLDOWN_SECONDS);
     try {
-      const res = await api.syncQueue();
-      if (onNotify) {
-        onNotify(
-          `Synced TMS feed: ${res?.enqueued ?? 0} queued, ${res?.duplicates ?? 0} duplicate(s)`,
-        );
-      }
+      await api.syncQueue();
       const snap = await api.getQueue();
       applySnapshot(snap);
     } catch (err) {

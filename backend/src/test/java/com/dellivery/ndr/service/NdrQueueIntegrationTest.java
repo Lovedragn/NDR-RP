@@ -3,15 +3,18 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.api.OpsQueueController;
 import com.dellivery.ndr.api.WebhookController;
 import com.dellivery.ndr.auth.AdminAuthService;
-import com.dellivery.ndr.domain.entity.IdempotencyRecord;
+import com.dellivery.ndr.domain.entity.NdrEventLog;
 import com.dellivery.ndr.domain.entity.OpsUser;
 import com.dellivery.ndr.queue.InMemoryPgmqClient;
 import com.dellivery.ndr.queue.PgmqMessage;
 import com.dellivery.ndr.repository.IdempotencyRecordRepository;
+import com.dellivery.ndr.repository.NdrEventLogRepository;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.IngestionResult;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
+import com.dellivery.ndr.service.NdrQueueService.BatchEnqueueResult;
+import com.dellivery.ndr.service.NdrQueueService.EnqueueCandidate;
 import com.dellivery.ndr.service.NdrQueueService.EnqueueResult;
 import com.dellivery.ndr.service.NdrQueueService.QueueSnapshot;
 import com.dellivery.ndr.service.TmsPollingService.SyncResult;
@@ -58,7 +61,6 @@ import static org.mockito.Mockito.when;
 class NdrQueueIntegrationTest {
 
     private static final String QUEUE = "ndr_events";
-    private static final String DLQ = "ndr_events_dlq";
 
     @TestConfiguration
     static class MutableClockConfig {
@@ -113,6 +115,9 @@ class NdrQueueIntegrationTest {
     private InMemoryPgmqClient pgmqClient;
 
     @Autowired
+    private NdrEventLogRepository eventLogRepo;
+
+    @Autowired
     private IdempotencyRecordRepository idempotencyRepo;
 
     @Autowired
@@ -137,6 +142,7 @@ class NdrQueueIntegrationTest {
     void setUp() {
         testClock.resetTo(Instant.parse("2027-01-01T00:00:00Z"));
         pgmqClient.reset();
+        eventLogRepo.deleteAll();
         idempotencyRepo.deleteAll();
         controlRepo.deleteAll();
         queueService.setPaused(false);
@@ -156,85 +162,135 @@ class NdrQueueIntegrationTest {
     }
 
     @Test
-    void webhookReturns202AndDeduplicatesUsingFallbackChain() {
-        NdrWebhookPayload withEventId = new NdrWebhookPayload(
+    void producerEnqueuesDuplicateRawPayloadsWithoutTouchingIdempotencyRecords() {
+        NdrWebhookPayload payload = new NdrWebhookPayload(
                 "evt-100", "AWB-100", "Wakefit", "Aarav", "9876543210",
-                "en", "COD", new BigDecimal("1000.00"), 1, "CUSTOMER_UNAVAILABLE",
+                "en", "COD", new BigDecimal("1000.00"), 1, "CUSTOMER_NOT_REACHABLE",
                 "No answer", "560034", "Bengaluru", "Karnataka"
         );
 
-        ResponseEntity<EnqueueResult> first = webhookController.onNdrCreated(withEventId);
+        ResponseEntity<EnqueueResult> first = webhookController.onNdrCreated(payload);
+        ResponseEntity<EnqueueResult> dup = webhookController.onNdrCreated(payload);
+
         assertEquals(202, first.getStatusCode().value());
-        assertTrue(first.getBody().queued());
-        assertEquals("queued", first.getBody().status());
-        assertEquals("evt-100", first.getBody().dedupKey());
-
-        ResponseEntity<EnqueueResult> dup = webhookController.onNdrCreated(withEventId);
         assertEquals(202, dup.getStatusCode().value());
-        assertFalse(dup.getBody().queued());
-        assertEquals("duplicate", dup.getBody().status());
+        assertTrue(first.getBody().queued());
+        assertTrue(dup.getBody().queued());
+        assertEquals("AWB-100_1", first.getBody().dedupKey());
+        assertEquals(2L, pgmqClient.queueDepth(QUEUE));
+        assertEquals(0L, idempotencyRepo.count());
 
-        // Fallback to ndr_id via WebhookController when event_id is blank
-        WebhookController.NdrWebhookRequest reqWithNdrId = new WebhookController.NdrWebhookRequest(
-                null, "ndr-wh-777", "AWB-101", "BOAT", "boAt", "Riya", "9876543211",
-                "en", "COD", new BigDecimal("500.00"), 1, "ADDRESS_ISSUE",
-                "Bad address", "560034", "Bengaluru", "Karnataka"
+        // Same-batch duplicates are both pushed raw in one sendBatch call
+        BatchEnqueueResult batch = queueService.enqueueBatch(
+                List.of(new EnqueueCandidate(payload, "ndr-1"), new EnqueueCandidate(payload, "ndr-1")),
+                "MANUAL_SYNC",
+                50
         );
-        ResponseEntity<EnqueueResult> whNdrFirst = webhookController.onNdrCreated(reqWithNdrId);
-        ResponseEntity<EnqueueResult> whNdrDup = webhookController.onNdrCreated(reqWithNdrId);
-        assertEquals(202, whNdrFirst.getStatusCode().value());
-        assertTrue(whNdrFirst.getBody().queued());
-        assertFalse(whNdrDup.getBody().queued());
-        assertEquals("ndr-wh-777", whNdrFirst.getBody().dedupKey());
-
-        // Fallback to ndr_id when event_id is blank
-        NdrWebhookPayload noEventId = new NdrWebhookPayload(
-                null, "AWB-101", "boAt", "Riya", "9876543211",
-                "en", "COD", new BigDecimal("500.00"), 1, "ADDRESS_ISSUE",
-                "Bad address", "560034", "Bengaluru", "Karnataka"
-        );
-        EnqueueResult ndrIdFirst = queueService.enqueue(noEventId, "POLL", "ndr-999");
-        EnqueueResult ndrIdDup = queueService.enqueue(noEventId, "MANUAL_SYNC", "ndr-999");
-        assertTrue(ndrIdFirst.queued());
-        assertFalse(ndrIdDup.queued());
-        assertEquals("ndr-999", ndrIdFirst.dedupKey());
-
-        // Fallback to awb:attempt_no:reason_code when both event_id and ndr_id are blank
-        EnqueueResult fallbackFirst = queueService.enqueue(noEventId, "WEBHOOK", null);
-        EnqueueResult fallbackDup = queueService.enqueue(noEventId, "WEBHOOK", " ");
-        assertTrue(fallbackFirst.queued());
-        assertFalse(fallbackDup.queued());
-        assertEquals("AWB-101:1:ADDRESS_ISSUE", fallbackFirst.dedupKey());
-
-        // New attempt on same AWB enqueues normally
-        NdrWebhookPayload attempt2 = new NdrWebhookPayload(
-                null, "AWB-101", "boAt", "Riya", "9876543211",
-                "en", "COD", new BigDecimal("500.00"), 2, "ADDRESS_ISSUE",
-                "Second attempt", "560034", "Bengaluru", "Karnataka"
-        );
-        EnqueueResult attempt2Res = queueService.enqueue(attempt2, "WEBHOOK", null);
-        assertTrue(attempt2Res.queued());
-        assertEquals("AWB-101:2:ADDRESS_ISSUE", attempt2Res.dedupKey());
-
-        // Missing or legacy reason_code normalizes to OTHERS_REASON in dedup key and idempotency record
-        NdrWebhookPayload legacyReason = new NdrWebhookPayload(
-                null, "AWB-102", "boAt", "Riya", "9876543211",
-                "en", "COD", new BigDecimal("500.00"), 1, "CUSTOMER_UNAVAILABLE",
-                "Legacy alias", "560034", "Bengaluru", "Karnataka"
-        );
-        EnqueueResult legacyRes = queueService.enqueue(legacyReason, "WEBHOOK", null);
-        assertTrue(legacyRes.queued());
-        assertEquals("AWB-102:1:OTHERS_REASON", legacyRes.dedupKey());
-        IdempotencyRecord record = idempotencyRepo.findByIdempotencyKey("AWB-102:1:OTHERS_REASON").orElseThrow();
-        assertEquals("NDR_ENQUEUE", record.getOperationType());
-        assertEquals("PENDING", record.getState());
+        assertEquals(2, batch.fetched());
+        assertEquals(2, batch.enqueued());
+        assertEquals(0, batch.duplicates());
+        assertEquals(4L, pgmqClient.queueDepth(QUEUE));
+        assertEquals(0L, idempotencyRepo.count());
     }
 
     @Test
-    void pauseStopsDrainingAndSnapshotReflectsState() {
+    void consumerSkipsCompletedDuplicateAndDeletesMessage() {
+        NdrWebhookPayload payload = new NdrWebhookPayload(
+                "evt-dup-1", "AWB-DUP-1", "Wakefit", "Aarav", "9876543210",
+                "en", "COD", new BigDecimal("1000.00"), 2, "ADDRESS_ISSUE",
+                "First remark", "560034", "Bengaluru", "Karnataka"
+        );
+        NdrWebhookPayload dupSameAttempt = new NdrWebhookPayload(
+                "evt-dup-2", "AWB-DUP-1", "Wakefit", "Aarav", "9876543210",
+                "en", "COD", new BigDecimal("1000.00"), 2, "COD_NOT_READY",
+                "Duplicate attempt with different reason", "560034", "Bengaluru", "Karnataka"
+        );
+
+        queueService.enqueue(payload, "WEBHOOK", null);
+        queueService.enqueue(dupSameAttempt, "WEBHOOK", null);
+        assertEquals(2L, pgmqClient.queueDepth(QUEUE));
+
+        assertTrue(queueService.drainOne());
+        assertEquals(1L, pgmqClient.queueDepth(QUEUE));
+        NdrEventLog logRow = eventLogRepo.findById("AWB-DUP-1_2").orElseThrow();
+        assertEquals("COMPLETED", logRow.getStatus());
+
+        // Second message with same event_key is skipped and deleted
+        assertTrue(queueService.drainOne());
+        assertEquals(0L, pgmqClient.queueDepth(QUEUE));
+        verify(ingestionService, times(1)).ingestNdrCreated(any());
+        assertEquals(0L, idempotencyRepo.count());
+    }
+
+    @Test
+    void failedEventRetriesBeforeMaxRetriesAndTransitionsToCompletedOnSuccess() {
+        when(ingestionService.ingestNdrCreated(any()))
+                .thenThrow(new RuntimeException("Transient boom"))
+                .thenReturn(new IngestionResult(false, "AWB-RETRY", 1L, "WAITING_FOR_CUSTOMER", "Recovered"));
+
+        queueService.enqueue(new NdrWebhookPayload(
+                "evt-retry-1", "AWB-RETRY", "Wakefit", "Sam", "9876543213",
+                "en", "COD", new BigDecimal("700.00"), 1, "CUSTOMER_NOT_REACHABLE",
+                "Retry test", "560034", "Bengaluru", "Karnataka"
+        ), "WEBHOOK", null);
+
+        // Attempt 1 fails -> stays in queue, marked FAILED in ndr_event_log
+        assertTrue(queueService.drainOne());
+        assertEquals(1L, pgmqClient.queueDepth(QUEUE));
+        assertEquals("FAILED", eventLogRepo.findById("AWB-RETRY_1").orElseThrow().getStatus());
+
+        // Advance past 30s visibility timeout
+        testClock.advance(Duration.ofSeconds(31));
+
+        // Attempt 2 succeeds -> flipped FAILED -> PROCESSING -> COMPLETED and deleted
+        assertTrue(queueService.drainOne());
+        assertEquals(0L, pgmqClient.queueDepth(QUEUE));
+        assertEquals("COMPLETED", eventLogRepo.findById("AWB-RETRY_1").orElseThrow().getStatus());
+        verify(ingestionService, times(2)).ingestNdrCreated(any());
+    }
+
+    @Test
+    void retriesUpToMaxRetriesThenMarksFailedAndDeletesWithoutDlq() {
+        when(ingestionService.ingestNdrCreated(any()))
+                .thenThrow(new RuntimeException("Downstream boom"));
+
+        queueService.enqueue(new NdrWebhookPayload(
+                "evt-fail-1", "AWB-FAIL", "Wakefit", "Sam", "9876543213",
+                "en", "COD", new BigDecimal("700.00"), 1, "CUSTOMER_NOT_REACHABLE",
+                "Retry test", "560034", "Bengaluru", "Karnataka"
+        ), "WEBHOOK", null);
+
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            assertTrue(queueService.drainOne());
+            assertEquals(1L, pgmqClient.queueDepth(QUEUE));
+            PgmqMessage inFlight = pgmqClient.peekQueue(QUEUE, 1).getFirst();
+            assertEquals(attempt, inFlight.readCt());
+            assertEquals("FAILED", eventLogRepo.findById("AWB-FAIL_1").orElseThrow().getStatus());
+
+            // Advance past 30s visibility timeout so pgmq redelivers
+            testClock.advance(Duration.ofSeconds(31));
+        }
+
+        // 5th attempt marks FAILED and deletes message from queue (no DLQ move, no archive)
+        assertTrue(queueService.drainOne());
+        assertEquals(0L, pgmqClient.queueDepth(QUEUE));
+
+        NdrEventLog failed = eventLogRepo.findById("AWB-FAIL_1").orElseThrow();
+        assertEquals("FAILED", failed.getStatus());
+
+        QueueSnapshot snap = queueService.getSnapshot();
+        assertEquals(0L, snap.counts().get("QUEUED"));
+        assertEquals(1L, snap.counts().get("FAILED"));
+        assertEquals(1, snap.failedItems().size());
+        assertEquals("FAILED", snap.failedItems().getFirst().status());
+        assertEquals("AWB-FAIL", snap.failedItems().getFirst().awb());
+    }
+
+    @Test
+    void pauseStopsDrainingAndSnapshotReportsCountersFromEventLogAndQueue() {
         NdrWebhookPayload payload = new NdrWebhookPayload(
                 "evt-pause-1", "AWB-PAUSE", "Wakefit", "Dev", "9876543212",
-                "en", "COD", new BigDecimal("999.00"), 1, "CUSTOMER_UNAVAILABLE",
+                "en", "COD", new BigDecimal("999.00"), 1, "CUSTOMER_NOT_REACHABLE",
                 "Paused test", "560034", "Bengaluru", "Karnataka"
         );
         webhookController.onNdrCreated(payload);
@@ -254,7 +310,9 @@ class NdrQueueIntegrationTest {
         assertTrue(snap.paused());
         assertEquals(2, snap.workerThreads());
         assertEquals(1L, snap.counts().get("QUEUED"));
-        assertEquals(1, snap.activeItems().size());
+        assertEquals(0L, snap.counts().get("PROCESSING"));
+        assertEquals(0L, snap.counts().get("COMPLETED"));
+        assertEquals(0L, snap.counts().get("FAILED"));
 
         // Resume and drain
         opsQueueController.togglePause(Map.of("paused", false));
@@ -263,15 +321,14 @@ class NdrQueueIntegrationTest {
 
         QueueSnapshot afterDrain = queueService.getSnapshot();
         assertEquals(0L, afterDrain.counts().get("QUEUED"));
+        assertEquals(1L, afterDrain.counts().get("COMPLETED"));
         assertEquals(1L, afterDrain.counts().get("SENT"));
-        assertEquals(1, afterDrain.recentSentIds().size());
-
-        IdempotencyRecord completed = idempotencyRepo.findByIdempotencyKey("evt-pause-1").orElseThrow();
-        assertEquals("COMPLETED", completed.getState());
+        assertEquals(0L, afterDrain.counts().get("FAILED"));
+        assertEquals("COMPLETED", eventLogRepo.findById("AWB-PAUSE_1").orElseThrow().getStatus());
     }
 
     @Test
-    void manualSyncEnqueuesFromTmsClientAndDeduplicates() {
+    void manualSyncEnqueuesRawFromTmsClient() {
         when(tmsClient.listNdr("open", 1, 50)).thenReturn("""
                 {
                   "items": [
@@ -280,7 +337,7 @@ class NdrQueueIntegrationTest {
                       "awb": "AWB-SYNC-1",
                       "brand_code": "SNITCH",
                       "attempt_no": 1,
-                      "reason_code": "CUSTOMER_UNAVAILABLE"
+                      "reason_code": "CUSTOMER_NOT_REACHABLE"
                     }
                   ],
                   "next_page": 2
@@ -309,60 +366,21 @@ class NdrQueueIntegrationTest {
         assertEquals(0, res1.duplicates());
         assertEquals(2L, pgmqClient.queueDepth(QUEUE));
 
+        // Second sync pushes raw again (dedup happens at consumer side via ndr_event_log)
         ResponseEntity<?> secondSync = opsQueueController.manualSync();
         assertEquals(200, secondSync.getStatusCode().value());
         SyncResult res2 = (SyncResult) secondSync.getBody();
         assertEquals(2, res2.fetched());
-        assertEquals(0, res2.enqueued());
-        assertEquals(2, res2.duplicates());
-        assertEquals(2L, pgmqClient.queueDepth(QUEUE));
-    }
-
-    @Test
-    void retriesUpToMaxRetriesThenMovesToDlqAndMarksFailed() {
-        when(ingestionService.ingestNdrCreated(any()))
-                .thenThrow(new RuntimeException("Downstream boom"));
-
-        queueService.enqueue(new NdrWebhookPayload(
-                "evt-fail-1", "AWB-FAIL", "Wakefit", "Sam", "9876543213",
-                "en", "COD", new BigDecimal("700.00"), 1, "CUSTOMER_UNAVAILABLE",
-                "Retry test", "560034", "Bengaluru", "Karnataka"
-        ), "WEBHOOK", null);
-
-        for (int attempt = 1; attempt <= 4; attempt++) {
-            assertTrue(queueService.drainOne());
-            assertEquals(1L, pgmqClient.queueDepth(QUEUE));
-            assertEquals(0L, pgmqClient.queueDepth(DLQ));
-            PgmqMessage inFlight = pgmqClient.peekQueue(QUEUE, 1).getFirst();
-            assertEquals(attempt, inFlight.readCt());
-
-            // Advance past 10s visibility timeout so pgmq redelivers
-            testClock.advance(Duration.ofSeconds(11));
-        }
-
-        // 5th attempt moves message to DLQ and archives from source queue
-        assertTrue(queueService.drainOne());
-        assertEquals(0L, pgmqClient.queueDepth(QUEUE));
-        assertEquals(1L, pgmqClient.archiveDepth(QUEUE));
-        assertEquals(1L, pgmqClient.queueDepth(DLQ));
-
-        IdempotencyRecord failed = idempotencyRepo.findByIdempotencyKey("evt-fail-1").orElseThrow();
-        assertEquals("FAILED", failed.getState());
-        assertNotNull(failed.getResponseBody());
-        assertTrue(failed.getResponseBody().contains("Downstream boom"));
-
-        QueueSnapshot snap = queueService.getSnapshot();
-        assertEquals(1L, snap.counts().get("FAILED"));
-        assertEquals(1, snap.failedItems().size());
-        assertEquals("FAILED", snap.failedItems().getFirst().status());
-        assertTrue(snap.failedItems().getFirst().lastError().contains("Downstream boom"));
+        assertEquals(2, res2.enqueued());
+        assertEquals(0, res2.duplicates());
+        assertEquals(4L, pgmqClient.queueDepth(QUEUE));
     }
 
     @Test
     void concurrentWorkersProcessEachRowExactlyOnce() throws Exception {
         queueService.enqueue(new NdrWebhookPayload(
                 "evt-conc-1", "AWB-CONC-1", "Wakefit", "A", "9876543214",
-                "en", "COD", new BigDecimal("500.00"), 1, "CUSTOMER_UNAVAILABLE",
+                "en", "COD", new BigDecimal("500.00"), 1, "CUSTOMER_NOT_REACHABLE",
                 "Conc", "560034", "Bengaluru", "Karnataka"
         ), "WEBHOOK", null);
 
@@ -387,9 +405,7 @@ class NdrQueueIntegrationTest {
         assertEquals(1, processedCount.get());
         verify(ingestionService, times(1)).ingestNdrCreated(any());
         assertEquals(0L, pgmqClient.queueDepth(QUEUE));
-        assertEquals(1L, pgmqClient.archiveDepth(QUEUE));
-        IdempotencyRecord completed = idempotencyRepo.findByIdempotencyKey("evt-conc-1").orElseThrow();
-        assertEquals("COMPLETED", completed.getState());
+        assertEquals("COMPLETED", eventLogRepo.findById("AWB-CONC-1_1").orElseThrow().getStatus());
     }
 
     @Test
@@ -419,13 +435,13 @@ class NdrQueueIntegrationTest {
             if (i > 1) p1.append(',');
             p1.append("{\"ndr_id\":\"cap-").append(i)
                     .append("\",\"awb\":\"AWB-CAP-").append(i)
-                    .append("\",\"attempt_no\":1,\"reason_code\":\"CUSTOMER_UNAVAILABLE\"}");
+                    .append("\",\"attempt_no\":1,\"reason_code\":\"CUSTOMER_NOT_REACHABLE\"}");
         }
         p1.append("],\"next_page\":2}");
 
         when(tmsClient.listNdr("open", 1, 50)).thenReturn(p1.toString());
         when(tmsClient.listNdr("open", 2, 50)).thenReturn("""
-                {"items":[{"ndr_id":"cap-51","awb":"AWB-CAP-51","attempt_no":1,"reason_code":"CUSTOMER_UNAVAILABLE"}],"next_page":null}
+                {"items":[{"ndr_id":"cap-51","awb":"AWB-CAP-51","attempt_no":1,"reason_code":"CUSTOMER_NOT_REACHABLE"}],"next_page":null}
                 """);
 
         ResponseEntity<?> resp = opsQueueController.manualSync();
