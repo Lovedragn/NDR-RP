@@ -48,12 +48,11 @@ function statusPillClass(status) {
 export default function LiveAgentView({
   token,
   queueSnapshot,
-  initialSnapshot,
   onSnapshotUpdate,
   onNotify,
   onOpenSettings,
 }) {
-  const snapshot = queueSnapshot ?? initialSnapshot ?? null;
+  const snapshot = queueSnapshot ?? null;
   const [exitingItems, setExitingItems] = useState([]);
   const [syncBusy, setSyncBusy] = useState(false);
   const [cooldownSec, setCooldownSec] = useState(0);

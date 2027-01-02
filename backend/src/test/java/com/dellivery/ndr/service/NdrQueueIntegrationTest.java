@@ -523,7 +523,6 @@ class NdrQueueIntegrationTest {
             testClock.advance(Duration.ofSeconds(31));
         }
 
-        // Enqueue one more message after FAILED retries exhausted (readCt=1 < maxRetries, retries normally -> still not dup)
         assertEquals(0L, queueService.getSnapshot().totalDuplicates());
         assertEquals(0L, syncBatchRepo.count());
     }

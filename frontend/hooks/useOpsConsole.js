@@ -72,7 +72,7 @@ export function useOpsConsole({ token, client = api, onUnauthorized, onNotify } 
       .catch(() => {});
   }, [token, client]);
 
-  const { status: streamStatus } = useOpsStream({
+  useOpsStream({
     token,
     client,
     enabled: Boolean(token),
@@ -161,7 +161,6 @@ export function useOpsConsole({ token, client = api, onUnauthorized, onNotify } 
     filterOptions,
     queueSnapshot,
     setQueueSnapshot,
-    streamStatus,
     pauseBusy,
     filters,
     setFilters,
