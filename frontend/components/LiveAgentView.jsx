@@ -15,7 +15,6 @@ import {
   ChartTooltipContent,
 } from "@/components/ui/chart";
 import { api } from "../lib/api";
-import { LIVE_QUEUE_POLL_INTERVAL_MS } from "../lib/config";
 import { DEMO_TELEMETRY_SERIES } from "../lib/data";
 import { Button, StatusPill } from "./ui";
 
@@ -32,7 +31,6 @@ const TELEMETRY_CHART_CONFIG = {
 
 const EXIT_ANIMATION_MS = 900;
 const SYNC_COOLDOWN_SECONDS = 10;
-const POLL_INTERVAL_MS = LIVE_QUEUE_POLL_INTERVAL_MS;
 
 function statusPillClass(status) {
   switch (status) {
@@ -49,12 +47,13 @@ function statusPillClass(status) {
 
 export default function LiveAgentView({
   token,
+  queueSnapshot,
   initialSnapshot,
   onSnapshotUpdate,
   onNotify,
   onOpenSettings,
 }) {
-  const [snapshot, setSnapshot] = useState(initialSnapshot || null);
+  const snapshot = queueSnapshot ?? initialSnapshot ?? null;
   const [exitingItems, setExitingItems] = useState([]);
   const [syncBusy, setSyncBusy] = useState(false);
   const [cooldownSec, setCooldownSec] = useState(0);
@@ -62,7 +61,6 @@ export default function LiveAgentView({
   const prevActiveRef = useRef(new Map());
   const exitTimersRef = useRef([]);
   const mountedRef = useRef(true);
-  const snapshotSeqRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -72,11 +70,11 @@ export default function LiveAgentView({
     };
   }, []);
 
-  function applySnapshot(data) {
-    if (!data || !mountedRef.current) return;
-    const nextActive = data.activeItems || [];
+  useEffect(() => {
+    if (!snapshot || !mountedRef.current) return;
+    const nextActive = snapshot.activeItems || [];
     const nextActiveIds = new Set(nextActive.map((item) => item.id));
-    const sentIds = new Set(data.recentSentIds || []);
+    const sentIds = new Set(snapshot.recentSentIds || []);
 
     const newlySent = [];
     prevActiveRef.current.forEach((prevItem, id) => {
@@ -106,16 +104,7 @@ export default function LiveAgentView({
     const nextMap = new Map();
     nextActive.forEach((item) => nextMap.set(item.id, item));
     prevActiveRef.current = nextMap;
-
-    setSnapshot(data);
-    if (onSnapshotUpdate) onSnapshotUpdate(data);
-  }
-
-  useEffect(() => {
-    if (initialSnapshot && !snapshot) {
-      setSnapshot(initialSnapshot);
-    }
-  }, [initialSnapshot, snapshot]);
+  }, [snapshot]);
 
   useEffect(() => {
     if (cooldownSec <= 0) return;
@@ -125,31 +114,6 @@ export default function LiveAgentView({
     return () => clearTimeout(timer);
   }, [cooldownSec]);
 
-  useEffect(() => {
-    if (!token) return;
-    let cancelled = false;
-
-    async function poll() {
-      const seqAtStart = snapshotSeqRef.current;
-      try {
-        const data = await api.getQueue();
-        if (cancelled || seqAtStart !== snapshotSeqRef.current) return;
-        applySnapshot(data);
-      } catch (err) {
-        if (!cancelled && err.status !== 401 && onNotify) {
-          onNotify(err.message || "Failed to refresh queue snapshot");
-        }
-      }
-    }
-
-    poll();
-    const interval = setInterval(poll, POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [token]);
-
   async function handleManualSync() {
     if (!token || syncBusy || cooldownSec > 0) return;
     setSyncBusy(true);
@@ -157,7 +121,7 @@ export default function LiveAgentView({
     try {
       await api.syncQueue();
       const snap = await api.getQueue();
-      applySnapshot(snap);
+      if (snap && onSnapshotUpdate) onSnapshotUpdate(snap);
     } catch (err) {
       if (onNotify) onNotify(err.message || "TMS sync failed");
     } finally {

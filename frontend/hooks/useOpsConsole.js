@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { OPS_POLL_INTERVAL_MS } from "../lib/config";
+import { useOpsStream } from "./useOpsStream";
 
 const INITIAL_FILTER_OPTIONS = {
   brands: [],
@@ -22,7 +22,7 @@ const INITIAL_FILTERS = {
   sortDir: "desc"
 };
 
-export function useOpsConsole({ token, activeTab, client = api, onNotify } = {}) {
+export function useOpsConsole({ token, client = api, onUnauthorized, onNotify } = {}) {
   const [analytics, setAnalytics] = useState(null);
   const [shipments, setShipments] = useState([]);
   const [filterOptions, setFilterOptions] = useState(INITIAL_FILTER_OPTIONS);
@@ -58,41 +58,34 @@ export function useOpsConsole({ token, activeTab, client = api, onNotify } = {})
     [token, client, filters, selectedAwb, onNotify]
   );
 
+  const handleQueueSnapshot = useCallback((nextSnapshot) => {
+    if (nextSnapshot) setQueueSnapshot(nextSnapshot);
+  }, []);
+
+  const handleAnalyticsDirty = useCallback(() => {
+    if (!token) return;
+    client
+      .getAnalytics()
+      .then((a) => {
+        if (a) setAnalytics(a);
+      })
+      .catch(() => {});
+  }, [token, client]);
+
+  const { status: streamStatus } = useOpsStream({
+    token,
+    client,
+    enabled: Boolean(token),
+    onQueueSnapshot: handleQueueSnapshot,
+    onAnalyticsDirty: handleAnalyticsDirty,
+    onUnauthorized
+  });
+
   useEffect(() => {
     if (!token) return;
     refreshOps();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
-
-  // Lightweight 5s queue refresh on Overview tab
-  useEffect(() => {
-    if (!token || activeTab !== "dashboard") return;
-    const interval = setInterval(() => {
-      client
-        .getQueue()
-        .then((q) => {
-          if (q) setQueueSnapshot(q);
-        })
-        .catch(() => {});
-    }, OPS_POLL_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [token, activeTab, client]);
-
-  // Keep Analytics live when tab is opened and every 5s while viewing it
-  useEffect(() => {
-    if (!token || activeTab !== "analytics") return;
-    const fetchAnalytics = () => {
-      client
-        .getAnalytics()
-        .then((a) => {
-          if (a) setAnalytics(a);
-        })
-        .catch(() => {});
-    };
-    fetchAnalytics();
-    const interval = setInterval(fetchAnalytics, OPS_POLL_INTERVAL_MS);
-    return () => clearInterval(interval);
-  }, [token, activeTab, client]);
 
   async function handleTogglePause() {
     if (!token || pauseBusy) return;
@@ -168,6 +161,7 @@ export function useOpsConsole({ token, activeTab, client = api, onNotify } = {})
     filterOptions,
     queueSnapshot,
     setQueueSnapshot,
+    streamStatus,
     pauseBusy,
     filters,
     setFilters,

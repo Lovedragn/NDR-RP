@@ -33,6 +33,15 @@ export default function DashboardView({
     (queueSnapshot?.counts?.PROCESSING ?? 0);
   const topQueuedItems = activeQueueItems.slice(0, 5);
   const intakePaused = Boolean(queueSnapshot?.paused);
+  const totalDuplicates = Number(queueSnapshot?.totalDuplicates ?? 0);
+  const lastBatch = queueSnapshot?.lastBatch || null;
+  const lastBatchTime = lastBatch?.syncedAt
+    ? new Date(lastBatch.syncedAt).toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit"
+      })
+    : "";
 
   return (
     <div className="space-y-6">
@@ -157,6 +166,9 @@ export default function DashboardView({
             <StatusPill className="border-zinc-200 bg-zinc-50 text-zinc-700 tabular-nums">
               {queueCount} active
             </StatusPill>
+            <StatusPill className="border-zinc-200 bg-zinc-50 text-zinc-600 tabular-nums">
+              {totalDuplicates} {totalDuplicates === 1 ? "duplicate" : "duplicates"}
+            </StatusPill>
             {intakePaused && (
               <StatusPill className="border-amber-200 bg-amber-50 text-amber-800">
                 PAUSED
@@ -170,6 +182,18 @@ export default function DashboardView({
           >
             Open Live Agent
           </button>
+        </div>
+
+        <div className="border-b border-zinc-100 bg-zinc-50/50 px-5 py-2 text-xs text-zinc-500 tabular-nums">
+          {lastBatch ? (
+            <>
+              Last sync ({lastBatch.source}): {lastBatch.fetched} fetched ·{" "}
+              {lastBatch.enqueued} enqueued · {lastBatch.duplicates} duplicates
+              {lastBatchTime ? ` · ${lastBatchTime}` : ""}
+            </>
+          ) : (
+            <>No sync batches recorded yet · {totalDuplicates} duplicates skipped</>
+          )}
         </div>
 
         {topQueuedItems.length > 0 ? (

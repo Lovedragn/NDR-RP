@@ -32,7 +32,7 @@ export default function HomePage() {
   const session = useOpsSession({ onNotify: notify });
   const ops = useOpsConsole({
     token: session.token,
-    activeTab,
+    onUnauthorized: session.logout,
     onNotify: notify
   });
   const sim = useChatSimulator({
@@ -128,7 +128,7 @@ export default function HomePage() {
       {activeTab === "live" && (
         <LiveAgentView
           token={session.token}
-          initialSnapshot={ops.queueSnapshot}
+          queueSnapshot={ops.queueSnapshot}
           onSnapshotUpdate={ops.setQueueSnapshot}
           onNotify={notify}
           onOpenSettings={() => handleSelectTab("settings")}
