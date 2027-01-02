@@ -42,7 +42,9 @@ public class CoreConfig {
 
             @Override
             public void addInterceptors(InterceptorRegistry registry) {
-                registry.addInterceptor(opsAuthInterceptor).addPathPatterns("/v1/ops/**");
+                registry.addInterceptor(opsAuthInterceptor)
+                        .addPathPatterns("/v1/ops/**")
+                        .excludePathPatterns("/v1/ops/stream");
             }
         };
     }

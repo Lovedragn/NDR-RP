@@ -9,10 +9,12 @@ import com.dellivery.ndr.queue.PgmqMessage;
 import com.dellivery.ndr.repository.NdrEventLogRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
+import com.dellivery.ndr.sse.QueueChangedEvent;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -51,6 +53,7 @@ public class NdrQueueService {
     private final ObjectMapper objectMapper;
     private final AppProperties props;
     private final Clock clock;
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * Consumer-side deduplication key: {awb_number}_{attempt_number} (ADR-0008).
@@ -77,6 +80,7 @@ public class NdrQueueService {
         long msgId = pgmqClient.send(queueName(), serializeJson(envelope));
         log.info("[QUEUE] Enqueued raw NDR to pgmq msgId={} awb={} source={} eventKey={} reason={} attempt={}",
                 msgId, awb, source, eventKey, reasonCode, attemptNo);
+        notifyQueueChanged("enqueue");
         return new EnqueueResult(true, "queued", eventKey, awb, source);
     }
 
@@ -108,6 +112,7 @@ public class NdrQueueService {
         pgmqClient.sendBatch(queueName(), messagesJson);
         int enqueued = messagesJson.size();
         log.info("[QUEUE] Batch enqueued {} raw message(s) to pgmq (source={})", enqueued, source);
+        notifyQueueChanged("enqueue_batch");
         return new BatchEnqueueResult(limit, enqueued, 0);
     }
 
@@ -127,6 +132,7 @@ public class NdrQueueService {
         control.setUpdatedAt(clock.instant());
         controlRepo.saveAndFlush(control);
         log.info("NDR Intake Pause updated: auto_dispatch_paused={}", next);
+        notifyQueueChanged("pause_toggle");
         return next;
     }
 
@@ -152,6 +158,7 @@ public class NdrQueueService {
         if (claim == ClaimOutcome.SKIP_AND_DELETE) {
             pgmqClient.delete(queueName(), msg.msgId());
             log.info("[QUEUE] Duplicate or exhausted event skipped & deleted msgId={} eventKey={}", msg.msgId(), eventKey);
+            notifyQueueChanged("skip_duplicate");
             return true;
         }
         if (claim == ClaimOutcome.IN_FLIGHT) {
@@ -159,6 +166,7 @@ public class NdrQueueService {
             return true;
         }
 
+        notifyQueueChanged("worker_claim");
         try {
             log.info("[QUEUE] Processing pgmq msgId={} awb={} source={} eventKey={} readCt={}/{}",
                     msg.msgId(), awb, envelope.source(), eventKey, msg.readCt(), maxRetries);
@@ -166,6 +174,7 @@ public class NdrQueueService {
             updateEventStatus(eventKey, EVENT_COMPLETED);
             pgmqClient.delete(queueName(), msg.msgId());
             log.info("[QUEUE] Completed & deleted pgmq msgId={} eventKey={}", msg.msgId(), eventKey);
+            notifyQueueChanged("worker_completed");
         } catch (Exception ex) {
             String error = truncate(ex.getMessage(), 1000);
             log.warn("Queue worker failed for pgmq msgId={} eventKey={} (attempt {}/{}): {}",
@@ -176,6 +185,7 @@ public class NdrQueueService {
                 log.warn("[QUEUE] Exhausted retries, marked FAILED & deleted pgmq msgId={} eventKey={}",
                         msg.msgId(), eventKey);
             }
+            notifyQueueChanged("worker_failed");
         }
         return true;
     }
@@ -338,6 +348,14 @@ public class NdrQueueService {
             return objectMapper.writeValueAsString(value);
         } catch (Exception ex) {
             throw new IllegalStateException("Failed to serialize NDR queue payload", ex);
+        }
+    }
+
+    private void notifyQueueChanged(String reason) {
+        try {
+            eventPublisher.publishEvent(new QueueChangedEvent(reason));
+        } catch (Exception ex) {
+            log.warn("[QUEUE] Non-blocking SSE notification failed for reason={}: {}", reason, ex.getMessage());
         }
     }
 
