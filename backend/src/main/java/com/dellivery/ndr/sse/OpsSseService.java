@@ -50,7 +50,7 @@ public class OpsSseService implements SmartLifecycle {
 
     private final Set<SseEmitter> clients = ConcurrentHashMap.newKeySet();
     private final ArrayBlockingQueue<BroadcastEvent> eventQueue;
-    private final AtomicReference<CachedSnapshot> cachedSnapshot = new AtomicReference<>();
+    private final AtomicReference<String> cachedSnapshotJson = new AtomicReference<>();
     private final Object cacheLock = new Object();
     private final AtomicBoolean dirty = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
@@ -151,10 +151,8 @@ public class OpsSseService implements SmartLifecycle {
         emitter.onError(ex -> evictClient(emitter, null));
 
         try {
-            CachedSnapshot snapshot = getOrLoadCachedSnapshot();
-            emitter.send(SseEmitter.event()
-                    .name(EVENT_QUEUE_SNAPSHOT)
-                    .data(snapshot.json(), MediaType.APPLICATION_JSON));
+            String snapshotJson = getOrLoadCachedSnapshotJson();
+            sendJsonEvent(emitter, EVENT_QUEUE_SNAPSHOT, snapshotJson);
             clients.add(emitter);
             log.debug("[SSE] Client subscribed (activeClients={})", clients.size());
         } catch (Exception ex) {
@@ -182,7 +180,7 @@ public class OpsSseService implements SmartLifecycle {
             if (activeScheduler == null || activeScheduler.isShutdown()) {
                 // Service not started (e.g. unit test without lifecycle): just invalidate cache
                 dirty.set(false);
-                cachedSnapshot.set(null);
+                cachedSnapshotJson.set(null);
                 return;
             }
             activeScheduler.schedule(this::flushQueueSnapshotSafely, debounceMs, TimeUnit.MILLISECONDS);
@@ -197,11 +195,11 @@ public class OpsSseService implements SmartLifecycle {
         try {
             if (clients.isEmpty()) {
                 // No active listeners: drop stale cache without executing a DB query while idle.
-                cachedSnapshot.set(null);
+                cachedSnapshotJson.set(null);
                 return;
             }
-            CachedSnapshot fresh = computeAndCacheSnapshot();
-            enqueueBroadcast(EVENT_QUEUE_SNAPSHOT, fresh.json());
+            String freshJson = computeAndCacheSnapshotJson();
+            enqueueBroadcast(EVENT_QUEUE_SNAPSHOT, freshJson);
         } catch (Exception ex) {
             log.warn("[SSE] Failed to refresh queue snapshot for broadcast: {}", ex.getMessage());
         }
@@ -231,26 +229,25 @@ public class OpsSseService implements SmartLifecycle {
         return accepted;
     }
 
-    CachedSnapshot getOrLoadCachedSnapshot() {
-        CachedSnapshot existing = cachedSnapshot.get();
+    String getOrLoadCachedSnapshotJson() {
+        String existing = cachedSnapshotJson.get();
         if (existing != null) {
             return existing;
         }
         synchronized (cacheLock) {
-            existing = cachedSnapshot.get();
+            existing = cachedSnapshotJson.get();
             if (existing != null) {
                 return existing;
             }
-            return computeAndCacheSnapshot();
+            return computeAndCacheSnapshotJson();
         }
     }
 
-    private CachedSnapshot computeAndCacheSnapshot() {
+    private String computeAndCacheSnapshotJson() {
         QueueSnapshot snapshot = snapshotSupplier.get();
         String json = serialize(snapshot);
-        CachedSnapshot cached = new CachedSnapshot(snapshot, json);
-        cachedSnapshot.set(cached);
-        return cached;
+        cachedSnapshotJson.set(json);
+        return json;
     }
 
     private String serialize(QueueSnapshot snapshot) {
@@ -278,14 +275,18 @@ public class OpsSseService implements SmartLifecycle {
     void dispatchToClients(BroadcastEvent event) {
         for (SseEmitter emitter : clients) {
             try {
-                emitter.send(SseEmitter.event()
-                        .name(event.name())
-                        .data(event.jsonPayload(), MediaType.APPLICATION_JSON));
+                sendJsonEvent(emitter, event.name(), event.jsonPayload());
             } catch (Exception ex) {
                 log.debug("[SSE] Evicting failed/slow client emitter: {}", ex.getMessage());
                 evictClient(emitter, ex);
             }
         }
+    }
+
+    private static void sendJsonEvent(SseEmitter emitter, String name, String jsonPayload) throws java.io.IOException {
+        emitter.send(SseEmitter.event()
+                .name(name)
+                .data(jsonPayload, MediaType.APPLICATION_JSON));
     }
 
     private void evictClient(SseEmitter emitter, Throwable cause) {
@@ -308,12 +309,6 @@ public class OpsSseService implements SmartLifecycle {
     int queuedEventCount() {
         return eventQueue.size();
     }
-
-    int queueCapacity() {
-        return queueCapacity;
-    }
-
-    record CachedSnapshot(QueueSnapshot snapshot, String json) {}
 
     record BroadcastEvent(String name, String jsonPayload) {}
 }

@@ -40,10 +40,9 @@ public class OpsStreamController {
     @Operation(summary = "Issue a short-lived single-use SSE stream ticket")
     public ResponseEntity<TicketResponse> issueSseTicket(HttpServletRequest request) {
         Object attr = request.getAttribute(OpsAuthInterceptor.USER_EMAIL_ATTR);
-        String principal = attr instanceof String s ? s : "ops-operator";
+        String principal = attr instanceof String s ? s : null;
         TicketResponse response = ticketService.issueTicket(principal);
-        log.debug("[SSE] Issued single-use ticket for principal={} expiresInSeconds={}",
-                principal, response.expiresInSeconds());
+        log.debug("[SSE] Issued single-use ticket for expiresInSeconds={}", response.expiresInSeconds());
         return ResponseEntity.ok()
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .body(response);

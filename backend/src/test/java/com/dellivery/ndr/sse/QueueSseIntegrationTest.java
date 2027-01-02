@@ -58,15 +58,20 @@ class QueueSseIntegrationTest {
     }
 
     static class RecordingQueueListener {
-        final List<String> reasons = new CopyOnWriteArrayList<>();
+        final List<QueueChangedEvent.Reason> reasons = new CopyOnWriteArrayList<>();
+        volatile boolean failNext;
 
         @EventListener(QueueChangedEvent.class)
         void onQueueChanged(QueueChangedEvent event) {
             reasons.add(event.reason());
+            if (failNext) {
+                throw new RuntimeException("simulated SSE listener failure");
+            }
         }
 
         void clear() {
             reasons.clear();
+            failNext = false;
         }
     }
 
@@ -186,16 +191,16 @@ class QueueSseIntegrationTest {
         assertTrue(queueService.isPaused());
         queueService.setPaused(false);
 
-        assertTrue(listener.reasons.contains("enqueue"));
-        assertTrue(listener.reasons.contains("enqueue_batch"));
-        assertTrue(listener.reasons.contains("pause_toggle"));
+        assertTrue(listener.reasons.contains(QueueChangedEvent.Reason.ENQUEUE));
+        assertTrue(listener.reasons.contains(QueueChangedEvent.Reason.ENQUEUE_BATCH));
+        assertTrue(listener.reasons.contains(QueueChangedEvent.Reason.PAUSE_TOGGLE));
 
         listener.clear();
 
-        // First drain fails -> claims + marks FAILED (not inflated)
+        // First drain fails before maxRetries -> claims + emits WORKER_RETRY (not inflated)
         assertTrue(queueService.drainOne());
-        assertTrue(listener.reasons.contains("worker_claim"));
-        assertTrue(listener.reasons.contains("worker_failed"));
+        assertTrue(listener.reasons.contains(QueueChangedEvent.Reason.WORKER_CLAIM));
+        assertTrue(listener.reasons.contains(QueueChangedEvent.Reason.WORKER_RETRY));
         QueueSnapshot afterFail = queueService.getSnapshot();
         assertEquals(1L, afterFail.counts().get("FAILED"));
         assertEquals(0L, afterFail.counts().get("COMPLETED"));
@@ -203,8 +208,8 @@ class QueueSseIntegrationTest {
         // Second message is same event_key: retries and succeeds -> flips FAILED -> COMPLETED (count = 1, not 2)
         listener.clear();
         assertTrue(queueService.drainOne());
-        assertTrue(listener.reasons.contains("worker_claim"));
-        assertTrue(listener.reasons.contains("worker_completed"));
+        assertTrue(listener.reasons.contains(QueueChangedEvent.Reason.WORKER_CLAIM));
+        assertTrue(listener.reasons.contains(QueueChangedEvent.Reason.WORKER_COMPLETED));
 
         QueueSnapshot afterRetrySuccess = queueService.getSnapshot();
         assertEquals(0L, afterRetrySuccess.counts().get("FAILED"));
@@ -216,12 +221,26 @@ class QueueSseIntegrationTest {
         assertEquals(2L, queueService.getSnapshot().counts().get("QUEUED"));
         listener.clear();
         assertTrue(queueService.drainOne());
-        assertTrue(listener.reasons.contains("skip_duplicate"));
+        assertTrue(listener.reasons.contains(QueueChangedEvent.Reason.SKIP_DUPLICATE));
 
         QueueSnapshot afterDuplicate = queueService.getSnapshot();
         // Original msgId=1 remains in pgmq awaiting visibility timeout; duplicate msgId=3 was deleted
         assertEquals(1L, afterDuplicate.counts().get("QUEUED"));
         assertEquals(0L, afterDuplicate.counts().get("FAILED"));
         assertEquals(1L, afterDuplicate.counts().get("COMPLETED"));
+    }
+
+    @Test
+    void throwingEventListenerDoesNotBlockOrBreakWorkerDrain() {
+        when(ingestionService.ingestNdrCreated(any()))
+                .thenReturn(new IngestionResult(false, "AWB-SSE-ERR", 1L, "WAITING_FOR_CUSTOMER", "ok"));
+
+        listener.failNext = true;
+        queueService.enqueue(payload("AWB-SSE-ERR", 1), "WEBHOOK", null);
+        assertTrue(queueService.drainOne());
+
+        QueueSnapshot snapshot = queueService.getSnapshot();
+        assertEquals(0L, snapshot.counts().get("QUEUED"));
+        assertEquals(1L, snapshot.counts().get("COMPLETED"));
     }
 }

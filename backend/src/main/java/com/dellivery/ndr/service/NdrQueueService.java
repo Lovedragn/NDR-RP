@@ -80,7 +80,7 @@ public class NdrQueueService {
         long msgId = pgmqClient.send(queueName(), serializeJson(envelope));
         log.info("[QUEUE] Enqueued raw NDR to pgmq msgId={} awb={} source={} eventKey={} reason={} attempt={}",
                 msgId, awb, source, eventKey, reasonCode, attemptNo);
-        notifyQueueChanged("enqueue");
+        notifyQueueChanged(QueueChangedEvent.Reason.ENQUEUE);
         return new EnqueueResult(true, "queued", eventKey, awb, source);
     }
 
@@ -112,7 +112,7 @@ public class NdrQueueService {
         pgmqClient.sendBatch(queueName(), messagesJson);
         int enqueued = messagesJson.size();
         log.info("[QUEUE] Batch enqueued {} raw message(s) to pgmq (source={})", enqueued, source);
-        notifyQueueChanged("enqueue_batch");
+        notifyQueueChanged(QueueChangedEvent.Reason.ENQUEUE_BATCH);
         return new BatchEnqueueResult(limit, enqueued, 0);
     }
 
@@ -132,7 +132,7 @@ public class NdrQueueService {
         control.setUpdatedAt(clock.instant());
         controlRepo.saveAndFlush(control);
         log.info("NDR Intake Pause updated: auto_dispatch_paused={}", next);
-        notifyQueueChanged("pause_toggle");
+        notifyQueueChanged(QueueChangedEvent.Reason.PAUSE_TOGGLE);
         return next;
     }
 
@@ -158,7 +158,7 @@ public class NdrQueueService {
         if (claim == ClaimOutcome.SKIP_AND_DELETE) {
             pgmqClient.delete(queueName(), msg.msgId());
             log.info("[QUEUE] Duplicate or exhausted event skipped & deleted msgId={} eventKey={}", msg.msgId(), eventKey);
-            notifyQueueChanged("skip_duplicate");
+            notifyQueueChanged(QueueChangedEvent.Reason.SKIP_DUPLICATE);
             return true;
         }
         if (claim == ClaimOutcome.IN_FLIGHT) {
@@ -166,7 +166,7 @@ public class NdrQueueService {
             return true;
         }
 
-        notifyQueueChanged("worker_claim");
+        notifyQueueChanged(QueueChangedEvent.Reason.WORKER_CLAIM);
         try {
             log.info("[QUEUE] Processing pgmq msgId={} awb={} source={} eventKey={} readCt={}/{}",
                     msg.msgId(), awb, envelope.source(), eventKey, msg.readCt(), maxRetries);
@@ -174,18 +174,19 @@ public class NdrQueueService {
             updateEventStatus(eventKey, EVENT_COMPLETED);
             pgmqClient.delete(queueName(), msg.msgId());
             log.info("[QUEUE] Completed & deleted pgmq msgId={} eventKey={}", msg.msgId(), eventKey);
-            notifyQueueChanged("worker_completed");
+            notifyQueueChanged(QueueChangedEvent.Reason.WORKER_COMPLETED);
         } catch (Exception ex) {
             String error = truncate(ex.getMessage(), 1000);
             log.warn("Queue worker failed for pgmq msgId={} eventKey={} (attempt {}/{}): {}",
                     msg.msgId(), eventKey, msg.readCt(), maxRetries, error);
             updateEventStatus(eventKey, EVENT_FAILED);
-            if (msg.readCt() >= maxRetries) {
+            boolean exhausted = msg.readCt() >= maxRetries;
+            if (exhausted) {
                 pgmqClient.delete(queueName(), msg.msgId());
                 log.warn("[QUEUE] Exhausted retries, marked FAILED & deleted pgmq msgId={} eventKey={}",
                         msg.msgId(), eventKey);
             }
-            notifyQueueChanged("worker_failed");
+            notifyQueueChanged(exhausted ? QueueChangedEvent.Reason.WORKER_FAILED : QueueChangedEvent.Reason.WORKER_RETRY);
         }
         return true;
     }
@@ -351,7 +352,7 @@ public class NdrQueueService {
         }
     }
 
-    private void notifyQueueChanged(String reason) {
+    private void notifyQueueChanged(QueueChangedEvent.Reason reason) {
         try {
             eventPublisher.publishEvent(new QueueChangedEvent(reason));
         } catch (Exception ex) {
