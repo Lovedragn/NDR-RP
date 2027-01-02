@@ -1,6 +1,7 @@
 package com.dellivery.ndr.config;
 
 import com.dellivery.ndr.auth.OpsAuthInterceptor;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.client.RestClient;
@@ -25,11 +26,14 @@ public class CoreConfig {
     }
 
     @Bean
-    public WebMvcConfigurer corsConfigurer(AppProperties props, OpsAuthInterceptor opsAuthInterceptor) {
+    public WebMvcConfigurer corsConfigurer(
+            @Value("${app.ndr.cors-allowed-origins}") String corsAllowedOrigins,
+            OpsAuthInterceptor opsAuthInterceptor
+    ) {
         return new WebMvcConfigurer() {
             @Override
             public void addCorsMappings(CorsRegistry registry) {
-                String[] origins = props.getNdr().getCorsAllowedOrigins().split(",");
+                String[] origins = corsAllowedOrigins.split(",");
                 for (int i = 0; i < origins.length; i++) {
                     origins[i] = origins[i].trim();
                 }

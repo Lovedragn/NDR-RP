@@ -1,8 +1,8 @@
 package com.dellivery.ndr.ai;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -25,13 +25,21 @@ public class GeminiConversationService {
                     + "Never claim that a reattempt, address update, prepaid switch, or RTO has been scheduled, updated, or completed unless the action has already been confirmed and executed. "
                     + "Always reply in the requested language (en, hi, or ta).";
 
-    private final AppProperties props;
+    private final String apiKey;
+    private final String generativeModel;
     private final RestClient restClient;
     private final AiCostLedgerService costLedger;
 
-    public GeminiConversationService(AppProperties props, RestClient.Builder builder, AiCostLedgerService costLedger) {
-        this.props = props;
-        this.restClient = builder.baseUrl(props.getAi().getBaseUrl()).build();
+    public GeminiConversationService(
+            @Value("${app.ai.api-key}") String apiKey,
+            @Value("${app.ai.base-url}") String baseUrl,
+            @Value("${app.ai.generative-model}") String generativeModel,
+            RestClient.Builder builder,
+            AiCostLedgerService costLedger
+    ) {
+        this.apiKey = apiKey;
+        this.generativeModel = generativeModel;
+        this.restClient = builder.baseUrl(baseUrl).build();
         this.costLedger = costLedger;
     }
 
@@ -48,7 +56,7 @@ public class GeminiConversationService {
             String recentHistory
     ) {
         long start = System.currentTimeMillis();
-        String apiKey = props.getAi().getApiKey();
+        String apiKey = this.apiKey;
         if (apiKey == null || apiKey.isBlank()) {
             log.info("[AI_GEN] Triggered deterministic reply fallback (no GEMINI_API_KEY) awb={} convId={} lang={}",
                     awb, conversationId, language);
@@ -59,7 +67,7 @@ public class GeminiConversationService {
         }
 
         try {
-            String model = props.getAi().getGenerativeModel();
+            String model = generativeModel;
             log.info("[AI_GEN] Calling live model={} awb={} convId={} lang={}", model, awb, conversationId, language);
             String historySection = (recentHistory == null || recentHistory.isBlank())
                     ? ""

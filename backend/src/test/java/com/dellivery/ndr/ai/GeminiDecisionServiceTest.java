@@ -2,7 +2,6 @@ package com.dellivery.ndr.ai;
 
 import com.dellivery.ndr.ai.DecisionModels.DecisionResult;
 import com.dellivery.ndr.ai.DecisionModels.Intent;
-import com.dellivery.ndr.config.AppProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -22,22 +21,17 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 class GeminiDecisionServiceTest {
 
-    private AppProperties props;
     private MockRestServiceServer mockServer;
     private AiCostLedgerService costLedger;
     private GeminiDecisionService service;
 
     @BeforeEach
     void setUp() {
-        props = new AppProperties();
-        props.getAi().setBaseUrl("https://gemini.test");
-        props.getAi().setApiKey("test-gemini-key");
-        props.getAi().setDecisionModel("gemini-decision-2");
-
         costLedger = mock(AiCostLedgerService.class);
         RestClient.Builder builder = RestClient.builder();
         mockServer = MockRestServiceServer.bindTo(builder).build();
-        service = new GeminiDecisionService(props, builder, costLedger);
+        service = new GeminiDecisionService(
+                "test-gemini-key", "https://gemini.test", "gemini-decision-2", builder, costLedger);
     }
 
     @Test

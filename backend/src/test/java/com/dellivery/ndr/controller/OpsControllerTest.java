@@ -1,6 +1,5 @@
 package com.dellivery.ndr.controller;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.service.NdrIngestionService;
 import com.dellivery.ndr.service.OpsAnalyticsService;
 import com.dellivery.ndr.service.OpsShipmentService;
@@ -38,8 +37,8 @@ class OpsControllerTest {
                 ingestionService,
                 mock(SlaReminderScheduler.class),
                 tmsClient,
-                new AppProperties(),
-                null
+                null,
+                ""
         );
         when(ingestionService.ingestNdrCreated(any()))
                 .thenReturn(new NdrIngestionService.IngestionResult(false, "AWB-DEMO-1", 1L, "WAITING_FOR_CUSTOMER", "ok"));
@@ -63,8 +62,6 @@ class OpsControllerTest {
     @SuppressWarnings("unchecked")
     void registerWebhookNormalizesBareHostAndFullUrlAndUsesDeterministicIdempotencyKey() {
         TmsClient tmsClient = mock(TmsClient.class);
-        AppProperties props = new AppProperties();
-        props.getTms().setWebhookPublicUrl("https://my-app.onrender.com/");
         Environment env = mock(Environment.class);
         when(env.getActiveProfiles()).thenReturn(new String[]{"prod"});
         when(tmsClient.registerWebhook(any(), any()))
@@ -76,8 +73,8 @@ class OpsControllerTest {
                 mock(NdrIngestionService.class),
                 mock(SlaReminderScheduler.class),
                 tmsClient,
-                props,
-                env
+                env,
+                "https://my-app.onrender.com/"
         );
 
         ResponseEntity<?> r1 = controller.registerWebhook(null);
@@ -110,8 +107,8 @@ class OpsControllerTest {
                 mock(NdrIngestionService.class),
                 mock(SlaReminderScheduler.class),
                 mock(TmsClient.class),
-                new AppProperties(),
-                env
+                env,
+                ""
         );
 
         ResponseEntity<?> httpInProd = controller.registerWebhook(
@@ -128,8 +125,8 @@ class OpsControllerTest {
                 mock(NdrIngestionService.class),
                 mock(SlaReminderScheduler.class),
                 mock(TmsClient.class),
-                new AppProperties(),
-                null
+                null,
+                ""
         );
 
         when(shipmentService.sendManualReply(1L, "hi")).thenReturn(new ManualReplyResult.NotFound());

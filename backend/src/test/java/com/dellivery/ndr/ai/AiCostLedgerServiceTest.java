@@ -1,6 +1,5 @@
 package com.dellivery.ndr.ai;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.AiUsageLog;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
@@ -18,11 +17,20 @@ import static org.mockito.Mockito.when;
 
 class AiCostLedgerServiceTest {
 
+    private AiCostLedgerService createLedger(AiUsageLogRepository repo, ApplicationEventPublisher publisher) {
+        return new AiCostLedgerService(
+                repo, null, publisher,
+                "gemini-decision-2", "gemini-3.5-flash-lite",
+                new BigDecimal("0.10"), new BigDecimal("0.30"),
+                new BigDecimal("0.03"), new BigDecimal("2.50"),
+                new BigDecimal("85.00")
+        );
+    }
+
     @Test
     void calculatesDecision2ExactUsdCost() {
-        AppProperties props = new AppProperties();
         // Default: $0.10 / 1M input tokens
-        AiCostLedgerService ledger = new AiCostLedgerService(props, Mockito.mock(AiUsageLogRepository.class));
+        AiCostLedgerService ledger = createLedger(Mockito.mock(AiUsageLogRepository.class), null);
 
         // (1200 + 300) * 0.10 / 1_000_000 = 0.00015000 USD
         BigDecimal cost = ledger.calculateDecisionCostUsd(1200, 300);
@@ -31,9 +39,8 @@ class AiCostLedgerServiceTest {
 
     @Test
     void calculatesFlashLiteExactUsdCostWithCachedAndThinkingTokens() {
-        AppProperties props = new AppProperties();
         // Defaults: in=0.30, cached=0.03, out+think=2.50 per 1M
-        AiCostLedgerService ledger = new AiCostLedgerService(props, Mockito.mock(AiUsageLogRepository.class));
+        AiCostLedgerService ledger = createLedger(Mockito.mock(AiUsageLogRepository.class), null);
 
         // prompt=2000, cached=500 -> nonCached=1500
         // 1500*0.30 + 500*0.03 + (300+100)*2.50 = 450 + 15 + 1000 = 1465 / 1_000_000 = 0.00146500
@@ -43,17 +50,14 @@ class AiCostLedgerServiceTest {
 
     @Test
     void convertsUsdToInrUsingConfiguredRate() {
-        AppProperties props = new AppProperties();
-        props.getPricing().setUsdToInr(new BigDecimal("85.00"));
-        AiCostLedgerService ledger = new AiCostLedgerService(props, Mockito.mock(AiUsageLogRepository.class));
+        AiCostLedgerService ledger = createLedger(Mockito.mock(AiUsageLogRepository.class), null);
 
         assertEquals(new BigDecimal("0.1245"), ledger.toInr(new BigDecimal("0.00146500")));
     }
 
     @Test
     void clampsCachedTokensToPromptTokens() {
-        AppProperties props = new AppProperties();
-        AiCostLedgerService ledger = new AiCostLedgerService(props, Mockito.mock(AiUsageLogRepository.class));
+        AiCostLedgerService ledger = createLedger(Mockito.mock(AiUsageLogRepository.class), null);
 
         // cached > prompt should not yield negative non-cached cost
         // 1000 * 0.03 / 1_000_000 = 0.00003000
@@ -63,11 +67,10 @@ class AiCostLedgerServiceTest {
 
     @Test
     void publishesAnalyticsDirtyEventWhenUsageRecorded() {
-        AppProperties props = new AppProperties();
         AiUsageLogRepository repo = Mockito.mock(AiUsageLogRepository.class);
         when(repo.save(any(AiUsageLog.class))).thenAnswer(inv -> inv.getArgument(0));
         ApplicationEventPublisher publisher = Mockito.mock(ApplicationEventPublisher.class);
-        AiCostLedgerService ledger = new AiCostLedgerService(props, repo, null, publisher);
+        AiCostLedgerService ledger = createLedger(repo, publisher);
 
         ledger.recordDecisionUsage(1L, "AWB-1", "CLASSIFY_TURN", 100, 20, false, 45);
         ledger.recordGenerativeUsage(1L, "AWB-1", "GENERATE_REPLY", 200, 50, 40, 0, false, 90);

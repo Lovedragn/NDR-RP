@@ -5,7 +5,6 @@ import com.dellivery.ndr.ai.DecisionModels.Intent;
 import com.dellivery.ndr.ai.GeminiConversationService;
 import com.dellivery.ndr.ai.GeminiDecisionService;
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.domain.ConversationStatus;
 import com.dellivery.ndr.entity.Conversation;
 import com.dellivery.ndr.entity.Message;
@@ -76,7 +75,6 @@ class InboundTurnOrchestratorTest {
     @Autowired private GeminiConversationService conversationService;
     @Autowired private RedisScratchpadService redis;
     @Autowired private ObjectMapper objectMapper;
-    @Autowired private AppProperties props;
 
     @MockitoBean private TmsClient tmsClient;
 
@@ -335,17 +333,34 @@ class InboundTurnOrchestratorTest {
         }
     }
 
+    private InboundTurnOrchestrator newOrchestrator(
+            GeminiDecisionService decision,
+            GeminiConversationService gen,
+            double decisionConfidenceThreshold,
+            double optOutUncertainThreshold,
+            double replyRequiredThreshold,
+            double generativeReplyThreshold,
+            long paymentUrlWaitTimeoutMs,
+            long paymentUrlPollIntervalMs,
+            DeliveryPolicyValidator validator
+    ) {
+        return new InboundTurnOrchestrator(
+                shipmentRepo, conversationRepo, ledger,
+                stopDetector, pii, validator, templates,
+                decision, gen, tmsClient, objectMapper,
+                5, "gemini-decision-2", "gemini-3.5-flash-lite",
+                decisionConfidenceThreshold, optOutUncertainThreshold,
+                replyRequiredThreshold, generativeReplyThreshold,
+                paymentUrlWaitTimeoutMs, paymentUrlPollIntervalMs,
+                null, null, null, null
+        );
+    }
+
     @Test
     void optOutConfidence080DisambiguatesAnd085OptsOutImmediately() {
-        AppProperties defaultProps = new AppProperties();
-        assertEquals(0.85, defaultProps.getAi().getDecisionConfidenceThreshold(), 1e-6);
-
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
-        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, ledger,
-                stopDetector, pii, policyValidator, templates,
-                mockedDecision, conversationService, tmsClient, objectMapper, defaultProps
-        );
+        InboundTurnOrchestrator customOrchestrator = newOrchestrator(
+                mockedDecision, conversationService, 0.85, 0.45, 0.50, 0.50, 10000L, 500L, policyValidator);
 
         String awb80 = uniqueAwb();
         ingest(awb80, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -371,16 +386,10 @@ class InboundTurnOrchestratorTest {
 
     @Test
     void passesIdenticalRedactedHistoryToDecisionAndGenerativeModelsAndGatesSystemTwo() {
-        AppProperties customProps = new AppProperties();
-        customProps.getAi().setGenerativeReplyThreshold(0.50);
-
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
-        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, ledger,
-                stopDetector, pii, policyValidator, templates,
-                mockedDecision, mockedGen, tmsClient, objectMapper, customProps
-        );
+        InboundTurnOrchestrator customOrchestrator = newOrchestrator(
+                mockedDecision, mockedGen, 0.85, 0.45, 0.50, 0.50, 10000L, 500L, policyValidator);
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -409,16 +418,10 @@ class InboundTurnOrchestratorTest {
 
     @Test
     void hardSafetyGateNeverCallsGenerativeModelEvenWhenProbabilityIsHigh() {
-        AppProperties customProps = new AppProperties();
-        customProps.getAi().setGenerativeReplyThreshold(0.50);
-
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
-        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, ledger,
-                stopDetector, pii, policyValidator, templates,
-                mockedDecision, mockedGen, tmsClient, objectMapper, customProps
-        );
+        InboundTurnOrchestrator customOrchestrator = newOrchestrator(
+                mockedDecision, mockedGen, 0.85, 0.45, 0.50, 0.50, 10000L, 500L, policyValidator);
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -433,16 +436,9 @@ class InboundTurnOrchestratorTest {
 
     @Test
     void confirmedPrepaidSwitchIncludesImmediateOrPolledPaymentUrlAndHandlesTimeout() {
-        AppProperties customProps = new AppProperties();
-        customProps.getTms().setPaymentUrlWaitTimeoutMs(120);
-        customProps.getTms().setPaymentUrlPollIntervalMs(25);
-
         GeminiDecisionService realDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
-        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, ledger,
-                stopDetector, pii, policyValidator, templates,
-                realDecision, conversationService, tmsClient, objectMapper, customProps
-        );
+        InboundTurnOrchestrator customOrchestrator = newOrchestrator(
+                realDecision, conversationService, 0.85, 0.45, 0.50, 0.50, 120L, 25L, policyValidator);
 
         // Case 1: Immediate payment URL returned in POST response
         String awbImmediate = uniqueAwb();
@@ -498,11 +494,8 @@ class InboundTurnOrchestratorTest {
     @Test
     void staysLockedToPreferredLanguageWithoutRegexDetectionAndSwitchesOnlyWhenModelRequests() {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
-        InboundTurnOrchestrator customOrchestrator = new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, ledger,
-                stopDetector, pii, policyValidator, templates,
-                mockedDecision, conversationService, tmsClient, objectMapper, props
-        );
+        InboundTurnOrchestrator customOrchestrator = newOrchestrator(
+                mockedDecision, conversationService, 0.80, 0.45, 0.50, 0.50, 10000L, 500L, policyValidator);
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -549,23 +542,17 @@ class InboundTurnOrchestratorTest {
 
     private InboundTurnOrchestrator customOrchestrator(
             GeminiDecisionService mockedDecision,
-            GeminiConversationService mockedGen,
-            AppProperties customProps
+            GeminiConversationService mockedGen
     ) {
-        return customOrchestrator(mockedDecision, mockedGen, customProps, policyValidator);
+        return newOrchestrator(mockedDecision, mockedGen, 0.85, 0.45, 0.50, 0.50, 10000L, 500L, policyValidator);
     }
 
     private InboundTurnOrchestrator customOrchestrator(
             GeminiDecisionService mockedDecision,
             GeminiConversationService mockedGen,
-            AppProperties customProps,
             DeliveryPolicyValidator validator
     ) {
-        return new InboundTurnOrchestrator(
-                shipmentRepo, conversationRepo, ledger,
-                stopDetector, pii, validator, templates,
-                mockedDecision, mockedGen, tmsClient, objectMapper, customProps
-        );
+        return newOrchestrator(mockedDecision, mockedGen, 0.85, 0.45, 0.50, 0.50, 10000L, 500L, validator);
     }
 
     private DeliveryPolicyValidator fixedSaturdayValidator() {
@@ -578,12 +565,9 @@ class InboundTurnOrchestratorTest {
 
     @Test
     void suppressesClosingAcknowledgmentOnResolvedConversationWithNoReplyTurn() {
-        AppProperties customProps = new AppProperties();
-        assertEquals(0.50, customProps.getAi().getReplyRequiredThreshold(), 1e-6);
-
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
-        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen, customProps);
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen);
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -616,12 +600,9 @@ class InboundTurnOrchestratorTest {
 
     @Test
     void hardSafetyGateOverridesLowReplyRequiredProbability() {
-        AppProperties customProps = new AppProperties();
-        customProps.getAi().setReplyRequiredThreshold(0.50);
-
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
-        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen, customProps);
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen);
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -636,13 +617,9 @@ class InboundTurnOrchestratorTest {
 
     @Test
     void incompleteReattemptIsNotSuppressedByLowReplyRequiredProbability() {
-        AppProperties customProps = new AppProperties();
-        customProps.getAi().setReplyRequiredThreshold(0.50);
-        customProps.getAi().setGenerativeReplyThreshold(0.50);
-
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
-        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen, customProps);
+        InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(mockedDecision, mockedGen);
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -663,7 +640,7 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(
-                mockedDecision, mockedGen, props, fixedSaturdayValidator());
+                mockedDecision, mockedGen, fixedSaturdayValidator());
 
         // +2 days: Monday 2026-12-28
         String awbMon = uniqueAwb();
@@ -710,7 +687,7 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(
-                mockedDecision, mockedGen, props, fixedSaturdayValidator());
+                mockedDecision, mockedGen, fixedSaturdayValidator());
 
         String awbSun = uniqueAwb();
         ingest(awbSun, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -750,7 +727,7 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(
-                mockedDecision, mockedGen, props, fixedSaturdayValidator());
+                mockedDecision, mockedGen, fixedSaturdayValidator());
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -841,7 +818,7 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(
-                mockedDecision, mockedGen, props, fixedSaturdayValidator());
+                mockedDecision, mockedGen, fixedSaturdayValidator());
 
         String awb = uniqueAwb();
         ingest(awb, "en", 1, "CUSTOMER_UNAVAILABLE");
@@ -866,7 +843,7 @@ class InboundTurnOrchestratorTest {
         GeminiDecisionService mockedDecision = org.mockito.Mockito.mock(GeminiDecisionService.class);
         GeminiConversationService mockedGen = org.mockito.Mockito.mock(GeminiConversationService.class);
         InboundTurnOrchestrator orchestratorUnderTest = customOrchestrator(
-                mockedDecision, mockedGen, props, fixedSaturdayValidator());
+                mockedDecision, mockedGen, fixedSaturdayValidator());
 
         // "tomorrow 10am" -> 2026-12-27 + morning slot (note: 2026-12-27 is Sunday in fixedSaturdayValidator, so test "today 10am" and "tuesday 2:30 pm")
         String awbMorning = uniqueAwb();

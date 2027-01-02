@@ -1,6 +1,5 @@
 package com.dellivery.ndr.service;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.domain.ConversationStatus;
 import com.dellivery.ndr.entity.BrandConfig;
 import com.dellivery.ndr.entity.Conversation;
@@ -10,8 +9,9 @@ import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.service.safety.TemplateCatalogService;
 import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -28,63 +28,26 @@ import java.util.List;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class SlaReminderScheduler {
 
     private final ConversationRepository conversationRepo;
     private final ShipmentRepository shipmentRepo;
     private final ConversationLedger ledger;
     private final TemplateCatalogService templates;
-    private final AppProperties props;
+    @Value("${app.ndr.sla.scheduler-enabled}")
+    private final boolean schedulerEnabled;
+    @Value("${app.ndr.sla.reminder-delay-minutes}")
+    private final int reminderDelayMinutes;
+    @Value("${app.ndr.sla.escalation-delay-minutes}")
+    private final int escalationDelayMinutes;
     private final BrandConfigRepository brandRepo;
     private final CodeLookupService codeLookup;
     private final ApplicationEventPublisher eventPublisher;
 
-    public SlaReminderScheduler(
-            ConversationRepository conversationRepo,
-            ShipmentRepository shipmentRepo,
-            ConversationLedger ledger,
-            TemplateCatalogService templates,
-            AppProperties props
-    ) {
-        this(conversationRepo, shipmentRepo, ledger, templates, props, null, null, null);
-    }
-
-    public SlaReminderScheduler(
-            ConversationRepository conversationRepo,
-            ShipmentRepository shipmentRepo,
-            ConversationLedger ledger,
-            TemplateCatalogService templates,
-            AppProperties props,
-            BrandConfigRepository brandRepo,
-            CodeLookupService codeLookup
-    ) {
-        this(conversationRepo, shipmentRepo, ledger, templates, props, brandRepo, codeLookup, null);
-    }
-
-    @Autowired
-    public SlaReminderScheduler(
-            ConversationRepository conversationRepo,
-            ShipmentRepository shipmentRepo,
-            ConversationLedger ledger,
-            TemplateCatalogService templates,
-            AppProperties props,
-            BrandConfigRepository brandRepo,
-            CodeLookupService codeLookup,
-            ApplicationEventPublisher eventPublisher
-    ) {
-        this.conversationRepo = conversationRepo;
-        this.shipmentRepo = shipmentRepo;
-        this.ledger = ledger;
-        this.templates = templates;
-        this.props = props;
-        this.brandRepo = brandRepo;
-        this.codeLookup = codeLookup;
-        this.eventPublisher = eventPublisher;
-    }
-
     @Scheduled(fixedDelayString = "${app.ndr.sla.scan-interval-ms:30000}")
     public void scheduledTick() {
-        if (!props.getNdr().getSla().isSchedulerEnabled()) {
+        if (!schedulerEnabled) {
             return;
         }
         int transitions = evaluateAll(Instant.now());
@@ -97,8 +60,8 @@ public class SlaReminderScheduler {
 
     @Transactional
     public int evaluateAll(Instant now) {
-        int reminderMin = props.getNdr().getSla().getReminderDelayMinutes();
-        int escalationMin = props.getNdr().getSla().getEscalationDelayMinutes();
+        int reminderMin = reminderDelayMinutes;
+        int escalationMin = escalationDelayMinutes;
         List<Conversation> active = conversationRepo.findByStatusIn(List.of(
                 ConversationStatus.WAITING_FOR_CUSTOMER,
                 ConversationStatus.COLLECTING_DETAILS,

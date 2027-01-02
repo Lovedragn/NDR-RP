@@ -1,6 +1,5 @@
 package com.dellivery.ndr.service;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.NdrSyncBatch;
 import com.dellivery.ndr.service.NdrPayloadParser.ParsedNdr;
 import com.dellivery.ndr.service.NdrPayloadParser.ParsedPage;
@@ -9,6 +8,7 @@ import com.dellivery.ndr.service.NdrQueueService.EnqueueCandidate;
 import com.dellivery.ndr.service.tms.TmsClient;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -26,23 +26,23 @@ public class TmsPollingService {
     private final TmsClient tmsClient;
     private final NdrQueueService queueService;
     private final NdrPayloadParser parser;
-    private final AppProperties props;
+    private final boolean pollingEnabled;
 
     public TmsPollingService(
             TmsClient tmsClient,
             NdrQueueService queueService,
             ObjectMapper objectMapper,
-            AppProperties props
+            @Value("${app.tms.polling.enabled}") boolean pollingEnabled
     ) {
         this.tmsClient = tmsClient;
         this.queueService = queueService;
         this.parser = new NdrPayloadParser(objectMapper);
-        this.props = props;
+        this.pollingEnabled = pollingEnabled;
     }
 
     @Scheduled(fixedDelayString = "${app.tms.polling.interval-ms:60000}")
     public void scheduledPoll() {
-        if (!props.getTms().getPolling().isEnabled()) {
+        if (!pollingEnabled) {
             return;
         }
         if (queueService.isPaused()) {

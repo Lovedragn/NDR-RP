@@ -1,10 +1,10 @@
 package com.dellivery.ndr.controller;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.config.AppProperties;
 import org.junit.jupiter.api.Test;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -22,8 +22,6 @@ class HealthControllerTest {
     @Test
     void reportsUpWhenDatabaseAndRedisAreHealthy() throws Exception {
         RedisScratchpadService redis = mock(RedisScratchpadService.class);
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(true);
         DataSource dataSource = mock(DataSource.class);
         Connection conn = mock(Connection.class);
         PreparedStatement ps = mock(PreparedStatement.class);
@@ -35,7 +33,8 @@ class HealthControllerTest {
         when(ps.executeQuery()).thenReturn(rs);
         when(rs.next()).thenReturn(true);
 
-        HealthController controller = new HealthController(redis, props, dataSource);
+        HealthController controller = new HealthController(
+                redis, dataSource, true, false, 5, "gemini-decision-2", "gemini-3.5-flash-lite", "", new BigDecimal("85.00"));
         Map<String, Object> body = controller.health();
 
         assertEquals("UP", body.get("status"));
@@ -48,14 +47,13 @@ class HealthControllerTest {
     @Test
     void reportsDownWhenDatabaseCheckFails() throws Exception {
         RedisScratchpadService redis = mock(RedisScratchpadService.class);
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(false);
         DataSource dataSource = mock(DataSource.class);
 
         when(redis.ping()).thenReturn(false);
         when(dataSource.getConnection()).thenThrow(new SQLException("Connection refused"));
 
-        HealthController controller = new HealthController(redis, props, dataSource);
+        HealthController controller = new HealthController(
+                redis, dataSource, false, false, 5, "gemini-decision-2", "gemini-3.5-flash-lite", "", new BigDecimal("85.00"));
         Map<String, Object> body = controller.health();
 
         assertEquals("DOWN", body.get("status"));
@@ -67,8 +65,6 @@ class HealthControllerTest {
     @Test
     void staysUpWhenDatabaseIsUpAndRedisIsDisabledOrDown() throws Exception {
         RedisScratchpadService redis = mock(RedisScratchpadService.class);
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(true);
         DataSource dataSource = mock(DataSource.class);
         Connection conn = mock(Connection.class);
         PreparedStatement ps = mock(PreparedStatement.class);
@@ -80,7 +76,8 @@ class HealthControllerTest {
         when(ps.executeQuery()).thenReturn(rs);
         when(rs.next()).thenReturn(true);
 
-        HealthController controller = new HealthController(redis, props, dataSource);
+        HealthController controller = new HealthController(
+                redis, dataSource, true, false, 5, "gemini-decision-2", "gemini-3.5-flash-lite", "", new BigDecimal("85.00"));
         Map<String, Object> body = controller.health();
 
         assertEquals("UP", body.get("status"));

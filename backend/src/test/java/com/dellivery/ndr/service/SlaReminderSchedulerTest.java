@@ -1,6 +1,5 @@
 package com.dellivery.ndr.service;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.domain.ConversationStatus;
 import com.dellivery.ndr.entity.Conversation;
 import com.dellivery.ndr.entity.Shipment;
@@ -49,23 +48,6 @@ class SlaReminderSchedulerTest {
         ));
     }
 
-    private AppProperties loadDevProfileSlaProps() throws IOException {
-        Properties raw = new Properties();
-        try (InputStream in = new ClassPathResource("application.properties").getInputStream()) {
-            raw.load(in);
-        }
-        AppProperties devProps = new AppProperties();
-        String reminder = raw.getProperty("app.ndr.sla.reminder-delay-minutes");
-        String escalation = raw.getProperty("app.ndr.sla.escalation-delay-minutes");
-        if (reminder != null) {
-            devProps.getNdr().getSla().setReminderDelayMinutes(Integer.parseInt(reminder.trim()));
-        }
-        if (escalation != null) {
-            devProps.getNdr().getSla().setEscalationDelayMinutes(Integer.parseInt(escalation.trim()));
-        }
-        return devProps;
-    }
-
     @Test
     void devProfileDoesNotMassEscalateActiveShipmentsAfterTenMinutesIdle() throws IOException {
         String awb1 = uniqueAwb();
@@ -73,9 +55,15 @@ class SlaReminderSchedulerTest {
         ingestActiveNdr(awb1);
         ingestActiveNdr(awb2);
 
-        AppProperties devProps = loadDevProfileSlaProps();
+        Properties raw = new Properties();
+        try (InputStream in = new ClassPathResource("application.properties").getInputStream()) {
+            raw.load(in);
+        }
+        int reminderMin = Integer.parseInt(raw.getProperty("app.ndr.sla.reminder-delay-minutes").trim());
+        int escalationMin = Integer.parseInt(raw.getProperty("app.ndr.sla.escalation-delay-minutes").trim());
         SlaReminderScheduler scheduler = new SlaReminderScheduler(
-                conversationRepo, shipmentRepo, ledger, templates, devProps);
+                conversationRepo, shipmentRepo, ledger, templates,
+                true, reminderMin, escalationMin, null, null, null);
 
         Instant tenMinutesLater = Instant.now().plus(Duration.ofMinutes(10));
         // Two passes mirror the 30s tick: first pass could send reminder, second could escalate

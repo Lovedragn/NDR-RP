@@ -2,9 +2,9 @@ package com.dellivery.ndr.ai;
 
 import com.dellivery.ndr.ai.DecisionModels.DecisionResult;
 import com.dellivery.ndr.ai.DecisionModels.Intent;
-import com.dellivery.ndr.config.AppProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -33,13 +33,21 @@ public class GeminiDecisionService {
             "👍", "🙏", "👌"
     );
 
-    private final AppProperties props;
+    private final String apiKey;
+    private final String decisionModel;
     private final RestClient restClient;
     private final AiCostLedgerService costLedger;
 
-    public GeminiDecisionService(AppProperties props, RestClient.Builder builder, AiCostLedgerService costLedger) {
-        this.props = props;
-        this.restClient = builder.baseUrl(props.getAi().getBaseUrl()).build();
+    public GeminiDecisionService(
+            @Value("${app.ai.api-key}") String apiKey,
+            @Value("${app.ai.base-url}") String baseUrl,
+            @Value("${app.ai.decision-model}") String decisionModel,
+            RestClient.Builder builder,
+            AiCostLedgerService costLedger
+    ) {
+        this.apiKey = apiKey;
+        this.decisionModel = decisionModel;
+        this.restClient = builder.baseUrl(baseUrl).build();
         this.costLedger = costLedger;
     }
 
@@ -56,7 +64,7 @@ public class GeminiDecisionService {
             String recentHistory
     ) {
         long start = System.currentTimeMillis();
-        String apiKey = props.getAi().getApiKey();
+        String apiKey = this.apiKey;
         if (apiKey == null || apiKey.isBlank()) {
             log.info("[AI_DECISION] Triggered deterministic fallback (no GEMINI_API_KEY) awb={} convId={} status={}",
                     awb, conversationId, currentStatus);
@@ -67,7 +75,7 @@ public class GeminiDecisionService {
         }
 
         try {
-            String model = props.getAi().getDecisionModel();
+            String model = decisionModel;
             log.info("[AI_DECISION] Calling live model={} awb={} convId={} status={}", model, awb, conversationId, currentStatus);
             Map<String, String> intentCriteria = new LinkedHashMap<>();
             intentCriteria.put("OPT_OUT_REQUEST", "Customer wants to stop receiving messages/notifications (opt out).");

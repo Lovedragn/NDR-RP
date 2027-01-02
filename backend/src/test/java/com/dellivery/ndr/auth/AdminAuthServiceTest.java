@@ -1,6 +1,5 @@
 package com.dellivery.ndr.auth;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.OpsUser;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import org.junit.jupiter.api.Test;
@@ -16,10 +15,7 @@ import static org.mockito.Mockito.when;
 class AdminAuthServiceTest {
 
     private AdminAuthService createService(OpsUserRepository repo) {
-        AppProperties props = new AppProperties();
-        props.getAdmin().setTokenSecret("test-secret-key-for-unit-tests");
-        props.getAdmin().setTokenTtlHours(1);
-        return new AdminAuthService(props, repo);
+        return new AdminAuthService(repo, "test-secret-key-for-unit-tests", 1);
     }
 
     private static final BCryptPasswordEncoder ENCODER = new BCryptPasswordEncoder(10);

@@ -1,13 +1,13 @@
 package com.dellivery.ndr.ai;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.AiModel;
 import com.dellivery.ndr.entity.AiUsageLog;
 import com.dellivery.ndr.repository.AiModelRepository;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
@@ -21,36 +21,29 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class AiCostLedgerService {
 
     private static final BigDecimal ONE_MILLION = new BigDecimal("1000000");
 
-    private final AppProperties props;
     private final AiUsageLogRepository usageRepo;
     private final AiModelRepository aiModelRepo;
     private final ApplicationEventPublisher eventPublisher;
+    @Value("${app.ai.decision-model}")
+    private final String decisionModel;
+    @Value("${app.ai.generative-model}")
+    private final String generativeModel;
+    @Value("${app.pricing.decision.input-per-1m}")
+    private final BigDecimal decisionInputPer1m;
+    @Value("${app.pricing.generative.input-per-1m}")
+    private final BigDecimal generativeInputPer1m;
+    @Value("${app.pricing.generative.cached-input-per-1m}")
+    private final BigDecimal generativeCachedInputPer1m;
+    @Value("${app.pricing.generative.output-per-1m}")
+    private final BigDecimal generativeOutputPer1m;
+    @Value("${app.pricing.usd-to-inr}")
+    private final BigDecimal usdToInr;
     private final Set<String> registeredModels = ConcurrentHashMap.newKeySet();
-
-    public AiCostLedgerService(AppProperties props, AiUsageLogRepository usageRepo) {
-        this(props, usageRepo, null, null);
-    }
-
-    public AiCostLedgerService(AppProperties props, AiUsageLogRepository usageRepo, AiModelRepository aiModelRepo) {
-        this(props, usageRepo, aiModelRepo, null);
-    }
-
-    @Autowired
-    public AiCostLedgerService(
-            AppProperties props,
-            AiUsageLogRepository usageRepo,
-            AiModelRepository aiModelRepo,
-            ApplicationEventPublisher eventPublisher
-    ) {
-        this.props = props;
-        this.usageRepo = usageRepo;
-        this.aiModelRepo = aiModelRepo;
-        this.eventPublisher = eventPublisher;
-    }
 
     private String ensureModel(String modelName) {
         if (modelName == null || modelName.isBlank()) {
@@ -67,7 +60,7 @@ public class AiCostLedgerService {
 
     public BigDecimal calculateDecisionCostUsd(int sharedInputTokens, int questionTokens) {
         int totalInput = Math.max(0, sharedInputTokens) + Math.max(0, questionTokens);
-        BigDecimal rate = props.getPricing().getDecision().getInputPer1m();
+        BigDecimal rate = decisionInputPer1m;
         return BigDecimal.valueOf(totalInput)
                 .multiply(rate)
                 .divide(ONE_MILLION, 8, RoundingMode.HALF_UP);
@@ -79,9 +72,9 @@ public class AiCostLedgerService {
         int nonCached = safePrompt - safeCached;
         int billableOut = Math.max(0, outputTokens) + Math.max(0, thoughtTokens);
 
-        BigDecimal rIn = props.getPricing().getGenerative().getInputPer1m();
-        BigDecimal rCached = props.getPricing().getGenerative().getCachedInputPer1m();
-        BigDecimal rOut = props.getPricing().getGenerative().getOutputPer1m();
+        BigDecimal rIn = generativeInputPer1m;
+        BigDecimal rCached = generativeCachedInputPer1m;
+        BigDecimal rOut = generativeOutputPer1m;
 
         BigDecimal numerator = BigDecimal.valueOf(nonCached).multiply(rIn)
                 .add(BigDecimal.valueOf(safeCached).multiply(rCached))
@@ -92,7 +85,7 @@ public class AiCostLedgerService {
 
     public BigDecimal toInr(BigDecimal usd) {
         if (usd == null) return BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
-        return usd.multiply(props.getPricing().getUsdToInr()).setScale(4, RoundingMode.HALF_UP);
+        return usd.multiply(usdToInr).setScale(4, RoundingMode.HALF_UP);
     }
 
     public AiUsageLog recordDecisionUsage(
@@ -104,7 +97,7 @@ public class AiCostLedgerService {
             boolean fallbackMode,
             int latencyMs
     ) {
-        String modelName = props.getAi().getDecisionModel();
+        String modelName = decisionModel;
         AiUsageLog usageLog = new AiUsageLog();
         usageLog.setConversationId(conversationId);
         usageLog.setAwb(awb);
@@ -136,7 +129,7 @@ public class AiCostLedgerService {
             boolean fallbackMode,
             int latencyMs
     ) {
-        String modelName = props.getAi().getGenerativeModel();
+        String modelName = generativeModel;
         AiUsageLog usageLog = new AiUsageLog();
         usageLog.setConversationId(conversationId);
         usageLog.setAwb(awb);

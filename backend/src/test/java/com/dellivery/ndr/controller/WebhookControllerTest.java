@@ -1,6 +1,5 @@
 package com.dellivery.ndr.controller;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.dellivery.ndr.service.NdrQueueService;
 import com.dellivery.ndr.service.NdrQueueService.EnqueueResult;
@@ -28,14 +27,12 @@ import static org.mockito.Mockito.when;
 class WebhookControllerTest {
 
     private NdrQueueService queueService;
-    private AppProperties props;
     private WebhookController controller;
 
     @BeforeEach
     void setUp() {
         queueService = mock(NdrQueueService.class);
-        props = new AppProperties();
-        controller = new WebhookController(queueService, props, new ObjectMapper());
+        controller = new WebhookController(queueService, "", new ObjectMapper());
         when(queueService.enqueue(any(), any(), any()))
                 .thenReturn(new EnqueueResult(true, "queued", "evt-1", "AWB-1", "QUEUED"));
     }
@@ -172,7 +169,7 @@ class WebhookControllerTest {
 
     @Test
     void enforcesHmacSignatureAndSharedSecretWhenConfigured() throws Exception {
-        props.getTms().setWebhookSecret("super-secret");
+        controller = new WebhookController(queueService, "super-secret", new ObjectMapper());
         byte[] raw = "{\"awb\":\"AWB-SEC-1\",\"attempt_no\":1}".getBytes(StandardCharsets.UTF_8);
         String hmac = computeHmac("super-secret", raw);
 

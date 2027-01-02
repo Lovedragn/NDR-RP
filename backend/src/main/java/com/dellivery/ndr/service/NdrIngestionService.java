@@ -1,7 +1,6 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.domain.ConversationStatus;
 import com.dellivery.ndr.entity.domain.LanguageSupport;
 import com.dellivery.ndr.entity.domain.NdrReasonCode;
@@ -17,13 +16,14 @@ import com.dellivery.ndr.repository.LanguageRepository;
 import com.dellivery.ndr.repository.NdrReasonRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import com.dellivery.ndr.service.safety.PiiProtectionService;
 import com.dellivery.ndr.service.safety.TemplateCatalogService;
 import com.dellivery.ndr.service.tms.TmsClient;
 import com.dellivery.ndr.service.tms.TmsModels.RtoRequest;
 import com.dellivery.ndr.service.tms.TmsModels.TmsActionResult;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +35,7 @@ import java.util.Optional;
 
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class NdrIngestionService {
 
     private final ShipmentRepository shipmentRepo;
@@ -45,89 +46,12 @@ public class NdrIngestionService {
     private final PiiProtectionService pii;
     private final TemplateCatalogService templates;
     private final TmsClient tmsClient;
-    private final AppProperties props;
+    @Value("${app.ndr.max-attempts}")
+    private final int maxAttempts;
     private final CityRepository cityRepo;
     private final NdrReasonRepository reasonRepo;
     private final LanguageRepository languageRepo;
     private final ApplicationEventPublisher eventPublisher;
-
-    public NdrIngestionService(
-            ShipmentRepository shipmentRepo,
-            ConversationRepository conversationRepo,
-            BrandConfigRepository brandRepo,
-            ConversationLedger ledger,
-            RedisScratchpadService redis,
-            PiiProtectionService pii,
-            TemplateCatalogService templates,
-            TmsClient tmsClient,
-            AppProperties props
-    ) {
-        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, null, null, null, null);
-    }
-
-    public NdrIngestionService(
-            ShipmentRepository shipmentRepo,
-            ConversationRepository conversationRepo,
-            BrandConfigRepository brandRepo,
-            ConversationLedger ledger,
-            RedisScratchpadService redis,
-            PiiProtectionService pii,
-            TemplateCatalogService templates,
-            TmsClient tmsClient,
-            AppProperties props,
-            CityRepository cityRepo,
-            NdrReasonRepository reasonRepo
-    ) {
-        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, cityRepo, reasonRepo, null, null);
-    }
-
-    public NdrIngestionService(
-            ShipmentRepository shipmentRepo,
-            ConversationRepository conversationRepo,
-            BrandConfigRepository brandRepo,
-            ConversationLedger ledger,
-            RedisScratchpadService redis,
-            PiiProtectionService pii,
-            TemplateCatalogService templates,
-            TmsClient tmsClient,
-            AppProperties props,
-            CityRepository cityRepo,
-            NdrReasonRepository reasonRepo,
-            LanguageRepository languageRepo
-    ) {
-        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, cityRepo, reasonRepo, languageRepo, null);
-    }
-
-    @Autowired
-    public NdrIngestionService(
-            ShipmentRepository shipmentRepo,
-            ConversationRepository conversationRepo,
-            BrandConfigRepository brandRepo,
-            ConversationLedger ledger,
-            RedisScratchpadService redis,
-            PiiProtectionService pii,
-            TemplateCatalogService templates,
-            TmsClient tmsClient,
-            AppProperties props,
-            CityRepository cityRepo,
-            NdrReasonRepository reasonRepo,
-            LanguageRepository languageRepo,
-            ApplicationEventPublisher eventPublisher
-    ) {
-        this.shipmentRepo = shipmentRepo;
-        this.conversationRepo = conversationRepo;
-        this.brandRepo = brandRepo;
-        this.ledger = ledger;
-        this.redis = redis;
-        this.pii = pii;
-        this.templates = templates;
-        this.tmsClient = tmsClient;
-        this.props = props;
-        this.cityRepo = cityRepo;
-        this.reasonRepo = reasonRepo;
-        this.languageRepo = languageRepo;
-        this.eventPublisher = eventPublisher;
-    }
 
     private String ensureCity(String cityName) {
         if (cityName == null || cityName.isBlank()) {
@@ -229,7 +153,7 @@ public class NdrIngestionService {
         ledger.recordEvent(shipment.getId(), conv.getId(), awb, "NDR_CREATED", "WEBHOOK", ndrSummary);
 
         // Deterministic max-attempts auto-RTO (attempt_no > 5, 0 AI calls)
-        if (attemptNo > props.getNdr().getMaxAttempts()) {
+        if (attemptNo > maxAttempts) {
             String key = "AUTO-RTO-MAX-ATTEMPTS-" + awb;
             TmsActionResult rtoResult = tmsClient.triggerRto(awb,
                     new RtoRequest("MAX_ATTEMPTS_EXCEEDED", "Auto RTO after attempt " + attemptNo), key);

@@ -1,6 +1,5 @@
 package com.dellivery.ndr.cache;
 
-import com.dellivery.ndr.config.AppProperties;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.data.redis.core.ListOperations;
@@ -38,9 +37,7 @@ class RedisScratchpadServiceTest {
 
     @Test
     void localFallbackAppendsInOrderAndBoundsToTwelveTurns() {
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(false);
-        RedisScratchpadService service = new RedisScratchpadService(props, emptyProvider());
+        RedisScratchpadService service = new RedisScratchpadService(emptyProvider(), false, 30, 60, 60);
 
         for (int i = 1; i <= 15; i++) {
             service.appendConversationTurn("AWB-1", 10L, i % 2 == 0 ? "BOT" : "CUSTOMER", "msg " + i);
@@ -55,9 +52,7 @@ class RedisScratchpadServiceTest {
 
     @Test
     void isolatesConversationContextAcrossAttemptsOnSameAwb() {
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(false);
-        RedisScratchpadService service = new RedisScratchpadService(props, emptyProvider());
+        RedisScratchpadService service = new RedisScratchpadService(emptyProvider(), false, 30, 60, 60);
 
         service.appendConversationTurn("AWB-SAME", 1L, "CUSTOMER", "attempt one message");
         service.appendConversationTurn("AWB-SAME", 2L, "CUSTOMER", "attempt two message");
@@ -70,9 +65,7 @@ class RedisScratchpadServiceTest {
 
     @Test
     void replaceConversationTurnsHydratesAndCapsAtTwelve() {
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(false);
-        RedisScratchpadService service = new RedisScratchpadService(props, emptyProvider());
+        RedisScratchpadService service = new RedisScratchpadService(emptyProvider(), false, 30, 60, 60);
 
         List<String> incoming = new ArrayList<>();
         for (int i = 1; i <= 14; i++) {
@@ -89,17 +82,13 @@ class RedisScratchpadServiceTest {
     @Test
     @SuppressWarnings("unchecked")
     void usesRedisListCommandsWithTtlAndConversationScopedKey() {
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(true);
-        props.getRedis().setConversationTtlMinutes(30);
-
         StringRedisTemplate template = mock(StringRedisTemplate.class);
         ListOperations<String, String> listOps = mock(ListOperations.class);
         when(template.opsForList()).thenReturn(listOps);
         when(listOps.range("ndr:conv:AWB-99:42", 0, -1))
                 .thenReturn(List.of("BOT: Hello", "CUSTOMER: deliver tomorrow\nplease".replace('\n', ' ')));
 
-        RedisScratchpadService service = new RedisScratchpadService(props, providerOf(template));
+        RedisScratchpadService service = new RedisScratchpadService(providerOf(template), true, 30, 60, 60);
         service.appendConversationTurn("AWB-99", 42L, "CUSTOMER", "deliver tomorrow\nplease");
 
         verify(listOps).rightPush("ndr:conv:AWB-99:42", "CUSTOMER: deliver tomorrow please");
@@ -113,9 +102,7 @@ class RedisScratchpadServiceTest {
 
     @Test
     void collapsesNewlinesAndSkipsBlankMessages() {
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(false);
-        RedisScratchpadService service = new RedisScratchpadService(props, emptyProvider());
+        RedisScratchpadService service = new RedisScratchpadService(emptyProvider(), false, 30, 60, 60);
 
         service.appendConversationTurn("AWB-2", 5L, "CUSTOMER", "   \n  ");
         service.appendConversationTurn("AWB-2", 5L, "CUSTOMER", "line 1\r\nline 2");
@@ -126,10 +113,8 @@ class RedisScratchpadServiceTest {
 
     @Test
     void evictKeyDeletesSingleKeyFromRedis() {
-        AppProperties props = new AppProperties();
-        props.getRedis().setEnabled(true);
         StringRedisTemplate template = mock(StringRedisTemplate.class);
-        RedisScratchpadService service = new RedisScratchpadService(props, providerOf(template));
+        RedisScratchpadService service = new RedisScratchpadService(providerOf(template), true, 30, 60, 60);
 
         service.evictKey("ndr:analytics:summary");
 
@@ -138,17 +123,13 @@ class RedisScratchpadServiceTest {
 
     @Test
     void evictKeyIgnoresNullBlankDisabledAndSwallowsRedisErrors() {
-        AppProperties disabledProps = new AppProperties();
-        disabledProps.getRedis().setEnabled(false);
         StringRedisTemplate unusedTemplate = mock(StringRedisTemplate.class);
-        RedisScratchpadService disabledService = new RedisScratchpadService(disabledProps, providerOf(unusedTemplate));
+        RedisScratchpadService disabledService = new RedisScratchpadService(providerOf(unusedTemplate), false, 30, 60, 60);
         assertDoesNotThrow(() -> disabledService.evictKey("ndr:analytics:summary"));
         verifyNoInteractions(unusedTemplate);
 
-        AppProperties enabledProps = new AppProperties();
-        enabledProps.getRedis().setEnabled(true);
         StringRedisTemplate template = mock(StringRedisTemplate.class);
-        RedisScratchpadService service = new RedisScratchpadService(enabledProps, providerOf(template));
+        RedisScratchpadService service = new RedisScratchpadService(providerOf(template), true, 30, 60, 60);
 
         assertDoesNotThrow(() -> service.evictKey(null));
         assertDoesNotThrow(() -> service.evictKey("   "));

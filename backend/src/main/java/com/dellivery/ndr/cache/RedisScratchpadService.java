@@ -1,8 +1,8 @@
 package com.dellivery.ndr.cache;
 
-import com.dellivery.ndr.config.AppProperties;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Service;
 
@@ -28,7 +28,9 @@ public class RedisScratchpadService {
     public static final String KEY_PREFIX = "ndr:";
     public static final int CONVERSATION_HISTORY_LIMIT = 12;
 
-    private final AppProperties props;
+    private final int conversationTtlMinutes;
+    private final int dedupLockTtlSeconds;
+    private final int rateLimitTtlSeconds;
     private final StringRedisTemplate redisTemplate;
 
     // Fallback stores used only when Redis is disabled (tests) or transiently unreachable
@@ -38,14 +40,22 @@ public class RedisScratchpadService {
     private volatile long localRateWindowStart = System.currentTimeMillis();
     private volatile long localCooldownUntilMs = 0L;
 
-    public RedisScratchpadService(AppProperties props, ObjectProvider<StringRedisTemplate> redisProvider) {
-        this.props = props;
-        this.redisTemplate = props.getRedis().isEnabled() ? redisProvider.getIfAvailable() : null;
+    public RedisScratchpadService(
+            ObjectProvider<StringRedisTemplate> redisProvider,
+            @Value("${app.redis.enabled}") boolean redisEnabled,
+            @Value("${app.redis.conversation-ttl-minutes}") int conversationTtlMinutes,
+            @Value("${app.redis.dedup-lock-ttl-seconds}") int dedupLockTtlSeconds,
+            @Value("${app.redis.rate-limit-ttl-seconds}") int rateLimitTtlSeconds
+    ) {
+        this.conversationTtlMinutes = conversationTtlMinutes;
+        this.dedupLockTtlSeconds = dedupLockTtlSeconds;
+        this.rateLimitTtlSeconds = rateLimitTtlSeconds;
+        this.redisTemplate = redisEnabled ? redisProvider.getIfAvailable() : null;
     }
 
     public boolean acquireDedupLock(String awb, String eventId) {
         String key = KEY_PREFIX + "lock:" + awb + ":" + (eventId == null ? "latest" : eventId);
-        Duration ttl = Duration.ofSeconds(Math.max(10, props.getRedis().getDedupLockTtlSeconds()));
+        Duration ttl = Duration.ofSeconds(Math.max(10, dedupLockTtlSeconds));
         if (redisTemplate != null) {
             try {
                 Boolean ok = redisTemplate.opsForValue().setIfAbsent(key, "1", ttl);
@@ -160,7 +170,7 @@ public class RedisScratchpadService {
     }
 
     private Duration conversationTtl() {
-        return Duration.ofMinutes(Math.max(1, props.getRedis().getConversationTtlMinutes()));
+        return Duration.ofMinutes(Math.max(1, conversationTtlMinutes));
     }
 
     private static List<String> boundTurns(List<String> turns) {
@@ -189,7 +199,7 @@ public class RedisScratchpadService {
     public boolean tryConsumeTmsRateLimit(int limitPerMinute) {
         long minuteBucket = Instant.now().getEpochSecond() / 60;
         String key = KEY_PREFIX + "rl:tms:" + minuteBucket;
-        Duration ttl = Duration.ofSeconds(Math.max(60, props.getRedis().getRateLimitTtlSeconds()));
+        Duration ttl = Duration.ofSeconds(Math.max(60, rateLimitTtlSeconds));
         if (redisTemplate != null) {
             try {
                 Long count = redisTemplate.opsForValue().increment(key);

@@ -3,6 +3,7 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -12,13 +13,10 @@ import java.util.List;
  * Pure in-process parser shared by webhook intake and TMS NDR feed polling.
  * Uses one canonical scope traversal, alias set, and ndr_id-before-id precedence.
  */
+@RequiredArgsConstructor
 public final class NdrPayloadParser {
 
     private final ObjectMapper objectMapper;
-
-    public NdrPayloadParser(ObjectMapper objectMapper) {
-        this.objectMapper = objectMapper;
-    }
 
     public ParsedNdr parseWebhook(byte[] rawBody) throws Exception {
         JsonNode root = objectMapper.readTree(rawBody);

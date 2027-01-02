@@ -1,6 +1,5 @@
 package com.dellivery.ndr.controller;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.controller.support.WebhookUrlNormalizer;
 import com.dellivery.ndr.entity.domain.LanguageSupport;
 import com.dellivery.ndr.entity.domain.NdrReasonCode;
@@ -20,6 +19,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.env.Environment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -49,8 +49,9 @@ public class OpsController {
     private final NdrIngestionService ingestionService;
     private final SlaReminderScheduler slaScheduler;
     private final TmsClient tmsClient;
-    private final AppProperties props;
     private final Environment env;
+    @Value("${app.tms.webhook-public-url}")
+    private final String webhookPublicUrl;
 
     @GetMapping("/shipments/filters")
     @Operation(summary = "Get shipment filter options")
@@ -191,7 +192,7 @@ public class OpsController {
     public ResponseEntity<?> registerWebhook(@Valid @RequestBody(required = false) WebhookRegisterRequest req) {
         String rawUrl = (req != null && !blank(req.url()))
                 ? req.url()
-                : props.getTms().getWebhookPublicUrl();
+                : webhookPublicUrl;
         boolean isProd = env != null && Arrays.stream(env.getActiveProfiles())
                 .anyMatch(p -> "prod".equalsIgnoreCase(p));
 

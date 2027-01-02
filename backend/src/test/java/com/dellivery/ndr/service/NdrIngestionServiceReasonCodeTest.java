@@ -1,7 +1,6 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.BrandConfig;
 import com.dellivery.ndr.entity.Conversation;
 import com.dellivery.ndr.entity.Message;
@@ -58,7 +57,6 @@ class NdrIngestionServiceReasonCodeTest {
         PiiProtectionService pii = new PiiProtectionService();
         TemplateCatalogService templates = new TemplateCatalogService();
         TmsClient tmsClient = mock(TmsClient.class);
-        AppProperties props = new AppProperties();
 
         when(redis.acquireDedupLock(any(), any())).thenReturn(true);
         when(shipmentRepo.findByAwb(any())).thenReturn(Optional.empty());
@@ -81,7 +79,7 @@ class NdrIngestionServiceReasonCodeTest {
         );
         service = new NdrIngestionService(
                 shipmentRepo, conversationRepo, brandRepo, ledger,
-                redis, pii, templates, tmsClient, props
+                redis, pii, templates, tmsClient, 5, null, null, null, null
         );
     }
 

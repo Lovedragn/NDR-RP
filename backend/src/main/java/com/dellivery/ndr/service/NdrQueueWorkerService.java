@@ -1,8 +1,8 @@
 package com.dellivery.ndr.service;
 
-import com.dellivery.ndr.config.AppProperties;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.SmartLifecycle;
 import org.springframework.stereotype.Service;
 
@@ -16,7 +16,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class NdrQueueWorkerService implements SmartLifecycle {
 
     private final NdrQueueService queueService;
-    private final AppProperties props;
+    @Value("${app.queue.workers-enabled}")
+    private final boolean workersEnabled;
+    @Value("${app.queue.worker-threads}")
+    private final int workerThreads;
+    @Value("${app.queue.poll-interval-ms}")
+    private final long pollIntervalMs;
     private final AtomicBoolean running = new AtomicBoolean(false);
     private ExecutorService executor;
 
@@ -26,13 +31,13 @@ public class NdrQueueWorkerService implements SmartLifecycle {
             return;
         }
 
-        if (!props.getQueue().isWorkersEnabled()) {
+        if (!workersEnabled) {
             log.info("NDR queue workers disabled (app.queue.workers-enabled=false)");
             return;
         }
 
-        int workerCount = Math.max(1, props.getQueue().getWorkerThreads());
-        long pollIntervalMs = Math.max(50L, props.getQueue().getPollIntervalMs());
+        int workerCount = Math.max(1, workerThreads);
+        long pollIntervalMs = Math.max(50L, this.pollIntervalMs);
         executor = Executors.newThreadPerTaskExecutor(
                 Thread.ofVirtual().name("ndr-queue-worker-", 0).factory()
         );

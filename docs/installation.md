@@ -8,14 +8,14 @@ Step-by-step setup for running **Dellivery NDR Rescue** locally (PostgreSQL + `p
 
 ## 1. Prerequisites
 
-| Tool | Version | Purpose |
-| --- | --- | --- |
-| **Java (JDK)** | 21 | Spring Boot backend (`backend/`) |
-| **Node.js & npm** | 20+ (LTS) | Next.js Ops Console (`frontend/`) |
-| **PostgreSQL** | 16 or 17 | Primary DB + `pgmq` queue |
-| **Docker Desktop** | Latest | Local `redis/redis-stack` (`6379` + RedisInsight `8001`) |
-| **Git** | Any | Cloning repo and `pgmq` SQL |
-| **Maven** | 3.9+ *(optional)* | Included wrapper `backend/mvnw.cmd` works out of the box |
+| Tool               | Version           | Purpose                                                  |
+| ------------------ | ----------------- | -------------------------------------------------------- |
+| **Java (JDK)**     | 21                | Spring Boot backend (`backend/`)                         |
+| **Node.js & npm**  | 20+ (LTS)         | Next.js Ops Console (`frontend/`)                        |
+| **PostgreSQL**     | 16 or 17          | Primary DB + `pgmq` queue                                |
+| **Docker Desktop** | Latest            | Local `redis/redis-stack` (`6379` + RedisInsight `8001`) |
+| **Git**            | Any               | Cloning repo and `pgmq` SQL                              |
+| **Maven**          | 3.9+ _(optional)_ | Included wrapper `backend/mvnw.cmd` works out of the box |
 
 ---
 
@@ -56,11 +56,12 @@ psql -U postgres -h localhost -p 5432 -c "CREATE DATABASE ndr_rescue;"
 Clone `pgmq` into the gitignored `backend/pgmq/` directory and apply the SQL extension script:
 
 ```powershell
-git clone https://github.com/pgmq/pgmq.git backend/pgmq
-psql "postgresql://postgres:<password>@localhost:5432/ndr_rescue" -f backend/pgmq/pgmq-extension/sql/pgmq.sql
+git clone https://github.com/pgmq/pgmq.git
+cd pgmq
+& "C:\Program Files\PostgreSQL\18\bin\psql.exe" -f "D:\Coding\Hackathon\NDR-RP\backend\pgmq\pgmq-extension\sql\pgmq.sql" postgres://postgres:<password><@localhost:5432/<datbase_name>
 ```
 
-*(Never commit real passwords or `backend/pgmq/`.)*
+_(Never commit real passwords or `backend/pgmq/`.)_
 
 ### 4.3 Apply Canonical Schema
 
@@ -80,6 +81,7 @@ psql "postgresql://postgres:<password>@localhost:5432/ndr_rescue" -c "\d public.
 ```
 
 Expected:
+
 - Only one queue: `ndr_events` (no `ndr_events_dlq`).
 - Table `public.ndr_event_log` exists with columns `event_key`, `awb_number`, `attempt_number`, `customer_id`, `status`, `created_at`, `updated_at` and index `idx_ndr_event_log_awb`.
 
@@ -152,6 +154,7 @@ cd backend
 ```
 
 Verify:
+
 - Health: http://localhost:8080/actuator/health → `{"status":"UP","groups":["liveness","readiness"]}`
 - Swagger UI: http://localhost:8080/swagger-ui.html
 
@@ -189,8 +192,8 @@ Open http://localhost:3000.
 
 Seeded idempotently by `schema.sql` (`ops_users`):
 
-| Role | Email | Password |
-| --- | --- | --- |
+| Role           | Email                  | Password          |
+| -------------- | ---------------------- | ----------------- |
 | Demo Ops Admin | `admin@dellivery.demo` | `demo-admin-2026` |
 
 ---
@@ -206,11 +209,11 @@ Seeded idempotently by `schema.sql` (`ops_users`):
 
 ## 8. Troubleshooting
 
-| Symptom | Fix |
-| --- | --- |
+| Symptom                                            | Fix                                                                                                                                     |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `schema validation: missing table [ndr_event_log]` | Re-run [`backend/src/main/resources/schema.sql`](../backend/src/main/resources/schema.sql) against your local DB (`ddl-auto=validate`). |
-| `function pgmq.create(text) does not exist` | Run the `pgmq-extension/sql/pgmq.sql` step in Section 4.2 before `schema.sql`. |
-| `Connection refused: localhost:6379` | Start Redis Stack with `docker compose up -d`, or set `app.redis.enabled=false` temporarily. |
-| Manual sync returns `503` mentioning `TMS_API_KEY` | Set a valid `app.tms.api-key` and restart the backend. |
-| Browser CORS error calling `:8080` | Confirm `app.ndr.cors-allowed-origins` includes `http://localhost:3000`. |
-| Frontend points at wrong API URL | Update `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` and restart `npm run dev`. |
+| `function pgmq.create(text) does not exist`        | Run the `pgmq-extension/sql/pgmq.sql` step in Section 4.2 before `schema.sql`.                                                          |
+| `Connection refused: localhost:6379`               | Start Redis Stack with `docker compose up -d`, or set `app.redis.enabled=false` temporarily.                                            |
+| Manual sync returns `503` mentioning `TMS_API_KEY` | Set a valid `app.tms.api-key` and restart the backend.                                                                                  |
+| Browser CORS error calling `:8080`                 | Confirm `app.ndr.cors-allowed-origins` includes `http://localhost:3000`.                                                                |
+| Frontend points at wrong API URL                   | Update `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` and restart `npm run dev`.                                                   |

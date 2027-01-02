@@ -1,16 +1,17 @@
 package com.dellivery.ndr.controller;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.config.AppProperties;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import javax.sql.DataSource;
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -25,8 +26,21 @@ import java.util.Map;
 public class HealthController {
 
     private final RedisScratchpadService redis;
-    private final AppProperties props;
     private final DataSource dataSource;
+    @Value("${app.redis.enabled}")
+    private final boolean redisEnabled;
+    @Value("${app.tms.polling.enabled}")
+    private final boolean tmsPollingEnabled;
+    @Value("${app.ndr.max-attempts}")
+    private final int maxAttempts;
+    @Value("${app.ai.decision-model}")
+    private final String decisionModel;
+    @Value("${app.ai.generative-model}")
+    private final String generativeModel;
+    @Value("${app.ai.api-key}")
+    private final String aiApiKey;
+    @Value("${app.pricing.usd-to-inr}")
+    private final BigDecimal usdToInr;
 
     @GetMapping
     @Operation(summary = "Check service health status")
@@ -41,7 +55,6 @@ public class HealthController {
             dbError = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
         }
 
-        boolean redisEnabled = props.getRedis().isEnabled();
         boolean redisPing = redisEnabled && redis.ping();
         String redisStatus = !redisEnabled ? "DISABLED" : (redisPing ? "UP" : "DOWN");
 
@@ -55,15 +68,15 @@ public class HealthController {
         body.put("redis", redisStatus);
         body.put("redisEnabled", redisEnabled);
         body.put("redisPing", redisPing);
-        body.put("tmsPollingEnabled", props.getTms().getPolling().isEnabled());
-        body.put("maxAttempts", props.getNdr().getMaxAttempts());
-        body.put("decisionModel", props.getAi().getDecisionModel());
-        body.put("generativeModel", props.getAi().getGenerativeModel());
-        body.put("aiLiveConfigured", props.getAi().getApiKey() != null && !props.getAi().getApiKey().isBlank());
-        body.put("usdToInr", props.getPricing().getUsdToInr());
+        body.put("tmsPollingEnabled", tmsPollingEnabled);
+        body.put("maxAttempts", maxAttempts);
+        body.put("decisionModel", decisionModel);
+        body.put("generativeModel", generativeModel);
+        body.put("aiLiveConfigured", aiApiKey != null && !aiApiKey.isBlank());
+        body.put("usdToInr", usdToInr);
         log.info("[HEALTH] GET /v1/health status={} db={} redis={} aiLive={}",
                 dbUp ? "UP" : "DOWN", dbUp ? "UP" : "DOWN", redisStatus,
-                props.getAi().getApiKey() != null && !props.getAi().getApiKey().isBlank());
+                aiApiKey != null && !aiApiKey.isBlank());
         return body;
     }
 }

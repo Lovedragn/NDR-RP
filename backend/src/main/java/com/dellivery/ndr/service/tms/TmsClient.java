@@ -1,7 +1,6 @@
 package com.dellivery.ndr.service.tms;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.IdempotencyRecord;
 import com.dellivery.ndr.repository.IdempotencyRecordRepository;
 import com.dellivery.ndr.service.CodeLookupService;
@@ -19,6 +18,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -38,33 +38,33 @@ import java.util.Optional;
 public class TmsClient {
 
     private final RestClient restClient;
-    private final AppProperties props;
+    private final String apiKey;
+    private final int rateLimitPerMinute;
+    private final int max5xxRetries;
+    private final long retryInitialBackoffMs;
     private final RedisScratchpadService redis;
     private final IdempotencyRecordRepository idempotencyRepo;
     private final ObjectMapper objectMapper;
     private final CodeLookupService codeLookup;
 
-    public TmsClient(
-            RestClient.Builder restClientBuilder,
-            AppProperties props,
-            RedisScratchpadService redis,
-            IdempotencyRecordRepository idempotencyRepo,
-            ObjectMapper objectMapper
-    ) {
-        this(restClientBuilder, props, redis, idempotencyRepo, objectMapper, null);
-    }
-
     @Autowired
     public TmsClient(
             RestClient.Builder restClientBuilder,
-            AppProperties props,
+            @Value("${app.tms.base-url}") String baseUrl,
+            @Value("${app.tms.api-key}") String apiKey,
+            @Value("${app.tms.rate-limit-per-minute}") int rateLimitPerMinute,
+            @Value("${app.tms.max-5xx-retries}") int max5xxRetries,
+            @Value("${app.tms.retry-initial-backoff-ms}") long retryInitialBackoffMs,
             RedisScratchpadService redis,
             IdempotencyRecordRepository idempotencyRepo,
             ObjectMapper objectMapper,
             CodeLookupService codeLookup
     ) {
-        this.restClient = restClientBuilder.baseUrl(props.getTms().getBaseUrl()).build();
-        this.props = props;
+        this.restClient = restClientBuilder.baseUrl(baseUrl).build();
+        this.apiKey = apiKey;
+        this.rateLimitPerMinute = rateLimitPerMinute;
+        this.max5xxRetries = max5xxRetries;
+        this.retryInitialBackoffMs = retryInitialBackoffMs;
         this.redis = redis;
         this.idempotencyRepo = idempotencyRepo;
         this.objectMapper = objectMapper;
@@ -103,8 +103,8 @@ public class TmsClient {
         int safePerPage = Math.min(100, Math.max(1, perPage));
         log.info("[TMS] GET /v1/ndr status={} page={} perPage={}", safeStatus, safePage, safePerPage);
 
-        int maxRetries = Math.max(0, props.getTms().getMax5xxRetries());
-        long backoffMs = Math.max(10L, props.getTms().getRetryInitialBackoffMs());
+        int maxRetries = Math.max(0, max5xxRetries);
+        long backoffMs = Math.max(10L, retryInitialBackoffMs);
         RuntimeException lastError = null;
 
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
@@ -253,8 +253,8 @@ public class TmsClient {
             return idempotencyRepo.save(r);
         });
 
-        int maxRetries = Math.max(0, props.getTms().getMax5xxRetries());
-        long backoffMs = Math.max(10L, props.getTms().getRetryInitialBackoffMs());
+        int maxRetries = Math.max(0, max5xxRetries);
+        long backoffMs = Math.max(10L, retryInitialBackoffMs);
         Exception lastError = null;
 
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
@@ -327,7 +327,7 @@ public class TmsClient {
         if (cooldownMs > 0) {
             throw new TmsRateLimitException("TMS cooldown active for " + cooldownMs + "ms (Retry-After)");
         }
-        if (!redis.tryConsumeTmsRateLimit(props.getTms().getRateLimitPerMinute())) {
+        if (!redis.tryConsumeTmsRateLimit(rateLimitPerMinute)) {
             throw new TmsRateLimitException("TMS 30 req/min rate limit exceeded");
         }
     }
@@ -350,7 +350,7 @@ public class TmsClient {
     }
 
     private String bearer() {
-        String key = props.getTms().getApiKey();
+        String key = apiKey;
         return "Bearer " + (key == null ? "" : key.trim());
     }
 

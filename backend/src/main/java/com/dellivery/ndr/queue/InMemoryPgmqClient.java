@@ -1,6 +1,6 @@
 package com.dellivery.ndr.queue;
 
-import org.springframework.beans.factory.annotation.Autowired;
+import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 
@@ -20,15 +20,11 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 @Component
 @Profile("test")
+@RequiredArgsConstructor
 public class InMemoryPgmqClient implements PgmqClient {
 
     private final Clock clock;
     private final Map<String, QueueState> queues = new ConcurrentHashMap<>();
-
-    @Autowired
-    public InMemoryPgmqClient(Clock clock) {
-        this.clock = clock;
-    }
 
     @Override
     public long send(String queueName, String messageJson) {

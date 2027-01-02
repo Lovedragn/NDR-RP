@@ -1,10 +1,10 @@
 package com.dellivery.ndr.auth;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.OpsUser;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.stereotype.Service;
 
@@ -21,8 +21,11 @@ import java.util.Optional;
 @RequiredArgsConstructor
 public class AdminAuthService {
 
-    private final AppProperties props;
     private final OpsUserRepository opsUserRepository;
+    @Value("${app.admin.token-secret}")
+    private final String tokenSecret;
+    @Value("${app.admin.token-ttl-hours}")
+    private final int tokenTtlHours;
     private final BCryptPasswordEncoder passwordEncoder = new BCryptPasswordEncoder(10);
 
     public Optional<LoginResponse> authenticate(String email, String password) {
@@ -45,7 +48,7 @@ public class AdminAuthService {
             log.warn("[AUTH] Invalid password for email={}", normalizedEmail);
             return Optional.empty();
         }
-        long expiresAt = Instant.now().plusSeconds(props.getAdmin().getTokenTtlHours() * 3600L).getEpochSecond();
+        long expiresAt = Instant.now().plusSeconds(tokenTtlHours * 3600L).getEpochSecond();
         String payload = user.getEmail().trim().toLowerCase() + "|" + expiresAt;
         String encoded = Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(payload.getBytes(StandardCharsets.UTF_8));
@@ -90,7 +93,7 @@ public class AdminAuthService {
     }
 
     private String sign(String data) {
-        String secret = props.getAdmin().getTokenSecret();
+        String secret = tokenSecret;
         if (secret == null || secret.isBlank()) {
             throw new IllegalStateException("app.admin.token-secret (ADMIN_TOKEN_SECRET) must be configured");
         }

@@ -1,6 +1,5 @@
 package com.dellivery.ndr.ai;
 
-import com.dellivery.ndr.config.AppProperties;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
@@ -20,22 +19,17 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 class GeminiConversationServiceTest {
 
-    private AppProperties props;
     private MockRestServiceServer mockServer;
     private AiCostLedgerService costLedger;
     private GeminiConversationService service;
 
     @BeforeEach
     void setUp() {
-        props = new AppProperties();
-        props.getAi().setBaseUrl("https://gemini.test");
-        props.getAi().setApiKey("test-gemini-key");
-        props.getAi().setGenerativeModel("gemini-3.5-flash-lite");
-
         costLedger = mock(AiCostLedgerService.class);
         RestClient.Builder builder = RestClient.builder();
         mockServer = MockRestServiceServer.bindTo(builder).build();
-        service = new GeminiConversationService(props, builder, costLedger);
+        service = new GeminiConversationService(
+                "test-gemini-key", "https://gemini.test", "gemini-3.5-flash-lite", builder, costLedger);
     }
 
     @Test

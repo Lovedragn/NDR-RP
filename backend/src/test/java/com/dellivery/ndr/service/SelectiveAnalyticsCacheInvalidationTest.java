@@ -3,7 +3,6 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.ai.GeminiConversationService;
 import com.dellivery.ndr.ai.GeminiDecisionService;
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.BrandConfig;
 import com.dellivery.ndr.entity.Conversation;
 import com.dellivery.ndr.entity.RescueOutcome;
@@ -53,12 +52,11 @@ class SelectiveAnalyticsCacheInvalidationTest {
         RedisScratchpadService redis = mock(RedisScratchpadService.class);
         TemplateCatalogService templates = mock(TemplateCatalogService.class);
         ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
-        AppProperties props = new AppProperties();
 
         NdrIngestionService service = new NdrIngestionService(
                 shipmentRepo, convRepo, brandRepo, ledger, redis,
                 new PiiProtectionService(), templates, mock(TmsClient.class),
-                props, null, null, null, publisher
+                5, null, null, null, publisher
         );
 
         NdrWebhookPayload payload = new NdrWebhookPayload(
@@ -133,7 +131,6 @@ class SelectiveAnalyticsCacheInvalidationTest {
         ConversationLedger ledger = mock(ConversationLedger.class);
         TmsClient tms = mock(TmsClient.class);
         ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
-        AppProperties props = new AppProperties();
 
         Shipment shipment = new Shipment();
         shipment.setId(10L);
@@ -163,7 +160,8 @@ class SelectiveAnalyticsCacheInvalidationTest {
                 mock(GeminiConversationService.class),
                 tms,
                 new ObjectMapper(),
-                props,
+                5, "gemini-decision-2", "gemini-3.5-flash-lite",
+                0.85, 0.45, 0.50, 0.50, 10000L, 500L,
                 null, null, null,
                 publisher
         );
@@ -180,7 +178,6 @@ class SelectiveAnalyticsCacheInvalidationTest {
         ConversationRepository convRepo = mock(ConversationRepository.class);
         ShipmentRepository shipmentRepo = mock(ShipmentRepository.class);
         ApplicationEventPublisher publisher = mock(ApplicationEventPublisher.class);
-        AppProperties props = new AppProperties();
 
         Shipment shipment = new Shipment();
         shipment.setId(5L);
@@ -201,7 +198,7 @@ class SelectiveAnalyticsCacheInvalidationTest {
 
         SlaReminderScheduler scheduler = new SlaReminderScheduler(
                 convRepo, shipmentRepo, mock(ConversationLedger.class),
-                new TemplateCatalogService(), props, null, null, publisher
+                new TemplateCatalogService(), true, 240, 720, null, null, publisher
         );
 
         scheduler.stepConversationSlaForDemo(6L);

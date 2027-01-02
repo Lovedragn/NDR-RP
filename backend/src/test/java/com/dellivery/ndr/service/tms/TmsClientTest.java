@@ -1,7 +1,6 @@
 package com.dellivery.ndr.service.tms;
 
 import com.dellivery.ndr.cache.RedisScratchpadService;
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.IdempotencyRecord;
 import com.dellivery.ndr.repository.IdempotencyRecordRepository;
 import com.dellivery.ndr.service.tms.TmsModels.PaymentModeRequest;
@@ -39,7 +38,6 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 class TmsClientTest {
 
-    private AppProperties props;
     private MockRestServiceServer mockServer;
     private TmsClient tmsClient;
     private Map<String, IdempotencyRecord> store;
@@ -47,16 +45,9 @@ class TmsClientTest {
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
-        props = new AppProperties();
-        props.getTms().setBaseUrl("https://tms.test");
-        props.getTms().setApiKey("secret-bearer-token");
-        props.getTms().setMax5xxRetries(2);
-        props.getTms().setRetryInitialBackoffMs(10);
-        props.getRedis().setEnabled(false);
-
         ObjectProvider<StringRedisTemplate> emptyProvider = mock(ObjectProvider.class);
         when(emptyProvider.getIfAvailable()).thenReturn(null);
-        RedisScratchpadService redis = new RedisScratchpadService(props, emptyProvider);
+        RedisScratchpadService redis = new RedisScratchpadService(emptyProvider, false, 30, 60, 60);
 
         store = new ConcurrentHashMap<>();
         IdempotencyRecordRepository repo = mock(IdempotencyRecordRepository.class);
@@ -69,7 +60,9 @@ class TmsClientTest {
 
         RestClient.Builder builder = RestClient.builder();
         mockServer = MockRestServiceServer.bindTo(builder).build();
-        tmsClient = new TmsClient(builder, props, redis, repo, new ObjectMapper());
+        tmsClient = new TmsClient(
+                builder, "https://tms.test", "secret-bearer-token", 30, 2, 10,
+                redis, repo, new ObjectMapper(), null);
     }
 
     @Test

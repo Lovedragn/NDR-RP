@@ -4,7 +4,6 @@ import com.dellivery.ndr.ai.DecisionModels.DecisionResult;
 import com.dellivery.ndr.ai.DecisionModels.Intent;
 import com.dellivery.ndr.ai.GeminiConversationService;
 import com.dellivery.ndr.ai.GeminiDecisionService;
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.domain.ConversationStatus;
 import com.dellivery.ndr.entity.domain.LanguageSupport;
 import com.dellivery.ndr.entity.domain.PendingAction;
@@ -30,8 +29,9 @@ import com.dellivery.ndr.service.tms.TmsModels.RtoRequest;
 import com.dellivery.ndr.service.tms.TmsModels.TmsActionResult;
 import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -56,6 +56,7 @@ import java.util.Map;
  */
 @Slf4j
 @Service
+@RequiredArgsConstructor
 public class InboundTurnOrchestrator {
 
     private final ShipmentRepository shipmentRepo;
@@ -69,106 +70,28 @@ public class InboundTurnOrchestrator {
     private final GeminiConversationService conversationService;
     private final TmsClient tmsClient;
     private final ObjectMapper objectMapper;
-    private final AppProperties props;
+    @Value("${app.ndr.max-attempts}")
+    private final int maxAttempts;
+    @Value("${app.ai.decision-model}")
+    private final String decisionModel;
+    @Value("${app.ai.generative-model}")
+    private final String generativeModel;
+    @Value("${app.ai.decision-confidence-threshold}")
+    private final double decisionConfidenceThreshold;
+    @Value("${app.ai.opt-out-uncertain-threshold}")
+    private final double optOutUncertainThreshold;
+    @Value("${app.ai.reply-required-threshold}")
+    private final double replyRequiredThreshold;
+    @Value("${app.ai.generative-reply-threshold}")
+    private final double generativeReplyThreshold;
+    @Value("${app.tms.payment-url-wait-timeout-ms}")
+    private final long paymentUrlWaitTimeoutMs;
+    @Value("${app.tms.payment-url-poll-interval-ms}")
+    private final long paymentUrlPollIntervalMs;
     private final CityRepository cityRepo;
     private final LanguageRepository languageRepo;
     private final CodeLookupService codeLookup;
     private final ApplicationEventPublisher eventPublisher;
-
-    public InboundTurnOrchestrator(
-            ShipmentRepository shipmentRepo,
-            ConversationRepository conversationRepo,
-            ConversationLedger ledger,
-            StopDetectionService stopDetector,
-            PiiProtectionService pii,
-            DeliveryPolicyValidator policyValidator,
-            TemplateCatalogService templates,
-            GeminiDecisionService decisionService,
-            GeminiConversationService conversationService,
-            TmsClient tmsClient,
-            ObjectMapper objectMapper,
-            AppProperties props
-    ) {
-        this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
-                templates, decisionService, conversationService, tmsClient, objectMapper, props, null, null, null, null);
-    }
-
-    public InboundTurnOrchestrator(
-            ShipmentRepository shipmentRepo,
-            ConversationRepository conversationRepo,
-            ConversationLedger ledger,
-            StopDetectionService stopDetector,
-            PiiProtectionService pii,
-            DeliveryPolicyValidator policyValidator,
-            TemplateCatalogService templates,
-            GeminiDecisionService decisionService,
-            GeminiConversationService conversationService,
-            TmsClient tmsClient,
-            ObjectMapper objectMapper,
-            AppProperties props,
-            CityRepository cityRepo
-    ) {
-        this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
-                templates, decisionService, conversationService, tmsClient, objectMapper, props, cityRepo, null, null, null);
-    }
-
-    public InboundTurnOrchestrator(
-            ShipmentRepository shipmentRepo,
-            ConversationRepository conversationRepo,
-            ConversationLedger ledger,
-            StopDetectionService stopDetector,
-            PiiProtectionService pii,
-            DeliveryPolicyValidator policyValidator,
-            TemplateCatalogService templates,
-            GeminiDecisionService decisionService,
-            GeminiConversationService conversationService,
-            TmsClient tmsClient,
-            ObjectMapper objectMapper,
-            AppProperties props,
-            CityRepository cityRepo,
-            LanguageRepository languageRepo,
-            CodeLookupService codeLookup
-    ) {
-        this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
-                templates, decisionService, conversationService, tmsClient, objectMapper, props, cityRepo, languageRepo, codeLookup, null);
-    }
-
-    @Autowired
-    public InboundTurnOrchestrator(
-            ShipmentRepository shipmentRepo,
-            ConversationRepository conversationRepo,
-            ConversationLedger ledger,
-            StopDetectionService stopDetector,
-            PiiProtectionService pii,
-            DeliveryPolicyValidator policyValidator,
-            TemplateCatalogService templates,
-            GeminiDecisionService decisionService,
-            GeminiConversationService conversationService,
-            TmsClient tmsClient,
-            ObjectMapper objectMapper,
-            AppProperties props,
-            CityRepository cityRepo,
-            LanguageRepository languageRepo,
-            CodeLookupService codeLookup,
-            ApplicationEventPublisher eventPublisher
-    ) {
-        this.shipmentRepo = shipmentRepo;
-        this.conversationRepo = conversationRepo;
-        this.ledger = ledger;
-        this.stopDetector = stopDetector;
-        this.pii = pii;
-        this.policyValidator = policyValidator;
-        this.templates = templates;
-        this.decisionService = decisionService;
-        this.conversationService = conversationService;
-        this.tmsClient = tmsClient;
-        this.objectMapper = objectMapper;
-        this.props = props;
-        this.cityRepo = cityRepo;
-        this.languageRepo = languageRepo;
-        this.codeLookup = codeLookup;
-        this.eventPublisher = eventPublisher;
-    }
 
     @Transactional
     public TurnResponse handleCustomerTurn(TurnRequest request) {
@@ -221,10 +144,10 @@ public class InboundTurnOrchestrator {
         }
 
         // (4) attempt_no > max -> deterministic auto-RTO (0 AI)
-        if (shipment.getAttemptNo() > props.getNdr().getMaxAttempts()) {
+        if (shipment.getAttemptNo() > maxAttempts) {
             String key = "AUTO-RTO-MAX-ATTEMPTS-" + shipment.getAwb();
             log.info("[TURN] Auto-RTO triggered for max attempts awb={} attemptNo={} max={} key={}",
-                    shipment.getAwb(), shipment.getAttemptNo(), props.getNdr().getMaxAttempts(), key);
+                    shipment.getAwb(), shipment.getAttemptNo(), maxAttempts, key);
             tmsClient.triggerRto(shipment.getAwb(),
                     new RtoRequest("MAX_ATTEMPTS_EXCEEDED", "Auto RTO after attempt " + shipment.getAttemptNo()), key);
             conv.setStatus(ConversationStatus.RESOLVED);
@@ -302,17 +225,17 @@ public class InboundTurnOrchestrator {
 
         // High-confidence natural-language opt-out vs uncertain disambiguation
         if (decision.intent() == Intent.OPT_OUT_REQUEST) {
-            if (decision.optOutProbability() >= props.getAi().getDecisionConfidenceThreshold()) {
+            if (decision.optOutProbability() >= decisionConfidenceThreshold) {
                 return executeOptOut(shipment, conv, "AI_OPT_OUT_REQUEST");
             }
-            if (decision.optOutProbability() >= props.getAi().getOptOutUncertainThreshold()) {
+            if (decision.optOutProbability() >= optOutUncertainThreshold) {
                 String prompt = templates.optOutDisambiguation(replyLang);
                 conv.setStatus(ConversationStatus.WAITING_FOR_CONFIRMATION);
                 setPendingAction(conv, PendingAction.OPT_OUT_DISAMBIGUATION.name());
                 conv.setUpdatedAt(Instant.now());
                 conversationRepo.save(conv);
                 saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_OPT_OUT_DISAMBIGUATION",
-                        props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
+                        decisionModel, BigDecimal.valueOf(decision.confidence()));
                 return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                         prompt, "OPT_OUT_DISAMBIGUATION", aiCalls, replyLang, true, PendingAction.OPT_OUT_DISAMBIGUATION.name());
             }
@@ -331,7 +254,7 @@ public class InboundTurnOrchestrator {
             shipmentRepo.save(shipment);
             notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason.SHIPMENT_STATUS_UPDATED);
             saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", closing, "TPL_ESCALATION_CLOSING",
-                    props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
+                    decisionModel, BigDecimal.valueOf(decision.confidence()));
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "CONVERSATION_ESCALATED", "AI_GATE",
                     "Escalated calmly due to " + reason);
             return new TurnResponse(conv.getId(), shipment.getAwb(), ConversationStatus.ESCALATED.name(),
@@ -366,7 +289,7 @@ public class InboundTurnOrchestrator {
             String prompt = buildConfirmationPrompt("RTO", replyLang,
                     "Please confirm: do you want us to cancel and return shipment " + shipment.getAwb() + " to origin (RTO)?");
             saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_RTO",
-                    props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
+                    decisionModel, BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "CONFIRM_RTO", aiCalls, replyLang, true, PendingAction.RTO.name());
         }
@@ -381,7 +304,7 @@ public class InboundTurnOrchestrator {
             String prompt = "Thank you for letting us know. Could a family member have placed this order? "
                     + "If not, please reply YES to confirm returning shipment " + shipment.getAwb() + " to origin (RTO).";
             saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_NOT_ORDERED_CONFIRM",
-                    props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
+                    decisionModel, BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "NOT_ORDERED_CHECK", aiCalls, replyLang, true, PendingAction.RTO.name());
         }
@@ -395,7 +318,7 @@ public class InboundTurnOrchestrator {
             conversationRepo.save(conv);
             String prompt = "Please confirm: switch shipment " + shipment.getAwb() + " from COD to prepaid payment mode? Reply YES to confirm.";
             saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_PREPAID",
-                    props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
+                    decisionModel, BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "CONFIRM_PREPAID", aiCalls, replyLang, true, PendingAction.PREPAID_SWITCH.name());
         }
@@ -411,7 +334,7 @@ public class InboundTurnOrchestrator {
             conversationRepo.save(conv);
             String prompt = templates.addressDetailsPrompt(replyLang);
             saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_ADDRESS_DETAILS_PROMPT",
-                    props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
+                    decisionModel, BigDecimal.valueOf(decision.confidence()));
             return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                     prompt, "ADDRESS_UPDATE_DETAILS", aiCalls, replyLang, false, null);
         }
@@ -441,14 +364,14 @@ public class InboundTurnOrchestrator {
                 String prompt = nightNote + "Please confirm: reschedule shipment " + shipment.getAwb()
                         + " for " + date + " (" + slot + " slot)? Reply YES to confirm.";
                 saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", prompt, "TPL_CONFIRM_REATTEMPT",
-                        props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
+                        decisionModel, BigDecimal.valueOf(decision.confidence()));
                 return new TurnResponse(conv.getId(), shipment.getAwb(), conv.getStatus().name(),
                         prompt, "CONFIRM_REATTEMPT", aiCalls, replyLang, true, PendingAction.REATTEMPT.name());
             }
         }
 
         // (8.5) No-Reply Turn gate: suppress pure closing acknowledgments without reopening RESOLVED conversations
-        double replyRequiredThreshold = props.getAi().getReplyRequiredThreshold();
+        double replyRequiredThreshold = this.replyRequiredThreshold;
         if (decision.intent() == Intent.UNKNOWN && decision.shouldSuppressReply(replyRequiredThreshold)) {
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "NO_REPLY_TURN", "AI_GATE",
                     String.format(Locale.ROOT,
@@ -469,14 +392,14 @@ public class InboundTurnOrchestrator {
 
         String fallbackOrAiReply;
         String tplKey = null;
-        String modelUsed = props.getAi().getDecisionModel();
-        if (decision.shouldInvokeGenerativeReply(props.getAi().getGenerativeReplyThreshold())) {
+        String modelUsed = decisionModel;
+        if (decision.shouldInvokeGenerativeReply(generativeReplyThreshold)) {
             fallbackOrAiReply = conversationService.generateReply(
                     conv.getId(), shipment.getAwb(), replyLang, redactedText,
                     sharedContext + ", intent=" + decision.intent().name(),
                     recentHistory);
             aiCalls++;
-            modelUsed = props.getAi().getGenerativeModel();
+            modelUsed = generativeModel;
         } else {
             fallbackOrAiReply = templates.clarificationFallback(replyLang);
             tplKey = "TPL_CLARIFICATION_FALLBACK";
@@ -760,11 +683,11 @@ public class InboundTurnOrchestrator {
     }
 
     private String waitForPaymentUrl(String awb) {
-        long timeoutMs = Math.max(0L, props.getTms().getPaymentUrlWaitTimeoutMs());
+        long timeoutMs = Math.max(0L, paymentUrlWaitTimeoutMs);
         if (timeoutMs == 0L) {
             return null;
         }
-        long intervalMs = Math.max(25L, props.getTms().getPaymentUrlPollIntervalMs());
+        long intervalMs = Math.max(25L, paymentUrlPollIntervalMs);
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline && !Thread.currentThread().isInterrupted()) {
             try {

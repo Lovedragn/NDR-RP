@@ -1,6 +1,5 @@
 package com.dellivery.ndr.controller;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.dellivery.ndr.service.NdrPayloadParser;
 import com.dellivery.ndr.service.NdrPayloadParser.ParsedNdr;
@@ -11,6 +10,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -35,17 +35,21 @@ import java.util.Locale;
 public class WebhookController {
 
     private final NdrQueueService queueService;
-    private final AppProperties props;
+    private final String webhookSecret;
     private final NdrPayloadParser parser;
 
     public WebhookController(NdrQueueService queueService) {
-        this(queueService, new AppProperties(), new ObjectMapper());
+        this(queueService, "", new ObjectMapper());
     }
 
     @Autowired
-    public WebhookController(NdrQueueService queueService, AppProperties props, ObjectMapper objectMapper) {
+    public WebhookController(
+            NdrQueueService queueService,
+            @Value("${app.tms.webhook-secret}") String webhookSecret,
+            ObjectMapper objectMapper
+    ) {
         this.queueService = queueService;
-        this.props = props;
+        this.webhookSecret = webhookSecret;
         this.parser = new NdrPayloadParser(objectMapper);
     }
 
@@ -108,7 +112,7 @@ public class WebhookController {
     }
 
     private boolean isAuthorized(byte[] rawBody, String tmsSignature, String webhookSignature, String webhookSecret) {
-        String configuredSecret = props.getTms().getWebhookSecret();
+        String configuredSecret = this.webhookSecret;
         if (configuredSecret == null || configuredSecret.isBlank()) {
             return true;
         }

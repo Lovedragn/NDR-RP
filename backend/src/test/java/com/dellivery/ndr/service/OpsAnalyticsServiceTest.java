@@ -1,7 +1,6 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.ai.AiCostLedgerService;
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.cache.RedisScratchpadService;
@@ -131,9 +130,13 @@ class OpsAnalyticsServiceTest {
 
         BrandConfigRepository brandRepo = mock(BrandConfigRepository.class);
         when(brandRepo.findAll()).thenReturn(List.of());
-        AppProperties props = new AppProperties();
-        props.getPricing().setUsdToInr(new BigDecimal("85.00"));
-        AiCostLedgerService costLedger = new AiCostLedgerService(props, mock(AiUsageLogRepository.class));
+        AiCostLedgerService costLedger = new AiCostLedgerService(
+                mock(AiUsageLogRepository.class), null, null,
+                "gemini-decision-2", "gemini-3.5-flash-lite",
+                new BigDecimal("0.10"), new BigDecimal("0.30"),
+                new BigDecimal("0.03"), new BigDecimal("2.50"),
+                new BigDecimal("85.00")
+        );
 
         OpsAnalyticsService analytics = new OpsAnalyticsService(jdbc, brandRepo, costLedger, null, null);
 

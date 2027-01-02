@@ -1,6 +1,5 @@
 package com.dellivery.ndr.service;
 
-import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.domain.NdrReasonCode;
 import com.dellivery.ndr.entity.NdrEventLog;
 import com.dellivery.ndr.entity.NdrSyncBatch;
@@ -16,6 +15,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -55,9 +55,16 @@ public class NdrQueueService {
     private final JdbcTemplate jdbcTemplate;
     private final NdrIngestionService ingestionService;
     private final ObjectMapper objectMapper;
-    private final AppProperties props;
     private final Clock clock;
     private final ApplicationEventPublisher eventPublisher;
+    @Value("${app.queue.name}")
+    private final String queueName;
+    @Value("${app.queue.worker-threads}")
+    private final int workerThreads;
+    @Value("${app.queue.max-retries}")
+    private final int maxRetries;
+    @Value("${app.queue.visibility-timeout-seconds}")
+    private final int visibilityTimeoutSeconds;
 
     /**
      * Consumer-side deduplication key: {awb_number}_{attempt_number} (ADR-0008).
@@ -183,14 +190,14 @@ public class NdrQueueService {
         if (isPaused()) {
             return false;
         }
-        int vtSeconds = Math.max(1, props.getQueue().getVisibilityTimeoutSeconds());
+        int vtSeconds = Math.max(1, visibilityTimeoutSeconds);
         List<PgmqMessage> messages = pgmqClient.read(queueName(), vtSeconds, 1);
         if (messages.isEmpty()) {
             return false;
         }
 
         PgmqMessage msg = messages.getFirst();
-        int maxRetries = Math.max(1, props.getQueue().getMaxRetries());
+        int maxRetries = Math.max(1, this.maxRetries);
         QueuedNdrEnvelope envelope = deserializeEnvelope(msg.message());
         String awb = envelope.awb() == null ? "" : envelope.awb().trim();
         int attemptNo = envelope.attemptNo() > 0 ? envelope.attemptNo() : 1;
@@ -305,7 +312,7 @@ public class NdrQueueService {
 
     public QueueSnapshot getSnapshot() {
         boolean paused = isPaused();
-        int workerThreads = Math.max(1, props.getQueue().getWorkerThreads());
+        int workerThreads = Math.max(1, this.workerThreads);
         Instant now = clock.instant();
 
         List<PgmqMessage> activeMsgs = pgmqClient.peekQueue(queueName(), 100);
@@ -424,7 +431,7 @@ public class NdrQueueService {
     }
 
     private String queueName() {
-        return props.getQueue().getName();
+        return queueName;
     }
 
     private static String truncate(String s, int maxLen) {
