@@ -9,6 +9,8 @@ import org.springframework.context.SmartLifecycle;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.event.TransactionPhase;
+import org.springframework.transaction.event.TransactionalEventListener;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.time.Clock;
@@ -169,7 +171,7 @@ public class OpsSseService implements SmartLifecycle {
         notifyQueueChanged();
     }
 
-    @EventListener(AnalyticsDirtyEvent.class)
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT, fallbackExecution = true)
     public void onAnalyticsDirty(AnalyticsDirtyEvent event) {
         notifyAnalyticsDirty();
     }

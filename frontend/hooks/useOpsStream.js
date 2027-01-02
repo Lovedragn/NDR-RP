@@ -22,24 +22,25 @@ export function useOpsStream({
 } = {}) {
   const [status, setStatus] = useState("idle");
   const controllerRef = useRef(null);
-  const handlersRef = useRef({
-    onQueueSnapshot,
-    onAnalyticsDirty,
-    onHeartbeat,
-    onEvent,
-    onUnauthorized,
-    onError
-  });
 
   // Update callbacks in place without tearing down the live stream.
-  handlersRef.current = {
+  useEffect(() => {
+    controllerRef.current?.updateHandlers({
+      onQueueSnapshot,
+      onAnalyticsDirty,
+      onHeartbeat,
+      onEvent,
+      onUnauthorized,
+      onError
+    });
+  }, [
     onQueueSnapshot,
     onAnalyticsDirty,
     onHeartbeat,
     onEvent,
     onUnauthorized,
     onError
-  };
+  ]);
 
   useEffect(() => {
     if (!token || !enabled) {
@@ -54,16 +55,12 @@ export function useOpsStream({
     const controller = createOpsStreamController({
       requestTicket: () => client.getSseTicket(),
       buildUrl: (ticket) => client.getStreamUrl(ticket),
-      onQueueSnapshot: (data, event) =>
-        handlersRef.current.onQueueSnapshot?.(data, event),
-      onAnalyticsDirty: (data, event) =>
-        handlersRef.current.onAnalyticsDirty?.(data, event),
-      onHeartbeat: (data, event) =>
-        handlersRef.current.onHeartbeat?.(data, event),
-      onEvent: (name, data, event) =>
-        handlersRef.current.onEvent?.(name, data, event),
-      onUnauthorized: (err) => handlersRef.current.onUnauthorized?.(err),
-      onError: (err) => handlersRef.current.onError?.(err),
+      onQueueSnapshot,
+      onAnalyticsDirty,
+      onHeartbeat,
+      onEvent,
+      onUnauthorized,
+      onError,
       onStatusChange: (nextStatus) => setStatus(nextStatus)
     });
 
@@ -76,6 +73,9 @@ export function useOpsStream({
         controllerRef.current = null;
       }
     };
+    // Callback updates are synced via updateHandlers() above so changing
+    // inline handlers or active dashboard tab never tears down the stream.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, client, enabled]);
 
   return { status };
