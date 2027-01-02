@@ -16,7 +16,9 @@ import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.LanguageRepository;
 import com.dellivery.ndr.repository.NdrReasonRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
+import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import com.dellivery.ndr.service.safety.PiiProtectionService;
 import com.dellivery.ndr.service.safety.TemplateCatalogService;
 import com.dellivery.ndr.service.tms.TmsClient;
@@ -47,6 +49,7 @@ public class NdrIngestionService {
     private final CityRepository cityRepo;
     private final NdrReasonRepository reasonRepo;
     private final LanguageRepository languageRepo;
+    private final ApplicationEventPublisher eventPublisher;
 
     public NdrIngestionService(
             ShipmentRepository shipmentRepo,
@@ -59,7 +62,7 @@ public class NdrIngestionService {
             TmsClient tmsClient,
             AppProperties props
     ) {
-        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, null, null, null);
+        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, null, null, null, null);
     }
 
     public NdrIngestionService(
@@ -75,7 +78,24 @@ public class NdrIngestionService {
             CityRepository cityRepo,
             NdrReasonRepository reasonRepo
     ) {
-        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, cityRepo, reasonRepo, null);
+        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, cityRepo, reasonRepo, null, null);
+    }
+
+    public NdrIngestionService(
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            BrandConfigRepository brandRepo,
+            ConversationLedger ledger,
+            RedisScratchpadService redis,
+            PiiProtectionService pii,
+            TemplateCatalogService templates,
+            TmsClient tmsClient,
+            AppProperties props,
+            CityRepository cityRepo,
+            NdrReasonRepository reasonRepo,
+            LanguageRepository languageRepo
+    ) {
+        this(shipmentRepo, conversationRepo, brandRepo, ledger, redis, pii, templates, tmsClient, props, cityRepo, reasonRepo, languageRepo, null);
     }
 
     @Autowired
@@ -91,7 +111,8 @@ public class NdrIngestionService {
             AppProperties props,
             CityRepository cityRepo,
             NdrReasonRepository reasonRepo,
-            LanguageRepository languageRepo
+            LanguageRepository languageRepo,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
@@ -105,6 +126,7 @@ public class NdrIngestionService {
         this.cityRepo = cityRepo;
         this.reasonRepo = reasonRepo;
         this.languageRepo = languageRepo;
+        this.eventPublisher = eventPublisher;
     }
 
     private String ensureCity(String cityName) {
@@ -186,6 +208,7 @@ public class NdrIngestionService {
         }
         shipment.setUpdatedAt(Instant.now());
         shipment = shipmentRepo.save(shipment);
+        notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason.NDR_INGESTED);
 
         // Always open a new conversation linked to the same Shipment on later NDR attempt
         Conversation conv = new Conversation();
@@ -220,6 +243,7 @@ public class NdrIngestionService {
             }
             shipment.setUpdatedAt(Instant.now());
             shipmentRepo.save(shipment);
+            notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason.SHIPMENT_STATUS_UPDATED);
 
             ledger.recordOutcome(shipment, conv, "RTO_AUTO_MAX_ATTEMPTS", "RTO", key);
 
@@ -263,6 +287,17 @@ public class NdrIngestionService {
 
     private void saveOutboundMessage(Conversation conv, String awb, String tplKey, String body) {
         ledger.appendMessage(conv, awb, "OUTBOUND", "BOT", "TEXT", body, tplKey, null, null);
+    }
+
+    private void notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason reason) {
+        if (eventPublisher == null) {
+            return;
+        }
+        try {
+            eventPublisher.publishEvent(new AnalyticsDirtyEvent(reason));
+        } catch (Exception ex) {
+            log.warn("[ANALYTICS] Non-blocking analytics dirty notification failed for reason={}: {}", reason, ex.getMessage());
+        }
     }
 
     private BrandConfig ensureBrandConfig(String rawBrandName) {

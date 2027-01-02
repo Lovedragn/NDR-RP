@@ -4,6 +4,8 @@ import com.dellivery.ndr.ai.AiCostLedgerService;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
 import com.dellivery.ndr.repository.BrandConfigRepository;
+import com.dellivery.ndr.cache.RedisScratchpadService;
+import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -16,6 +18,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class OpsAnalyticsServiceTest {
@@ -185,5 +188,21 @@ class OpsAnalyticsServiceTest {
         assertEquals(2L, byReason.get("ADDRESS_ISSUE"));
         assertEquals(1L, byReason.get("COD_NOT_READY"));
         assertFalse(byReason.containsKey("CUSTOMER_UNAVAILABLE"));
+    }
+
+    @Test
+    void onAnalyticsDirtyEvictsOnlySummaryCacheKey() {
+        RedisScratchpadService redis = mock(RedisScratchpadService.class);
+        OpsAnalyticsService analytics = new OpsAnalyticsService(
+                mock(JdbcTemplate.class),
+                mock(BrandConfigRepository.class),
+                mock(AiCostLedgerService.class),
+                redis,
+                null
+        );
+
+        analytics.onAnalyticsDirty(new AnalyticsDirtyEvent(AnalyticsDirtyEvent.Reason.NDR_INGESTED));
+
+        verify(redis).evictKey(OpsAnalyticsService.CACHE_KEY_SUMMARY);
     }
 }

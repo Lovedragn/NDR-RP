@@ -59,6 +59,7 @@ class QueueSseIntegrationTest {
 
     static class RecordingQueueListener {
         final List<QueueChangedEvent.Reason> reasons = new CopyOnWriteArrayList<>();
+        final List<AnalyticsDirtyEvent.Reason> analyticsReasons = new CopyOnWriteArrayList<>();
         volatile boolean failNext;
 
         @EventListener(QueueChangedEvent.class)
@@ -69,8 +70,14 @@ class QueueSseIntegrationTest {
             }
         }
 
+        @EventListener(AnalyticsDirtyEvent.class)
+        void onAnalyticsDirty(AnalyticsDirtyEvent event) {
+            analyticsReasons.add(event.reason());
+        }
+
         void clear() {
             reasons.clear();
+            analyticsReasons.clear();
             failNext = false;
         }
     }
@@ -228,6 +235,7 @@ class QueueSseIntegrationTest {
         assertEquals(1L, afterDuplicate.counts().get("QUEUED"));
         assertEquals(0L, afterDuplicate.counts().get("FAILED"));
         assertEquals(1L, afterDuplicate.counts().get("COMPLETED"));
+        assertTrue(listener.analyticsReasons.isEmpty(), "Queue-only events must not emit analytics.dirty");
     }
 
     @Test

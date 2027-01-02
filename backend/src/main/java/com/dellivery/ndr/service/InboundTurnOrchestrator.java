@@ -28,9 +28,11 @@ import com.dellivery.ndr.service.tms.TmsModels.PincodeServiceability;
 import com.dellivery.ndr.service.tms.TmsModels.ReattemptRequest;
 import com.dellivery.ndr.service.tms.TmsModels.RtoRequest;
 import com.dellivery.ndr.service.tms.TmsModels.TmsActionResult;
+import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -71,6 +73,7 @@ public class InboundTurnOrchestrator {
     private final CityRepository cityRepo;
     private final LanguageRepository languageRepo;
     private final CodeLookupService codeLookup;
+    private final ApplicationEventPublisher eventPublisher;
 
     public InboundTurnOrchestrator(
             ShipmentRepository shipmentRepo,
@@ -87,7 +90,7 @@ public class InboundTurnOrchestrator {
             AppProperties props
     ) {
         this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
-                templates, decisionService, conversationService, tmsClient, objectMapper, props, null, null, null);
+                templates, decisionService, conversationService, tmsClient, objectMapper, props, null, null, null, null);
     }
 
     public InboundTurnOrchestrator(
@@ -106,7 +109,28 @@ public class InboundTurnOrchestrator {
             CityRepository cityRepo
     ) {
         this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
-                templates, decisionService, conversationService, tmsClient, objectMapper, props, cityRepo, null, null);
+                templates, decisionService, conversationService, tmsClient, objectMapper, props, cityRepo, null, null, null);
+    }
+
+    public InboundTurnOrchestrator(
+            ShipmentRepository shipmentRepo,
+            ConversationRepository conversationRepo,
+            ConversationLedger ledger,
+            StopDetectionService stopDetector,
+            PiiProtectionService pii,
+            DeliveryPolicyValidator policyValidator,
+            TemplateCatalogService templates,
+            GeminiDecisionService decisionService,
+            GeminiConversationService conversationService,
+            TmsClient tmsClient,
+            ObjectMapper objectMapper,
+            AppProperties props,
+            CityRepository cityRepo,
+            LanguageRepository languageRepo,
+            CodeLookupService codeLookup
+    ) {
+        this(shipmentRepo, conversationRepo, ledger, stopDetector, pii, policyValidator,
+                templates, decisionService, conversationService, tmsClient, objectMapper, props, cityRepo, languageRepo, codeLookup, null);
     }
 
     @Autowired
@@ -125,7 +149,8 @@ public class InboundTurnOrchestrator {
             AppProperties props,
             CityRepository cityRepo,
             LanguageRepository languageRepo,
-            CodeLookupService codeLookup
+            CodeLookupService codeLookup,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.shipmentRepo = shipmentRepo;
         this.conversationRepo = conversationRepo;
@@ -142,6 +167,7 @@ public class InboundTurnOrchestrator {
         this.cityRepo = cityRepo;
         this.languageRepo = languageRepo;
         this.codeLookup = codeLookup;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -207,6 +233,7 @@ public class InboundTurnOrchestrator {
             conversationRepo.save(conv);
             shipment.setStatus("RTO_INITIATED");
             shipmentRepo.save(shipment);
+            notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason.SHIPMENT_STATUS_UPDATED);
             saveOutcome(shipment, conv, "RTO_AUTO_MAX_ATTEMPTS", "RTO", key);
             String reply = "Your shipment has exceeded maximum delivery attempts and is being returned to origin (RTO).";
             saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", reply, "TPL_AUTO_RTO", null, null);
@@ -302,6 +329,7 @@ public class InboundTurnOrchestrator {
             conversationRepo.save(conv);
             shipment.setStatus("ESCALATED");
             shipmentRepo.save(shipment);
+            notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason.SHIPMENT_STATUS_UPDATED);
             saveMessage(shipment, conv, "OUTBOUND", "BOT", "TEXT", closing, "TPL_ESCALATION_CLOSING",
                     props.getAi().getDecisionModel(), BigDecimal.valueOf(decision.confidence()));
             recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "CONVERSATION_ESCALATED", "AI_GATE",
@@ -565,6 +593,7 @@ public class InboundTurnOrchestrator {
         shipment.setStatus("OPTED_OUT");
         shipment.setUpdatedAt(Instant.now());
         shipmentRepo.save(shipment);
+        notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason.SHIPMENT_STATUS_UPDATED);
 
         conv.setStatus(ConversationStatus.OPTED_OUT);
         conv.setHumanTakeover(false);
@@ -654,6 +683,7 @@ public class InboundTurnOrchestrator {
         shipment.setStatus(result.success() ? outcomeLabel : "ACTION_FAILED");
         shipment.setUpdatedAt(Instant.now());
         shipmentRepo.save(shipment);
+        notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason.SHIPMENT_STATUS_UPDATED);
 
         if (result.success()) {
             saveOutcome(shipment, conv, outcomeLabel, action.name(), key);
@@ -699,6 +729,17 @@ public class InboundTurnOrchestrator {
 
     private void saveOutcome(Shipment shipment, Conversation conv, String outcomeLabel, String actionTaken, String idempotencyKey) {
         ledger.recordOutcome(shipment, conv, outcomeLabel, actionTaken, idempotencyKey);
+    }
+
+    private void notifyAnalyticsDirty(AnalyticsDirtyEvent.Reason reason) {
+        if (eventPublisher == null) {
+            return;
+        }
+        try {
+            eventPublisher.publishEvent(new AnalyticsDirtyEvent(reason));
+        } catch (Exception ex) {
+            log.warn("[ANALYTICS] Non-blocking analytics dirty notification failed for reason={}: {}", reason, ex.getMessage());
+        }
     }
 
     private void saveMessage(Shipment shipment, Conversation conv, String dir, String sender, String contentType,

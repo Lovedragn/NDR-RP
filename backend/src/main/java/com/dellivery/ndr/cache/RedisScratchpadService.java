@@ -284,6 +284,17 @@ public class RedisScratchpadService {
         }
     }
 
+    public void evictKey(String key) {
+        if (redisTemplate == null || key == null || key.isBlank()) {
+            return;
+        }
+        try {
+            redisTemplate.delete(key);
+        } catch (Exception ex) {
+            log.warn("Redis cache eviction failed for key={}: {}", key, ex.getMessage());
+        }
+    }
+
     public List<String> activeKeysHint() {
         return List.of(
                 "ndr:lock:<awb>:<eventId>",

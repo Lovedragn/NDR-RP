@@ -11,10 +11,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class RedisScratchpadServiceTest {
@@ -119,5 +122,40 @@ class RedisScratchpadServiceTest {
 
         assertEquals(List.of("CUSTOMER: line 1  line 2"),
                 service.getRecentConversationTurns("AWB-2", 5L).orElseThrow());
+    }
+
+    @Test
+    void evictKeyDeletesSingleKeyFromRedis() {
+        AppProperties props = new AppProperties();
+        props.getRedis().setEnabled(true);
+        StringRedisTemplate template = mock(StringRedisTemplate.class);
+        RedisScratchpadService service = new RedisScratchpadService(props, providerOf(template));
+
+        service.evictKey("ndr:analytics:summary");
+
+        verify(template).delete("ndr:analytics:summary");
+    }
+
+    @Test
+    void evictKeyIgnoresNullBlankDisabledAndSwallowsRedisErrors() {
+        AppProperties disabledProps = new AppProperties();
+        disabledProps.getRedis().setEnabled(false);
+        StringRedisTemplate unusedTemplate = mock(StringRedisTemplate.class);
+        RedisScratchpadService disabledService = new RedisScratchpadService(disabledProps, providerOf(unusedTemplate));
+        assertDoesNotThrow(() -> disabledService.evictKey("ndr:analytics:summary"));
+        verifyNoInteractions(unusedTemplate);
+
+        AppProperties enabledProps = new AppProperties();
+        enabledProps.getRedis().setEnabled(true);
+        StringRedisTemplate template = mock(StringRedisTemplate.class);
+        RedisScratchpadService service = new RedisScratchpadService(enabledProps, providerOf(template));
+
+        assertDoesNotThrow(() -> service.evictKey(null));
+        assertDoesNotThrow(() -> service.evictKey("   "));
+        verify(template, never()).delete(org.mockito.ArgumentMatchers.anyString());
+
+        when(template.delete("ndr:analytics:summary")).thenThrow(new RuntimeException("redis down"));
+        assertDoesNotThrow(() -> service.evictKey("ndr:analytics:summary"));
+        verify(template).delete("ndr:analytics:summary");
     }
 }

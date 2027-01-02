@@ -17,7 +17,10 @@ import com.dellivery.ndr.repository.MessageRepository;
 import com.dellivery.ndr.repository.MessageTemplateRepository;
 import com.dellivery.ndr.repository.RescueOutcomeRepository;
 import com.dellivery.ndr.repository.ShipmentEventRepository;
+import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -35,6 +38,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * - Redacted history reads cache-aside from Redis and hydrate from the last 12 DB messages on miss.
  * - Every RescueOutcome computes AI cost/call rollups consistently from ai_usage_logs.
  */
+@Slf4j
 @Service
 public class ConversationLedger {
 
@@ -47,6 +51,7 @@ public class ConversationLedger {
     private final MessageTemplateRepository templateRepo;
     private final LanguageRepository languageRepo;
     private final CodeLookupService codeLookup;
+    private final ApplicationEventPublisher eventPublisher;
     private final Map<String, Short> templateIdCache = new ConcurrentHashMap<>();
     private final Set<String> registeredModels = ConcurrentHashMap.newKeySet();
 
@@ -57,7 +62,7 @@ public class ConversationLedger {
             AiUsageLogRepository aiUsageRepo,
             RedisScratchpadService redis
     ) {
-        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null, null, null);
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, null, null, null, null, null);
     }
 
     public ConversationLedger(
@@ -69,7 +74,21 @@ public class ConversationLedger {
             AiModelRepository aiModelRepo,
             MessageTemplateRepository templateRepo
     ) {
-        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, aiModelRepo, templateRepo, null, null);
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, aiModelRepo, templateRepo, null, null, null);
+    }
+
+    public ConversationLedger(
+            MessageRepository messageRepo,
+            ShipmentEventRepository eventRepo,
+            RescueOutcomeRepository outcomeRepo,
+            AiUsageLogRepository aiUsageRepo,
+            RedisScratchpadService redis,
+            AiModelRepository aiModelRepo,
+            MessageTemplateRepository templateRepo,
+            LanguageRepository languageRepo,
+            CodeLookupService codeLookup
+    ) {
+        this(messageRepo, eventRepo, outcomeRepo, aiUsageRepo, redis, aiModelRepo, templateRepo, languageRepo, codeLookup, null);
     }
 
     @Autowired
@@ -82,7 +101,8 @@ public class ConversationLedger {
             AiModelRepository aiModelRepo,
             MessageTemplateRepository templateRepo,
             LanguageRepository languageRepo,
-            CodeLookupService codeLookup
+            CodeLookupService codeLookup,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.messageRepo = messageRepo;
         this.eventRepo = eventRepo;
@@ -93,6 +113,7 @@ public class ConversationLedger {
         this.templateRepo = templateRepo;
         this.languageRepo = languageRepo;
         this.codeLookup = codeLookup;
+        this.eventPublisher = eventPublisher;
     }
 
     private void ensureLanguageExists(String code) {
@@ -256,6 +277,13 @@ public class ConversationLedger {
                 : Math.max(0L, Duration.between(conv.getCreatedAt(), Instant.now()).getSeconds());
         outcome.setResolutionSeconds(resSeconds);
         outcomeRepo.save(outcome);
+        if (eventPublisher != null) {
+            try {
+                eventPublisher.publishEvent(new AnalyticsDirtyEvent(AnalyticsDirtyEvent.Reason.OUTCOME_RECORDED));
+            } catch (Exception ex) {
+                log.warn("[ANALYTICS] Non-blocking analytics dirty notification failed: {}", ex.getMessage());
+            }
+        }
         return outcome;
     }
 }

@@ -38,6 +38,7 @@ public class OpsSseService implements SmartLifecycle {
     public static final long DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000L;
 
     public static final String EVENT_QUEUE_SNAPSHOT = "queue.snapshot";
+    public static final String EVENT_ANALYTICS_DIRTY = "analytics.dirty";
     public static final String EVENT_HEARTBEAT = "heartbeat";
 
     private final Supplier<QueueSnapshot> snapshotSupplier;
@@ -53,6 +54,7 @@ public class OpsSseService implements SmartLifecycle {
     private final AtomicReference<String> cachedSnapshotJson = new AtomicReference<>();
     private final Object cacheLock = new Object();
     private final AtomicBoolean dirty = new AtomicBoolean(false);
+    private final AtomicBoolean analyticsDirty = new AtomicBoolean(false);
     private final AtomicBoolean running = new AtomicBoolean(false);
 
     private volatile ScheduledExecutorService scheduler;
@@ -165,6 +167,45 @@ public class OpsSseService implements SmartLifecycle {
     @EventListener(QueueChangedEvent.class)
     public void onQueueChanged(QueueChangedEvent event) {
         notifyQueueChanged();
+    }
+
+    @EventListener(AnalyticsDirtyEvent.class)
+    public void onAnalyticsDirty(AnalyticsDirtyEvent event) {
+        notifyAnalyticsDirty();
+    }
+
+    /**
+     * Non-blocking dirty signal for analytics cache invalidation. Rapid bursts within
+     * {@code debounceMs} coalesce into a single lightweight {@code analytics.dirty} SSE push.
+     */
+    public void notifyAnalyticsDirty() {
+        try {
+            if (!analyticsDirty.compareAndSet(false, true)) {
+                return;
+            }
+            ScheduledExecutorService activeScheduler = this.scheduler;
+            if (activeScheduler == null || activeScheduler.isShutdown()) {
+                analyticsDirty.set(false);
+                return;
+            }
+            activeScheduler.schedule(this::flushAnalyticsDirtySafely, debounceMs, TimeUnit.MILLISECONDS);
+        } catch (Exception ex) {
+            analyticsDirty.set(false);
+            log.warn("[SSE] Failed to schedule debounced analytics.dirty notification: {}", ex.getMessage());
+        }
+    }
+
+    private void flushAnalyticsDirtySafely() {
+        analyticsDirty.set(false);
+        try {
+            if (clients.isEmpty()) {
+                return;
+            }
+            String payload = "{\"ts\":\"" + clock.instant() + "\"}";
+            enqueueBroadcast(EVENT_ANALYTICS_DIRTY, payload);
+        } catch (Exception ex) {
+            log.warn("[SSE] Failed to enqueue analytics.dirty event: {}", ex.getMessage());
+        }
     }
 
     /**

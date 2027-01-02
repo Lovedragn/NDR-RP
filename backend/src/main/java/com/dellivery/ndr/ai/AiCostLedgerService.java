@@ -5,8 +5,10 @@ import com.dellivery.ndr.entity.AiModel;
 import com.dellivery.ndr.entity.AiUsageLog;
 import com.dellivery.ndr.repository.AiModelRepository;
 import com.dellivery.ndr.repository.AiUsageLogRepository;
+import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -26,17 +28,28 @@ public class AiCostLedgerService {
     private final AppProperties props;
     private final AiUsageLogRepository usageRepo;
     private final AiModelRepository aiModelRepo;
+    private final ApplicationEventPublisher eventPublisher;
     private final Set<String> registeredModels = ConcurrentHashMap.newKeySet();
 
     public AiCostLedgerService(AppProperties props, AiUsageLogRepository usageRepo) {
-        this(props, usageRepo, null);
+        this(props, usageRepo, null, null);
+    }
+
+    public AiCostLedgerService(AppProperties props, AiUsageLogRepository usageRepo, AiModelRepository aiModelRepo) {
+        this(props, usageRepo, aiModelRepo, null);
     }
 
     @Autowired
-    public AiCostLedgerService(AppProperties props, AiUsageLogRepository usageRepo, AiModelRepository aiModelRepo) {
+    public AiCostLedgerService(
+            AppProperties props,
+            AiUsageLogRepository usageRepo,
+            AiModelRepository aiModelRepo,
+            ApplicationEventPublisher eventPublisher
+    ) {
         this.props = props;
         this.usageRepo = usageRepo;
         this.aiModelRepo = aiModelRepo;
+        this.eventPublisher = eventPublisher;
     }
 
     private String ensureModel(String modelName) {
@@ -105,6 +118,7 @@ public class AiCostLedgerService {
                 : calculateDecisionCostUsd(sharedInputTokens, questionTokens));
         usageLog.setLatencyMs(Math.max(0, latencyMs));
         AiUsageLog saved = usageRepo.save(usageLog);
+        notifyAnalyticsDirty();
         log.info("[AI_COST] SYSTEM_ONE recorded awb={} convId={} purpose={} model={} inTok={} qTok={} costUsd={} fallback={} latencyMs={}",
                 awb, conversationId, purpose, modelName,
                 saved.getPromptTokens(), saved.getQuestionTokens(), saved.getCostUsd(), fallbackMode, saved.getLatencyMs());
@@ -136,10 +150,22 @@ public class AiCostLedgerService {
                 : calculateGenerativeCostUsd(promptTokens, cachedInputTokens, outputTokens, thoughtTokens));
         usageLog.setLatencyMs(Math.max(0, latencyMs));
         AiUsageLog saved = usageRepo.save(usageLog);
+        notifyAnalyticsDirty();
         log.info("[AI_COST] SYSTEM_TWO recorded awb={} convId={} purpose={} model={} inTok={} cachedTok={} outTok={} thoughtTok={} costUsd={} fallback={} latencyMs={}",
                 awb, conversationId, purpose, modelName,
                 saved.getPromptTokens(), saved.getCachedInputTokens(), saved.getOutputTokens(),
                 Math.max(0, thoughtTokens), saved.getCostUsd(), fallbackMode, saved.getLatencyMs());
         return saved;
+    }
+
+    private void notifyAnalyticsDirty() {
+        if (eventPublisher == null) {
+            return;
+        }
+        try {
+            eventPublisher.publishEvent(new AnalyticsDirtyEvent(AnalyticsDirtyEvent.Reason.AI_USAGE_LOGGED));
+        } catch (Exception ex) {
+            log.warn("[ANALYTICS] Non-blocking analytics dirty notification failed: {}", ex.getMessage());
+        }
     }
 }

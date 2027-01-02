@@ -9,8 +9,10 @@ import com.dellivery.ndr.repository.BrandConfigRepository;
 import com.dellivery.ndr.repository.ConversationRepository;
 import com.dellivery.ndr.repository.ShipmentRepository;
 import com.dellivery.ndr.service.safety.TemplateCatalogService;
+import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,6 +37,7 @@ public class SlaReminderScheduler {
     private final AppProperties props;
     private final BrandConfigRepository brandRepo;
     private final CodeLookupService codeLookup;
+    private final ApplicationEventPublisher eventPublisher;
 
     public SlaReminderScheduler(
             ConversationRepository conversationRepo,
@@ -43,7 +46,19 @@ public class SlaReminderScheduler {
             TemplateCatalogService templates,
             AppProperties props
     ) {
-        this(conversationRepo, shipmentRepo, ledger, templates, props, null, null);
+        this(conversationRepo, shipmentRepo, ledger, templates, props, null, null, null);
+    }
+
+    public SlaReminderScheduler(
+            ConversationRepository conversationRepo,
+            ShipmentRepository shipmentRepo,
+            ConversationLedger ledger,
+            TemplateCatalogService templates,
+            AppProperties props,
+            BrandConfigRepository brandRepo,
+            CodeLookupService codeLookup
+    ) {
+        this(conversationRepo, shipmentRepo, ledger, templates, props, brandRepo, codeLookup, null);
     }
 
     @Autowired
@@ -54,7 +69,8 @@ public class SlaReminderScheduler {
             TemplateCatalogService templates,
             AppProperties props,
             BrandConfigRepository brandRepo,
-            CodeLookupService codeLookup
+            CodeLookupService codeLookup,
+            ApplicationEventPublisher eventPublisher
     ) {
         this.conversationRepo = conversationRepo;
         this.shipmentRepo = shipmentRepo;
@@ -63,6 +79,7 @@ public class SlaReminderScheduler {
         this.props = props;
         this.brandRepo = brandRepo;
         this.codeLookup = codeLookup;
+        this.eventPublisher = eventPublisher;
     }
 
     @Scheduled(fixedDelayString = "${app.ndr.sla.scan-interval-ms:30000}")
@@ -163,6 +180,13 @@ public class SlaReminderScheduler {
         shipment.setStatus("ESCALATED");
         shipment.setUpdatedAt(now);
         shipmentRepo.save(shipment);
+        if (eventPublisher != null) {
+            try {
+                eventPublisher.publishEvent(new AnalyticsDirtyEvent(AnalyticsDirtyEvent.Reason.SHIPMENT_STATUS_UPDATED));
+            } catch (Exception ex) {
+                log.warn("[ANALYTICS] Non-blocking analytics dirty notification failed: {}", ex.getMessage());
+            }
+        }
 
         ledger.recordEvent(shipment.getId(), conv.getId(), shipment.getAwb(), "SLA_TIMEOUT_ESCALATED", "SLA_SCHEDULER",
                 "Escalated after second SLA wait with no customer response (0 AI calls).");

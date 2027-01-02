@@ -5,9 +5,11 @@ import com.dellivery.ndr.cache.RedisScratchpadService;
 import com.dellivery.ndr.entity.domain.LanguageSupport;
 import com.dellivery.ndr.entity.domain.NdrReasonCode;
 import com.dellivery.ndr.repository.BrandConfigRepository;
+import com.dellivery.ndr.sse.AnalyticsDirtyEvent;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.event.EventListener;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 
@@ -54,6 +56,17 @@ public class OpsAnalyticsService {
             }
         }
         return summary;
+    }
+
+    public void invalidateSummaryCache() {
+        if (redis != null) {
+            redis.evictKey(CACHE_KEY_SUMMARY);
+        }
+    }
+
+    @EventListener(AnalyticsDirtyEvent.class)
+    public void onAnalyticsDirty(AnalyticsDirtyEvent event) {
+        invalidateSummaryCache();
     }
 
     private Map<String, Object> computeSummaryFromDb() {

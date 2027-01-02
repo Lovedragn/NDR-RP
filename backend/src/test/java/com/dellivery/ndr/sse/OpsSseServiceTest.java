@@ -36,6 +36,7 @@ class OpsSseServiceTest {
     }
 
     static class RecordingSseEmitter extends SseEmitter {
+        final List<String> sentNames = new CopyOnWriteArrayList<>();
         final List<String> sentPayloads = new CopyOnWriteArrayList<>();
         final AtomicBoolean completed = new AtomicBoolean(false);
         final AtomicBoolean failNext = new AtomicBoolean(false);
@@ -58,8 +59,20 @@ class OpsSseServiceTest {
                 throw new IOException("broken pipe");
             }
             StringBuilder sb = new StringBuilder();
+            String eventName = null;
             for (var part : builder.build()) {
+                String data = String.valueOf(part.getData());
+                if (data.startsWith("event:")) {
+                    int newline = data.indexOf('\n');
+                    String raw = newline >= 0
+                            ? data.substring("event:".length(), newline)
+                            : data.substring("event:".length());
+                    eventName = raw.trim();
+                }
                 sb.append(part.getData());
+            }
+            if (eventName != null) {
+                sentNames.add(eventName);
             }
             sentPayloads.add(sb.toString());
             sendCount.incrementAndGet();
@@ -208,7 +221,63 @@ class OpsSseServiceTest {
         // Wait for at least one heartbeat event
         assertTrue(heartbeatLatch.await(2, TimeUnit.SECONDS));
         assertEquals(1, dbCalls.get(), "Heartbeat must not query the database");
+        assertTrue(emitter.sentNames.contains(OpsSseService.EVENT_HEARTBEAT));
+        assertFalse(emitter.sentNames.contains(OpsSseService.EVENT_ANALYTICS_DIRTY));
         assertTrue(emitter.sentPayloads.stream().anyMatch(p -> p.contains("2027-01-01T00:00:00Z")));
+    }
+
+    @Test
+    void broadcastsCoalescedAnalyticsDirtyEventWhenClientsConnected() throws Exception {
+        AtomicInteger dbCalls = new AtomicInteger();
+        CountDownLatch dirtyLatch = new CountDownLatch(2);
+        RecordingSseEmitter emitter = new RecordingSseEmitter(dirtyLatch);
+
+        service = new OpsSseService(
+                () -> {
+                    dbCalls.incrementAndGet();
+                    return snapshot(1, 0);
+                },
+                testObjectMapper(),
+                fixedClock(),
+                64,
+                80L,
+                15_000L,
+                () -> emitter
+        );
+        service.start();
+        service.subscribe();
+        assertEquals(1, dbCalls.get());
+
+        for (int i = 0; i < 10; i++) {
+            service.onAnalyticsDirty(new AnalyticsDirtyEvent(AnalyticsDirtyEvent.Reason.AI_USAGE_LOGGED));
+        }
+
+        assertTrue(dirtyLatch.await(2, TimeUnit.SECONDS));
+        Thread.sleep(150);
+
+        assertEquals(1, dbCalls.get(), "analytics.dirty must not recompute queue snapshot");
+        assertEquals(2, emitter.sendCount.get());
+        assertEquals(OpsSseService.EVENT_ANALYTICS_DIRTY, emitter.sentNames.get(1));
+        assertTrue(emitter.sentPayloads.get(1).contains("2027-01-01T00:00:00Z"));
+    }
+
+    @Test
+    void skipsAnalyticsDirtyBroadcastWhenNoClientsConnected() throws Exception {
+        service = new OpsSseService(
+                () -> snapshot(0, 0),
+                testObjectMapper(),
+                fixedClock(),
+                64,
+                40L,
+                15_000L,
+                RecordingSseEmitter::new
+        );
+        service.start();
+
+        service.onAnalyticsDirty(new AnalyticsDirtyEvent(AnalyticsDirtyEvent.Reason.NDR_INGESTED));
+        Thread.sleep(120);
+
+        assertEquals(0, service.queuedEventCount());
     }
 
     @Test
