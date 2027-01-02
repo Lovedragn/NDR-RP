@@ -24,6 +24,13 @@ function buildQuery(params = {}) {
 }
 
 /**
+ * Builds the ticket-authenticated SSE stream URL without embedding a Bearer JWT.
+ */
+export function buildStreamUrl(baseUrl, ticket) {
+  return `${baseUrl}/v1/ops/stream?ticket=${encodeURIComponent(ticket)}`;
+}
+
+/**
  * Creates a deep client module owning auth token storage, headers,
  * JSON parsing, error normalization, and 401 recovery for all NDR endpoints.
  */
@@ -158,6 +165,12 @@ export function createNdrClient({
     },
     getQueue() {
       return ops("/v1/ops/queue");
+    },
+    getSseTicket() {
+      return ops("/v1/ops/sse/ticket", { method: "POST" });
+    },
+    getStreamUrl(ticket) {
+      return buildStreamUrl(baseUrl, ticket);
     },
     setQueuePaused(paused) {
       return ops("/v1/ops/queue/pause", {

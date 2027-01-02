@@ -186,4 +186,54 @@ describe("createNdrClient", () => {
     await assert.rejects(() => client.getQueue());
     assert.equal(callsCount, 0);
   });
+
+  it("requests a fresh single-use SSE ticket with Bearer auth and builds stream URL", async () => {
+    const { fetchImpl, calls } = createFakeFetch(() => ({
+      body: {
+        ticket: "opaque+ticket/123=",
+        expiresInSeconds: 30,
+        expiresAt: "2027-01-01T00:00:30Z"
+      }
+    }));
+    const client = createNdrClient({
+      baseUrl: "http://api.test",
+      fetchImpl,
+      storage: createMemoryStorage({ ndr_admin_token: "jwt-123" })
+    });
+
+    const res = await client.getSseTicket();
+    assert.equal(res.ticket, "opaque+ticket/123=");
+    assert.equal(res.expiresInSeconds, 30);
+    assert.equal(calls[0].url, "http://api.test/v1/ops/sse/ticket");
+    assert.equal(calls[0].options.method, "POST");
+    assert.equal(calls[0].options.headers.Authorization, "Bearer jwt-123");
+    assert.equal(
+      client.getStreamUrl(res.ticket),
+      "http://api.test/v1/ops/stream?ticket=opaque%2Bticket%2F123%3D"
+    );
+  });
+
+  it("clears token and triggers onUnauthorized when SSE ticket issuance returns 401", async () => {
+    const storage = createMemoryStorage({ ndr_admin_token: "expired-jwt" });
+    let unauthorizedCalls = 0;
+    const { fetchImpl } = createFakeFetch(() => ({
+      status: 401,
+      body: { error: "Session expired" }
+    }));
+    const client = createNdrClient({
+      baseUrl: "http://api.test",
+      fetchImpl,
+      storage,
+      onUnauthorized: () => {
+        unauthorizedCalls += 1;
+      }
+    });
+
+    await assert.rejects(
+      () => client.getSseTicket(),
+      (err) => err.status === 401 && err.message === "Session expired"
+    );
+    assert.equal(unauthorizedCalls, 1);
+    assert.equal(client.getToken(), "");
+  });
 });
