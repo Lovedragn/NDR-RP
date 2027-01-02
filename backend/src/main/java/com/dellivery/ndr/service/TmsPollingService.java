@@ -1,6 +1,7 @@
 package com.dellivery.ndr.service;
 
 import com.dellivery.ndr.config.AppProperties;
+import com.dellivery.ndr.entity.NdrSyncBatch;
 import com.dellivery.ndr.service.NdrPayloadParser.ParsedNdr;
 import com.dellivery.ndr.service.NdrPayloadParser.ParsedPage;
 import com.dellivery.ndr.service.NdrQueueService.BatchEnqueueResult;
@@ -80,7 +81,14 @@ public class TmsPollingService {
             page = parsedPage.nextPage();
             pagesRead++;
         }
-        SyncResult result = new SyncResult(fetched, enqueued, duplicates, source, Instant.now());
+        NdrSyncBatch saved = queueService.recordSyncBatch(source, fetched, enqueued, duplicates);
+        SyncResult result = new SyncResult(
+                saved.getFetched(),
+                saved.getEnqueued(),
+                saved.getDuplicates(),
+                saved.getSource(),
+                saved.getSyncedAt()
+        );
         log.info("[TMS_POLL] Finished syncFromTms source={} pages={} fetched={} enqueued={} duplicates={}",
                 source, pagesRead, fetched, enqueued, duplicates);
         return result;

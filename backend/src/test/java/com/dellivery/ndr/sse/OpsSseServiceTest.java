@@ -105,7 +105,9 @@ class OpsSseServiceTest {
                 Map.of("QUEUED", queued, "PROCESSING", 0L, "COMPLETED", completed, "SENT", completed, "FAILED", 0L),
                 List.of(),
                 List.of(),
-                List.of()
+                List.of(),
+                null,
+                0L
         );
     }
 

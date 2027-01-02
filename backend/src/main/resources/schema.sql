@@ -232,6 +232,17 @@ CREATE TABLE IF NOT EXISTS public.ndr_event_log (
 
 CREATE INDEX IF NOT EXISTS idx_ndr_event_log_awb ON public.ndr_event_log(awb_number);
 
+CREATE TABLE IF NOT EXISTS public.ndr_sync_batches (
+    id          BIGSERIAL PRIMARY KEY,
+    source      VARCHAR(32) NOT NULL CHECK (source IN ('POLL', 'MANUAL_SYNC', 'WEBHOOK')),
+    fetched     INT NOT NULL DEFAULT 0,
+    enqueued    INT NOT NULL DEFAULT 0,
+    duplicates  INT NOT NULL DEFAULT 0,
+    synced_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ndr_sync_batches_synced_at
+    ON public.ndr_sync_batches(synced_at DESC);
+
 CREATE TABLE IF NOT EXISTS queue_control (
     id                   INTEGER PRIMARY KEY CHECK (id = 1),
     auto_dispatch_paused BOOLEAN NOT NULL DEFAULT FALSE,

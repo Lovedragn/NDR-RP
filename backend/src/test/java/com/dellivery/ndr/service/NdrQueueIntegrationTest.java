@@ -9,6 +9,7 @@ import com.dellivery.ndr.queue.InMemoryPgmqClient;
 import com.dellivery.ndr.queue.PgmqMessage;
 import com.dellivery.ndr.repository.IdempotencyRecordRepository;
 import com.dellivery.ndr.repository.NdrEventLogRepository;
+import com.dellivery.ndr.repository.NdrSyncBatchRepository;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.IngestionResult;
@@ -118,6 +119,9 @@ class NdrQueueIntegrationTest {
     private NdrEventLogRepository eventLogRepo;
 
     @Autowired
+    private NdrSyncBatchRepository syncBatchRepo;
+
+    @Autowired
     private IdempotencyRecordRepository idempotencyRepo;
 
     @Autowired
@@ -143,6 +147,7 @@ class NdrQueueIntegrationTest {
         testClock.resetTo(Instant.parse("2027-01-01T00:00:00Z"));
         pgmqClient.reset();
         eventLogRepo.deleteAll();
+        syncBatchRepo.deleteAll();
         idempotencyRepo.deleteAll();
         controlRepo.deleteAll();
         queueService.setPaused(false);
@@ -451,5 +456,97 @@ class NdrQueueIntegrationTest {
         assertEquals(50, res.fetched());
         assertEquals(50L, pgmqClient.queueDepth(QUEUE));
         verify(tmsClient, times(0)).listNdr("open", 2, 50);
+    }
+
+    @Test
+    void syncPersistsBatchMetricsAndConsumerDuplicatesIncrementPersistedCount() {
+        when(tmsClient.listNdr("open", 1, 50)).thenReturn("""
+                {
+                  "items": [
+                    {
+                      "ndr_id": "b-1",
+                      "awb": "AWB-BATCH-1",
+                      "brand_code": "WAKEFIT",
+                      "attempt_no": 1,
+                      "reason_code": "CUSTOMER_NOT_REACHABLE"
+                    },
+                    {
+                      "ndr_id": "b-2",
+                      "awb": "AWB-BATCH-1",
+                      "brand_code": "WAKEFIT",
+                      "attempt_no": 1,
+                      "reason_code": "CUSTOMER_NOT_REACHABLE"
+                    }
+                  ],
+                  "next_page": null
+                }
+                """);
+
+        ResponseEntity<?> syncResp = opsQueueController.manualSync();
+        assertEquals(200, syncResp.getStatusCode().value());
+
+        QueueSnapshot beforeDrain = queueService.getSnapshot();
+        assertNotNull(beforeDrain.lastBatch());
+        assertEquals("MANUAL_SYNC", beforeDrain.lastBatch().source());
+        assertEquals(2, beforeDrain.lastBatch().fetched());
+        assertEquals(2, beforeDrain.lastBatch().enqueued());
+        assertEquals(0, beforeDrain.lastBatch().duplicates());
+        assertEquals(0L, beforeDrain.totalDuplicates());
+
+        // First drain processes AWB-BATCH-1_1 -> COMPLETED
+        assertTrue(queueService.drainOne());
+        // Second drain skips duplicate AWB-BATCH-1_1 -> increments ndr_sync_batches.duplicates
+        assertTrue(queueService.drainOne());
+
+        QueueSnapshot afterDrain = queueService.getSnapshot();
+        assertEquals(1L, afterDrain.counts().get("COMPLETED"));
+        assertEquals(0L, afterDrain.counts().get("QUEUED"));
+        assertNotNull(afterDrain.lastBatch());
+        assertEquals("MANUAL_SYNC", afterDrain.lastBatch().source());
+        assertEquals(1, afterDrain.lastBatch().duplicates());
+        assertEquals(1L, afterDrain.totalDuplicates());
+    }
+
+    @Test
+    void exhaustedRetriesDoNotIncrementDuplicateCount() {
+        when(ingestionService.ingestNdrCreated(any()))
+                .thenThrow(new RuntimeException("Permanent error"));
+
+        queueService.enqueue(new NdrWebhookPayload(
+                "evt-exh-1", "AWB-EXH", "Wakefit", "Sam", "9876543213",
+                "en", "COD", new BigDecimal("700.00"), 1, "CUSTOMER_NOT_REACHABLE",
+                "Exhaust test", "560034", "Bengaluru", "Karnataka"
+        ), "WEBHOOK", null);
+
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            assertTrue(queueService.drainOne());
+            testClock.advance(Duration.ofSeconds(31));
+        }
+
+        // Enqueue one more message after FAILED retries exhausted (readCt=1 < maxRetries, retries normally -> still not dup)
+        assertEquals(0L, queueService.getSnapshot().totalDuplicates());
+        assertEquals(0L, syncBatchRepo.count());
+    }
+
+    @Test
+    void webhookDuplicateCreatesPersistedBatchRowWhenNoneExists() {
+        NdrWebhookPayload payload = new NdrWebhookPayload(
+                "evt-wh-1", "AWB-WH-DUP", "Wakefit", "Aarav", "9876543210",
+                "en", "COD", new BigDecimal("1000.00"), 1, "CUSTOMER_NOT_REACHABLE",
+                "First", "560034", "Bengaluru", "Karnataka"
+        );
+        queueService.enqueue(payload, "WEBHOOK", null);
+        queueService.enqueue(payload, "WEBHOOK", null);
+
+        assertTrue(queueService.drainOne());
+        assertTrue(queueService.drainOne());
+
+        QueueSnapshot snap = queueService.getSnapshot();
+        assertNotNull(snap.lastBatch());
+        assertEquals("WEBHOOK", snap.lastBatch().source());
+        assertEquals(0, snap.lastBatch().fetched());
+        assertEquals(0, snap.lastBatch().enqueued());
+        assertEquals(1, snap.lastBatch().duplicates());
+        assertEquals(1L, snap.totalDuplicates());
     }
 }

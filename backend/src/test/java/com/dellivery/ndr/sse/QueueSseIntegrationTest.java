@@ -4,6 +4,7 @@ import com.dellivery.ndr.auth.AdminAuthService;
 import com.dellivery.ndr.entity.OpsUser;
 import com.dellivery.ndr.queue.InMemoryPgmqClient;
 import com.dellivery.ndr.repository.NdrEventLogRepository;
+import com.dellivery.ndr.repository.NdrSyncBatchRepository;
 import com.dellivery.ndr.repository.OpsUserRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService;
@@ -104,6 +105,9 @@ class QueueSseIntegrationTest {
     private NdrEventLogRepository eventLogRepo;
 
     @Autowired
+    private NdrSyncBatchRepository syncBatchRepo;
+
+    @Autowired
     private QueueControlRepository controlRepo;
 
     @Autowired
@@ -119,6 +123,7 @@ class QueueSseIntegrationTest {
         reset(ingestionService);
         pgmqClient.reset();
         eventLogRepo.deleteAll();
+        syncBatchRepo.deleteAll();
         controlRepo.deleteAll();
         listener.clear();
 
@@ -235,6 +240,7 @@ class QueueSseIntegrationTest {
         assertEquals(1L, afterDuplicate.counts().get("QUEUED"));
         assertEquals(0L, afterDuplicate.counts().get("FAILED"));
         assertEquals(1L, afterDuplicate.counts().get("COMPLETED"));
+        assertEquals(1L, afterDuplicate.totalDuplicates());
         assertTrue(listener.analyticsReasons.isEmpty(), "Queue-only events must not emit analytics.dirty");
     }
 

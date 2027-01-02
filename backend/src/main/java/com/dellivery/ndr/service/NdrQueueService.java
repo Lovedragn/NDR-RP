@@ -3,10 +3,12 @@ package com.dellivery.ndr.service;
 import com.dellivery.ndr.config.AppProperties;
 import com.dellivery.ndr.entity.domain.NdrReasonCode;
 import com.dellivery.ndr.entity.NdrEventLog;
+import com.dellivery.ndr.entity.NdrSyncBatch;
 import com.dellivery.ndr.entity.QueueControl;
 import com.dellivery.ndr.queue.PgmqClient;
 import com.dellivery.ndr.queue.PgmqMessage;
 import com.dellivery.ndr.repository.NdrEventLogRepository;
+import com.dellivery.ndr.repository.NdrSyncBatchRepository;
 import com.dellivery.ndr.repository.QueueControlRepository;
 import com.dellivery.ndr.service.NdrIngestionService.NdrWebhookPayload;
 import com.dellivery.ndr.sse.QueueChangedEvent;
@@ -27,6 +29,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Slf4j
 @Service
@@ -48,6 +51,7 @@ public class NdrQueueService {
     private final PgmqClient pgmqClient;
     private final QueueControlRepository controlRepo;
     private final NdrEventLogRepository eventLogRepo;
+    private final NdrSyncBatchRepository syncBatchRepo;
     private final JdbcTemplate jdbcTemplate;
     private final NdrIngestionService ingestionService;
     private final ObjectMapper objectMapper;
@@ -116,6 +120,45 @@ public class NdrQueueService {
         return new BatchEnqueueResult(limit, enqueued, 0);
     }
 
+    public NdrSyncBatch recordSyncBatch(String source, int fetched, int enqueued, int duplicates) {
+        String safeSource = normalizeBatchSource(source);
+        NdrSyncBatch saved = syncBatchRepo.saveAndFlush(new NdrSyncBatch(
+                safeSource,
+                Math.max(0, fetched),
+                Math.max(0, enqueued),
+                Math.max(0, duplicates),
+                clock.instant()
+        ));
+        log.info("[QUEUE] Persisted sync batch id={} source={} fetched={} enqueued={} duplicates={}",
+                saved.getId(), saved.getSource(), saved.getFetched(), saved.getEnqueued(), saved.getDuplicates());
+        notifyQueueChanged(QueueChangedEvent.Reason.ENQUEUE_BATCH);
+        return saved;
+    }
+
+    private void incrementDuplicateCount(String source) {
+        String safeSource = normalizeBatchSource(source);
+        Optional<NdrSyncBatch> latest = syncBatchRepo.findTopBySourceOrderBySyncedAtDescIdDesc(safeSource);
+        if (latest.isPresent()) {
+            jdbcTemplate.update(
+                    "UPDATE ndr_sync_batches SET duplicates = duplicates + 1 WHERE id = ?",
+                    latest.get().getId()
+            );
+            return;
+        }
+        syncBatchRepo.saveAndFlush(new NdrSyncBatch(safeSource, 0, 0, 1, clock.instant()));
+    }
+
+    private static String normalizeBatchSource(String source) {
+        if (source == null || source.isBlank()) {
+            return "WEBHOOK";
+        }
+        return switch (source.trim().toUpperCase()) {
+            case "POLL" -> "POLL";
+            case "MANUAL_SYNC" -> "MANUAL_SYNC";
+            default -> "WEBHOOK";
+        };
+    }
+
     @Transactional
     public boolean isPaused() {
         return controlRepo.findById(CONTROL_ROW_ID)
@@ -155,10 +198,18 @@ public class NdrQueueService {
         Instant now = clock.instant();
 
         ClaimOutcome claim = claimEvent(eventKey, awb, attemptNo, null, msg.readCt(), maxRetries, now);
-        if (claim == ClaimOutcome.SKIP_AND_DELETE) {
+        if (claim == ClaimOutcome.SKIP_DUPLICATE) {
+            incrementDuplicateCount(envelope.source());
             pgmqClient.delete(queueName(), msg.msgId());
-            log.info("[QUEUE] Duplicate or exhausted event skipped & deleted msgId={} eventKey={}", msg.msgId(), eventKey);
+            log.info("[QUEUE] Duplicate event skipped & deleted msgId={} eventKey={} source={}",
+                    msg.msgId(), eventKey, envelope.source());
             notifyQueueChanged(QueueChangedEvent.Reason.SKIP_DUPLICATE);
+            return true;
+        }
+        if (claim == ClaimOutcome.SKIP_EXHAUSTED) {
+            pgmqClient.delete(queueName(), msg.msgId());
+            log.info("[QUEUE] Exhausted event skipped & deleted msgId={} eventKey={}", msg.msgId(), eventKey);
+            notifyQueueChanged(QueueChangedEvent.Reason.WORKER_FAILED);
             return true;
         }
         if (claim == ClaimOutcome.IN_FLIGHT) {
@@ -226,11 +277,11 @@ public class NdrQueueService {
         );
 
         if (EVENT_COMPLETED.equals(existingStatus)) {
-            return ClaimOutcome.SKIP_AND_DELETE;
+            return ClaimOutcome.SKIP_DUPLICATE;
         }
         if (EVENT_FAILED.equals(existingStatus)) {
             if (readCt >= maxRetries) {
-                return ClaimOutcome.SKIP_AND_DELETE;
+                return ClaimOutcome.SKIP_EXHAUSTED;
             }
             int flipped = jdbcTemplate.update(
                     """
@@ -309,7 +360,19 @@ public class NdrQueueService {
                 ))
                 .toList();
 
-        return new QueueSnapshot(paused, workerThreads, counts, activeItems, failedItems, List.of());
+        SyncBatchView lastBatch = syncBatchRepo.findTopByOrderBySyncedAtDescIdDesc()
+                .map(b -> new SyncBatchView(
+                        b.getId(),
+                        b.getSource(),
+                        b.getFetched(),
+                        b.getEnqueued(),
+                        b.getDuplicates(),
+                        b.getSyncedAt()
+                ))
+                .orElse(null);
+        long totalDuplicates = syncBatchRepo.sumDuplicates();
+
+        return new QueueSnapshot(paused, workerThreads, counts, activeItems, failedItems, List.of(), lastBatch, totalDuplicates);
     }
 
     private QueueItemView toItemView(PgmqMessage msg, String status) {
@@ -371,7 +434,8 @@ public class NdrQueueService {
 
     private enum ClaimOutcome {
         CLAIMED,
-        SKIP_AND_DELETE,
+        SKIP_DUPLICATE,
+        SKIP_EXHAUSTED,
         IN_FLIGHT
     }
 
@@ -415,12 +479,23 @@ public class NdrQueueService {
             Instant processedAt
     ) {}
 
+    public record SyncBatchView(
+            Long id,
+            String source,
+            int fetched,
+            int enqueued,
+            int duplicates,
+            Instant syncedAt
+    ) {}
+
     public record QueueSnapshot(
             boolean paused,
             int workerThreads,
             Map<String, Long> counts,
             List<QueueItemView> activeItems,
             List<QueueItemView> failedItems,
-            List<Long> recentSentIds
+            List<Long> recentSentIds,
+            SyncBatchView lastBatch,
+            long totalDuplicates
     ) {}
 }
